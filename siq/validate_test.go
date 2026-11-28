@@ -1,0 +1,89 @@
+package siq
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func validQuestion() Question {
+	return Question{
+		Price:  100,
+		Params: []Param{{Name: "question", Items: []Item{{Value: "Столица Франции?"}}}},
+		Right:  []string{"Париж"},
+	}
+}
+
+func validPackage() *Package {
+	return &Package{Rounds: []Round{
+		{Name: "Первый", Themes: []Theme{{Name: "Города", Questions: []Question{validQuestion()}}}},
+		{Name: "Финал", Type: RoundFinal, Themes: []Theme{{Name: "Реки", Questions: []Question{validQuestion()}}}},
+	}}
+}
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(p *Package)
+		wantErr string // "" — пакет корректен
+	}{
+		{"valid", func(p *Package) {}, ""},
+		{"no rounds", func(p *Package) { p.Rounds = nil }, "нет раундов"},
+		{"round without themes", func(p *Package) { p.Rounds[0].Themes = nil }, "раунд 1 «Первый»: нет тем"},
+		{"final without themes", func(p *Package) { p.Rounds[1].Themes = nil }, "в финальном раунде нет тем"},
+		{"theme without questions", func(p *Package) { p.Rounds[1].Themes[0].Questions = nil }, "тема «Реки»: нет вопросов"},
+		{"unknown round type", func(p *Package) { p.Rounds[0].Type = "blitz" }, `неизвестный тип раунда "blitz"`},
+		{"unknown question type", func(p *Package) { p.Rounds[0].Themes[0].Questions[0].Type = "cat" }, `неизвестный тип вопроса "cat"`},
+		{"no body", func(p *Package) { p.Rounds[0].Themes[0].Questions[0].Params = nil }, "вопрос 1: нет текста вопроса"},
+		{"no right answer", func(p *Package) { p.Rounds[0].Themes[0].Questions[0].Right = nil }, "нет правильного ответа"},
+		{"secretNoQuestion needs no body", func(p *Package) {
+			q := &p.Rounds[0].Themes[0].Questions[0]
+			q.Type, q.Params, q.Right = QSecretNoQuestion, nil, nil
+		}, ""},
+		{"inverted numberSet is tolerated", func(p *Package) {
+			q := &p.Rounds[0].Themes[0].Questions[0]
+			q.Type = QSecret
+			q.Params = append(q.Params, Param{Name: "price", Type: "numberSet", NumberSet: &NumberSet{Minimum: 300, Maximum: 100, Step: -1}})
+		}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := validPackage()
+			tt.mutate(p)
+			err := p.Validate()
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Errorf("unexpected error: %v", err)
+			case tt.wantErr != "" && err == nil:
+				t.Errorf("want error containing %q, got nil", tt.wantErr)
+			case tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr):
+				t.Errorf("error %q does not contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateCapsProblems(t *testing.T) {
+	p := validPackage()
+	for i := 0; i < 10; i++ {
+		p.Rounds = append(p.Rounds, Round{Name: "пустой"})
+	}
+	err := p.Validate()
+	if err == nil || !strings.Contains(err.Error(), "…и ещё 5") {
+		t.Fatalf("want capped error, got %v", err)
+	}
+}
+
+func TestValidateExamplePackages(t *testing.T) {
+	files, _ := filepath.Glob("../game_examples/*.siq")
+	for _, f := range files {
+		a, err := Open(f)
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if err := a.Package.Validate(); err != nil {
+			t.Errorf("%s: %v", filepath.Base(f), err)
+		}
+		a.Close()
+	}
+}

@@ -968,7 +968,13 @@ func (r *Room) allStakesSet() bool {
 }
 
 func (r *Room) startFinalQuestion() {
-	t := r.round().Themes[r.fin.theme]
+	themes := r.round().Themes
+	if r.fin.theme < 0 || r.fin.theme >= len(themes) || len(themes[r.fin.theme].Questions) == 0 {
+		r.system("В финальной теме нет вопроса — финал не разыгрывается")
+		r.gameOver()
+		return
+	}
+	t := themes[r.fin.theme]
 	q := &t.Questions[0]
 	r.cur = &current{
 		theme: r.fin.theme, q: 0, question: q, themeName: t.Name,

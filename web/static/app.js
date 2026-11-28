@@ -33,7 +33,7 @@ function toast(msg, kind = 'error') {
   el.className = `toast ${kind}`;
   el.textContent = msg;
   $('#toasts').append(el);
-  setTimeout(() => el.remove(), 3500);
+  setTimeout(() => el.remove(), msg.includes('\n') ? 10000 : 3500);
 }
 
 function upload(file, onProgress) {

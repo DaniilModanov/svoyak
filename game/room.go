@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -298,6 +300,7 @@ func (r *Room) setTimer(d time.Duration, fn func()) {
 	r.timer = time.AfterFunc(d, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		defer r.recoverPanic()
 		if r.gen != gen {
 			return
 		}
@@ -306,6 +309,25 @@ func (r *Room) setTimer(d time.Duration, fn func()) {
 		fn()
 		r.notify()
 	})
+}
+
+// recoverPanic stops a panic in a timer goroutine from killing the whole
+// server: the error is logged with a stack, the room is ended and players are
+// notified. It must be deferred while r.mu is held.
+func (r *Room) recoverPanic() {
+	v := recover()
+	if v == nil {
+		return
+	}
+	log.Printf("комната %s: паника в таймере: %v\n%s", r.ID, v, debug.Stack())
+	defer func() {
+		if v := recover(); v != nil {
+			log.Printf("комната %s: паника при остановке игры: %v", r.ID, v)
+		}
+	}()
+	r.system("Внутренняя ошибка сервера — игра остановлена")
+	r.gameOver()
+	r.notify()
 }
 
 func (r *Room) stopTimer() {
