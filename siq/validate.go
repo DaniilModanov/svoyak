@@ -31,7 +31,9 @@ func (p *Package) Validate() error {
 	for ri := range p.Rounds {
 		rd := &p.Rounds[ri]
 		rname := fmt.Sprintf("раунд %d «%s»", ri+1, rd.Name)
-		if rd.Type != "" && rd.Type != RoundStandard && rd.Type != RoundFinal {
+		switch rd.Type {
+		case "", RoundStandard, RoundStandardEnglish, RoundFinal:
+		default:
 			add("%s: неизвестный тип раунда %q", rname, rd.Type)
 		}
 		if len(rd.Themes) == 0 {

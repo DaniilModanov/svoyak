@@ -41,10 +41,12 @@ type Info struct {
 	Comments string   `xml:"comments" json:"comments,omitempty"`
 }
 
-// Round types.
+// Round types. SIGame spells the standard round "standart"; the correct
+// English "standard" is accepted too, and an empty type means standard.
 const (
-	RoundStandard = "standard"
-	RoundFinal    = "final"
+	RoundStandard        = "standart"
+	RoundStandardEnglish = "standard"
+	RoundFinal           = "final"
 )
 
 type Round struct {
