@@ -94,7 +94,24 @@ func Parse(r io.Reader) (*Package, error) {
 	if err := xml.Unmarshal(data, &p); err != nil {
 		return nil, fmt.Errorf("siq: parse content.xml: %w", err)
 	}
+	p.normalize()
 	return &p, nil
+}
+
+// normalize repairs malformed values that would otherwise break the game.
+func (p *Package) normalize() {
+	for ri := range p.Rounds {
+		for ti := range p.Rounds[ri].Themes {
+			for qi := range p.Rounds[ri].Themes[ti].Questions {
+				q := &p.Rounds[ri].Themes[ti].Questions[qi]
+				for pi := range q.Params {
+					if ns := q.Params[pi].NumberSet; ns != nil {
+						ns.normalize()
+					}
+				}
+			}
+		}
+	}
 }
 
 // LogoPath returns the archive path of the package logo ("" if none).

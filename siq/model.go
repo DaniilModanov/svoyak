@@ -134,6 +134,16 @@ type NumberSet struct {
 	Step    int `xml:"step,attr" json:"step"`
 }
 
+// normalize swaps an inverted range and drops a negative step.
+func (ns *NumberSet) normalize() {
+	if ns.Minimum > ns.Maximum {
+		ns.Minimum, ns.Maximum = ns.Maximum, ns.Minimum
+	}
+	if ns.Step < 0 {
+		ns.Step = 0
+	}
+}
+
 // Item content types.
 const (
 	ItemText  = "text"

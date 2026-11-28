@@ -504,18 +504,24 @@ func (r *Room) transfer(to int) error {
 	return r.setSecretPrice(price)
 }
 
+// numberOptions lists the prices a secret-question recipient may choose from.
+// It never returns an empty slice, even for a malformed numberSet from an
+// uploaded package (min > max, step <= 0).
 func numberOptions(min, max, step int) []int {
+	if min > max {
+		min, max = max, min
+	}
+	if min == max {
+		return []int{min}
+	}
 	if step <= 0 {
 		return []int{min, max}
 	}
-	var out []int
-	for v := min; v <= max && len(out) < 50; v += step {
+	out := []int{min}
+	for v := min + step; v < max && v > min && len(out) < 50; v += step {
 		out = append(out, v)
 	}
-	if out[len(out)-1] != max {
-		out = append(out, max)
-	}
-	return out
+	return append(out, max)
 }
 
 func (r *Room) setSecretPrice(price int) error {
