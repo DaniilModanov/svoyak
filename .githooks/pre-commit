@@ -1,0 +1,28 @@
+#!/bin/sh
+# pre-commit: быстрые проверки только по тому, что меняется в коммите.
+# Полный набор — `make check`. Пропустить в крайнем случае: git commit --no-verify.
+set -eu
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+go_files=$(printf '%s\n' "$staged" | grep '\.go$' || true)
+mod_changed=$(printf '%s\n' "$staged" | grep -E '^go\.(mod|sum)$' || true)
+
+if [ -n "$mod_changed" ]; then
+	echo "pre-commit: go mod tidy -diff"
+	go mod tidy -diff
+fi
+
+[ -z "$go_files" ] && exit 0
+
+echo "pre-commit: gofmt"
+unformatted=$(gofmt -l $go_files)
+if [ -n "$unformatted" ]; then
+	echo "gofmt: не отформатированы (make fmt):"
+	echo "$unformatted"
+	exit 1
+fi
+
+pkgs=$(printf '%s\n' "$go_files" | xargs -n1 dirname | sort -u | sed 's|^|./|')
+echo "pre-commit: go vet и go test для" $pkgs
+go vet $pkgs
+go test -race -count=1 $pkgs
