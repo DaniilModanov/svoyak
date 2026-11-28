@@ -1,28 +1,28 @@
 #!/bin/sh
 # pre-commit: быстрые проверки только по тому, что меняется в коммите.
 # Полный набор — `make check`. Пропустить в крайнем случае: git commit --no-verify.
+# Пути передаются через NUL (-z / xargs -0), поэтому пробелы в именах не ломают проверки.
 set -eu
 
-staged=$(git diff --cached --name-only --diff-filter=ACMR)
-go_files=$(printf '%s\n' "$staged" | grep '\.go$' || true)
-mod_changed=$(printf '%s\n' "$staged" | grep -E '^go\.(mod|sum)$' || true)
+staged_go() { git diff --cached --name-only -z --diff-filter=ACMR -- '*.go'; }
 
-if [ -n "$mod_changed" ]; then
+if [ -n "$(git diff --cached --name-only --diff-filter=ACMR -- go.mod go.sum)" ]; then
 	echo "pre-commit: go mod tidy -diff"
 	go mod tidy -diff
 fi
 
-[ -z "$go_files" ] && exit 0
+[ -z "$(staged_go | tr -d '\0')" ] && exit 0
 
 echo "pre-commit: gofmt"
-unformatted=$(gofmt -l $go_files)
+unformatted=$(staged_go | xargs -0 gofmt -l)
 if [ -n "$unformatted" ]; then
 	echo "gofmt: не отформатированы (make fmt):"
 	echo "$unformatted"
 	exit 1
 fi
 
-pkgs=$(printf '%s\n' "$go_files" | xargs -n1 dirname | sort -u | sed 's|^|./|')
-echo "pre-commit: go vet и go test для" $pkgs
-go vet $pkgs
-go test -race -count=1 $pkgs
+# Пакеты изменённых файлов: ./dir, по одному на строку, NUL-разделённые для xargs.
+pkgs() { staged_go | xargs -0 -n1 dirname | sort -u | sed 's|^|./|' | tr '\n' '\0'; }
+echo "pre-commit: go vet и go test для изменённых пакетов"
+pkgs | xargs -0 go vet
+pkgs | xargs -0 go test -race -count=1
