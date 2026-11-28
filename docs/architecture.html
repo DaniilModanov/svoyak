@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Архитектура «Свояка»</title>
+<style>
+  :root {
+    --bg: #0b1020; --surface: #121a33; --surface-2: #1a2447; --line: #2f3d72;
+    --text: #eef1fa; --muted: #a3aed0; --gold: #f4c64f; --accent: #5b93ff; --note: #1d2a55;
+    --font-display: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;
+    --font-body: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 var(--font-body); -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); }
+  a:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+  .page { max-width: 1120px; margin: 0 auto; padding: var(--s7) var(--s5) 96px; }
+  .prose { max-width: 72ch; }
+  h1, h2, h3 { font-family: var(--font-display); font-weight: 800; line-height: 1.15; letter-spacing: .01em; }
+  h1 { font-size: clamp(36px, 5vw, 56px); margin: 0 0 var(--s4); }
+  h1 span { color: var(--gold); }
+  h2 { font-size: 30px; margin: var(--s7) 0 var(--s4); padding-top: var(--s4); border-top: 1px solid var(--line); }
+  h3 { font-size: 20px; margin: var(--s5) 0 var(--s2); }
+  p, li { color: var(--text); }
+  .lead { font-size: 19px; color: var(--muted); }
+  code { font-family: var(--font-mono); font-size: .88em; background: var(--surface-2); padding: 1px 6px; border-radius: 4px; }
+  nav.toc { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: var(--s4) var(--s5); margin: var(--s5) 0; max-width: 72ch; }
+  nav.toc ol { margin: var(--s2) 0 0; padding-left: var(--s5); }
+  nav.toc li { margin: 4px 0; }
+
+  figure { margin: var(--s5) 0; }
+  .diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: var(--s4); overflow-x: auto; }
+  .diagram svg { display: block; width: 100%; min-width: 860px; height: auto; }
+  figcaption { margin-top: var(--s3); color: var(--muted); font-size: 15px; max-width: 80ch; }
+  figcaption b { color: var(--text); }
+
+  /* SVG */
+  .zone { fill: rgb(255 255 255 / .02); stroke: var(--line); stroke-dasharray: 6 6; }
+  .zone.disk { fill: rgb(244 198 79 / .05); }
+  .node { fill: var(--surface-2); stroke: var(--line); stroke-width: 1.5; }
+  .node.store { fill: var(--note); }
+  .node.hl { stroke: var(--gold); stroke-width: 2; }
+  .edge { fill: none; stroke: var(--muted); stroke-width: 1.6; }
+  .edge.gold { stroke: var(--gold); stroke-dasharray: 6 4; }
+  .ah { fill: var(--muted); } .ah-g { fill: var(--gold); }
+  .life { stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 4 6; }
+  .note { fill: var(--note); stroke: var(--line); }
+  .dot { fill: var(--gold); }
+  .t-zone { font: 800 20px var(--font-display); fill: var(--gold); letter-spacing: .04em; }
+  .t-title { font: 700 15px var(--font-body); fill: var(--text); }
+  .t-body { font: 13px var(--font-mono); fill: var(--muted); }
+  .t-code { font: 12px var(--font-mono); fill: var(--gold); }
+  .t-edge { font: 12px var(--font-body); fill: var(--muted); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; }
+  .t-edge.gold { fill: var(--gold); }
+  .t-note { font: 12px var(--font-mono); fill: var(--text); }
+  .t-step { font: 800 16px var(--font-display); fill: var(--gold); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: var(--s4); margin-top: var(--s3); font-size: 14px; color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 28px; height: 0; border-top: 2px solid var(--muted); vertical-align: middle; margin-right: var(--s2); }
+  .legend span.push::before { border-top: 2px dashed var(--gold); }
+
+  .table-wrap { overflow-x: auto; margin: var(--s4) 0; }
+  table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: 15px; }
+  caption { text-align: left; font-weight: 700; padding-bottom: var(--s2); }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; background: var(--surface); }
+  td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  @media (max-width: 640px) { body { font-size: 16px; } .page { padding: var(--s5) var(--s4) 64px; } h2 { font-size: 26px; } }
+
+  @media print {
+    :root { --bg: #fff; --surface: #f6f7fb; --surface-2: #eef1f8; --line: #b9c1d9; --text: #111522; --muted: #4a536b; --gold: #8a6400; --accent: #1f4fbf; --note: #e6ebf7; }
+    body { font-size: 11pt; }
+    .page { max-width: none; padding: 0; }
+    nav.toc { display: none; }
+    h2 { break-before: page; border-top: 0; }
+    h2, h3 { break-after: avoid; }
+    figure, tr { break-inside: avoid; }
+    thead { display: table-header-group; }
+    .diagram { overflow: visible; }
+    .diagram svg { min-width: 0; }
+    @page { margin: 16mm; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+<article>
+  <header class="prose">
+    <h1>Архитектура <span>«Свояка»</span></h1>
+    <p class="lead">Как устроена сетевая «Своя игра» в папке <code>svoyak</code>: из чего состоит сервер, как браузеры обмениваются с ним данными, как проходит один вопрос и через какие фазы идёт партия. Схема отражает текущий код, без планов на будущее.</p>
+  </header>
+
+  <nav class="toc" aria-label="Содержание">
+    <strong>Содержание</strong>
+    <ol>
+      <li><a href="#components">Компоненты и связи</a></li>
+      <li><a href="#sequence">Как проходит один вопрос</a></li>
+      <li><a href="#phases">Фазы игры</a></li>
+      <li><a href="#packages">Пакеты кода</a></li>
+      <li><a href="#visibility">Кто что видит</a></li>
+      <li><a href="#storage">Хранение, тайминги и ограничения</a></li>
+    </ol>
+  </nav>
+
+  <section id="components">
+    <h2>1. Компоненты и связи</h2>
+    <div class="prose">
+      <p>Всё работает в одном процессе Go. Состояние каждой партии хранится в объекте комнаты <code>game.Room</code> в памяти сервера. Браузер ничего не решает сам: он рисует то, что прислал сервер, и отправляет действия участника.</p>
+    </div>
+    <figure>
+      <div class="diagram">
+        <svg viewBox="0 0 1040 680" role="img" aria-labelledby="c-title c-desc">
+          <title id="c-title">Схема компонентов</title>
+          <desc id="c-desc">Браузеры загружают клиент и отправляют HTTP-запросы серверу. Сервер передаёт действия комнатам игры и рассылает обновления через SSE. Хранилище пакетов открывает архивы .siq с диска.</desc>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah"/></marker>
+<marker id="ah-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah-g"/></marker>
+</defs>
+<rect class="zone" x="16" y="16" width="270" height="650" rx="14"/>
+<text class="t-zone" x="34" y="46">Браузеры</text>
+<text class="t-body" x="34" y="68">ведущий · игроки · зрители</text>
+<rect class="node" x="32" y="92" width="238" height="78" rx="10"/>
+<text class="t-title" x="46" y="118">index.html</text>
+<text class="t-code" x="256" y="118" text-anchor="end">web/static</text>
+<text class="t-body" x="46" y="140">оболочка страницы</text>
+<rect class="node" x="32" y="186" width="238" height="210" rx="10"/>
+<text class="t-title" x="46" y="212">app.js</text>
+<text class="t-code" x="256" y="212" text-anchor="end">920 строк</text>
+<text class="t-body" x="46" y="234">маршруты #/ и #/room/{id}</text>
+<text class="t-body" x="46" y="253">главная, вход, игровой экран</text>
+<text class="t-body" x="46" y="272">patch(): перерисовка областей</text>
+<text class="t-body" x="46" y="291">  только при изменении</text>
+<text class="t-body" x="46" y="310">таймер по serverNow</text>
+<text class="t-body" x="46" y="329">кнопка «Ответить» и пробел</text>
+<rect class="node" x="32" y="412" width="238" height="78" rx="10"/>
+<text class="t-title" x="46" y="438">app.css</text>
+<text class="t-body" x="46" y="460">дизайн-токены в :root</text>
+<rect class="node store" x="32" y="506" width="238" height="98" rx="10"/>
+<text class="t-title" x="46" y="532">localStorage</text>
+<text class="t-body" x="46" y="554">svoyak:name — имя</text>
+<text class="t-body" x="46" y="573">svoyak:room:{id} — токен</text>
+<text class="t-body" x="46" y="592">  участника комнаты</text>
+<rect class="zone" x="330" y="16" width="694" height="560" rx="14"/>
+<text class="t-zone" x="348" y="46">Процесс сервера</text>
+<text class="t-body" x="348" y="68">cmd/server · один бинарник, стандартная библиотека Go</text>
+<rect class="node" x="350" y="92" width="300" height="78" rx="10"/>
+<text class="t-title" x="364" y="118">web.Static()</text>
+<text class="t-code" x="636" y="118" text-anchor="end">web</text>
+<text class="t-body" x="364" y="140">клиент встроен через embed.FS</text>
+<text class="t-body" x="364" y="159">или -web web/static с диска</text>
+<rect class="node" x="350" y="196" width="300" height="196" rx="10"/>
+<text class="t-title" x="364" y="222">server.Server</text>
+<text class="t-code" x="636" y="222" text-anchor="end">server</text>
+<text class="t-body" x="364" y="244">net/http ServeMux:</text>
+<text class="t-body" x="364" y="263">GET  /api/packs · POST /api/packs</text>
+<text class="t-body" x="364" y="282">GET  /api/rooms · POST /api/rooms</text>
+<text class="t-body" x="364" y="301">POST /api/rooms/{id}/join</text>
+<text class="t-body" x="364" y="320">GET  /api/rooms/{id}/events  (SSE)</text>
+<text class="t-body" x="364" y="339">POST /api/rooms/{id}/action</text>
+<text class="t-body" x="364" y="358">GET  /api/rooms/{id}/media?p=</text>
+<text class="t-body" x="364" y="377">janitor: удаляет пустые комнаты</text>
+<rect class="node" x="350" y="430" width="300" height="120" rx="10"/>
+<text class="t-title" x="364" y="456">server.PackStore</text>
+<text class="t-code" x="636" y="456" text-anchor="end">packs.go</text>
+<text class="t-body" x="364" y="478">список .siq из папки -packs</text>
+<text class="t-body" x="364" y="497">загрузки → -uploads</text>
+<text class="t-body" x="364" y="516">кэш открытых архивов</text>
+<rect class="node" x="706" y="196" width="298" height="196" rx="10"/>
+<text class="t-title" x="720" y="222">game.Room  × N</text>
+<text class="t-code" x="990" y="222" text-anchor="end">game</text>
+<text class="t-body" x="720" y="244">mutex на комнату</text>
+<text class="t-body" x="720" y="263">участники: ведущий, места, зрители</text>
+<text class="t-body" x="720" y="282">машина фаз (flow.go)</text>
+<text class="t-body" x="720" y="301">таймеры фаз с поколением gen</text>
+<text class="t-body" x="720" y="320">лента событий и чат</text>
+<text class="t-body" x="720" y="339">View(c) — версия для участника</text>
+<text class="t-body" x="720" y="358">notify() → подписчикам</text>
+<rect class="node" x="706" y="430" width="298" height="120" rx="10"/>
+<text class="t-title" x="720" y="456">siq.Archive</text>
+<text class="t-code" x="990" y="456" text-anchor="end">siq</text>
+<text class="t-body" x="720" y="478">content.xml → siq.Package</text>
+<text class="t-body" x="720" y="497">раунды · темы · вопросы</text>
+<text class="t-body" x="720" y="516">медиа из zip по имени</text>
+<rect class="zone disk" x="330" y="598" width="694" height="68" rx="14"/>
+<text class="t-zone" x="348" y="628">Диск</text>
+<text class="t-body" x="348" y="650">game_examples/*.siq  ·  $TMPDIR/svoyak-uploads/*.siq</text>
+<path class="edge" d="M270 131 H348" marker-end="url(#ah)"/>
+<text class="t-edge" x="280" y="124" text-anchor="start">статика</text>
+<path class="edge" d="M270 236 H348" marker-end="url(#ah)"/>
+<text class="t-edge" x="280" y="229" text-anchor="start">POST: создать, войти, действие</text>
+<path class="edge gold" d="M348 282 H272" marker-end="url(#ah-g)"/>
+<text class="t-edge" x="280" y="275" text-anchor="start">SSE: View в JSON</text>
+<path class="edge" d="M270 328 H348" marker-end="url(#ah)"/>
+<text class="t-edge" x="280" y="321" text-anchor="start">GET media?p=…</text>
+<path class="edge" d="M270 450 H310 V500 H348" marker-end="url(#ah)"/>
+<text class="t-edge" x="280" y="443" text-anchor="start">POST .siq</text>
+<path class="edge" d="M270 556 H300 V364 H348" marker-end="url(#ah)"/>
+<text class="t-edge" x="280" y="574">токен в ?token=</text>
+<path class="edge" d="M650 250 H704" marker-end="url(#ah)"/>
+<text class="t-edge" x="656" y="243" text-anchor="start">Do · View</text>
+<path class="edge gold" d="M704 300 H652" marker-end="url(#ah-g)"/>
+<text class="t-edge" x="662" y="293" text-anchor="start">notify</text>
+<path class="edge" d="M650 350 H704" marker-end="url(#ah)"/>
+<text class="t-edge" x="656" y="343" text-anchor="start">Subscribe</text>
+<path class="edge" d="M500 392 V428" marker-end="url(#ah)"/>
+<text class="t-edge" x="508" y="414" text-anchor="start">Get(packId)</text>
+<path class="edge" d="M650 490 H704" marker-end="url(#ah)"/>
+<text class="t-edge" x="656" y="483" text-anchor="start">siq.Open</text>
+<path class="edge" d="M855 392 V428" marker-end="url(#ah)"/>
+<text class="t-edge" x="863" y="414" text-anchor="start">раунды, Media()</text>
+<path class="edge" d="M855 550 V596" marker-end="url(#ah)"/>
+<text class="t-edge" x="863" y="578" text-anchor="start">чтение zip</text>
+<path class="edge" d="M500 550 V596" marker-end="url(#ah)"/>
+<text class="t-edge" x="508" y="578" text-anchor="start">сохранение загрузки</text>
+<path class="edge" d="M500 170 V194" marker-end="url(#ah)"/>
+        </svg>
+      </div>
+      <div class="legend" aria-hidden="true"><span>запрос или вызов</span><span class="push">рассылка изменений</span></div>
+      <figcaption><b>Рис. 1.</b> Запросы от браузера идут обычным HTTP, а обновления состояния — одним долгим SSE-потоком на каждую вкладку. Медиа из вопросов отдаются прямо из zip-архива пакета.</figcaption>
+    </figure>
+  </section>
+
+  <section id="sequence">
+    <h2>2. Как проходит один вопрос</h2>
+    <div class="prose">
+      <p>Каждое действие — это короткий POST-запрос. Комната меняет состояние под мьютексом и будит подписчиков, а каждый SSE-обработчик собирает для своего участника свежую <code>View</code> и отправляет её. Таймеры фаз работают на сервере, браузер только рисует полосу по полям <code>deadline</code> и <code>serverNow</code>.</p>
+    </div>
+    <figure>
+      <div class="diagram">
+        <svg viewBox="0 0 1020 778" role="img" aria-labelledby="s-title s-desc">
+          <title id="s-title">Последовательность обычного вопроса</title>
+          <desc id="s-desc">Игрок А выбирает вопрос, сервер читает его и открывает кнопки, Игрок Б нажимает первым и отвечает, ведущий засчитывает ответ, все получают новый счёт.</desc>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah"/></marker>
+<marker id="ah-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah-g"/></marker>
+</defs>
+<rect class="node" x="30" y="16" width="160" height="56" rx="10"/>
+<text class="t-title" x="110" y="40" text-anchor="middle">Игрок А</text>
+<text class="t-body" x="110" y="60" text-anchor="middle">браузер</text>
+<path class="life" d="M110 72 V748"/>
+<rect class="node" x="210" y="16" width="160" height="56" rx="10"/>
+<text class="t-title" x="290" y="40" text-anchor="middle">Игрок Б</text>
+<text class="t-body" x="290" y="60" text-anchor="middle">браузер</text>
+<path class="life" d="M290 72 V748"/>
+<rect class="node store" x="420" y="16" width="160" height="56" rx="10"/>
+<text class="t-title" x="500" y="40" text-anchor="middle">server.Server</text>
+<text class="t-body" x="500" y="60" text-anchor="middle">HTTP + SSE</text>
+<path class="life" d="M500 72 V748"/>
+<rect class="node store" x="620" y="16" width="160" height="56" rx="10"/>
+<text class="t-title" x="700" y="40" text-anchor="middle">game.Room</text>
+<text class="t-body" x="700" y="60" text-anchor="middle">правила</text>
+<path class="life" d="M700 72 V748"/>
+<rect class="node" x="830" y="16" width="160" height="56" rx="10"/>
+<text class="t-title" x="910" y="40" text-anchor="middle">Ведущий</text>
+<text class="t-body" x="910" y="60" text-anchor="middle">браузер</text>
+<path class="life" d="M910 72 V748"/>
+<text class="t-step" x="16" y="110">1</text>
+<path class="edge" d="M110 106 H496" marker-end="url(#ah)"/>
+<text class="t-edge" x="305.0" y="99" text-anchor="middle">POST action {type: pick}</text>
+<path class="edge" d="M500 146 H696" marker-end="url(#ah)"/>
+<text class="t-edge" x="600.0" y="139" text-anchor="middle">Room.Do(): pick → startQuestion</text>
+<rect class="note" x="535.0" y="170" width="330" height="28" rx="6"/>
+<text class="t-note" x="700" y="189" text-anchor="middle">фаза question · таймер чтения по длине текста</text>
+<path class="edge gold" d="M700 228 H504" marker-end="url(#ah-g)"/>
+<text class="t-edge" x="600.0" y="221" text-anchor="middle">notify() → каналы подписчиков</text>
+<text class="t-step" x="16" y="272">2</text>
+<path class="edge gold" d="M500 268 H114" marker-end="url(#ah-g)"/>
+<path class="edge gold" d="M500 268 H906" marker-end="url(#ah-g)"/>
+<circle class="dot" cx="290" cy="268" r="4"/>
+<text class="t-edge gold" x="395.0" y="261" text-anchor="middle">SSE: каждому своя View — вопрос и таймер</text>
+<rect class="note" x="535.0" y="296" width="330" height="28" rx="6"/>
+<text class="t-note" x="700" y="315" text-anchor="middle">таймер истёк → openButtons() · окно 5 с</text>
+<text class="t-step" x="16" y="358">3</text>
+<path class="edge gold" d="M500 354 H114" marker-end="url(#ah-g)"/>
+<path class="edge gold" d="M500 354 H906" marker-end="url(#ah-g)"/>
+<circle class="dot" cx="290" cy="354" r="4"/>
+<text class="t-edge gold" x="395.0" y="347" text-anchor="middle">SSE: buttonsOpen — рамка табло горит</text>
+<text class="t-step" x="16" y="402">4</text>
+<path class="edge" d="M290 398 H496" marker-end="url(#ah)"/>
+<text class="t-edge" x="395.0" y="391" text-anchor="middle">POST action {buzz} — первым</text>
+<path class="edge" d="M500 438 H696" marker-end="url(#ah)"/>
+<text class="t-edge" x="600.0" y="431" text-anchor="middle">buzz(Б) → beginAnswer · 20 с</text>
+<path class="edge" d="M110 478 H496" marker-end="url(#ah)"/>
+<text class="t-edge" x="305.0" y="471" text-anchor="middle">{buzz} позже — пропуск</text>
+<text class="t-step" x="16" y="522">5</text>
+<path class="edge gold" d="M500 518 H114" marker-end="url(#ah-g)"/>
+<path class="edge gold" d="M500 518 H906" marker-end="url(#ah-g)"/>
+<circle class="dot" cx="290" cy="518" r="4"/>
+<text class="t-edge gold" x="395.0" y="511" text-anchor="middle">SSE: отвечает Игрок Б</text>
+<path class="edge" d="M290 562 H496" marker-end="url(#ah)"/>
+<text class="t-edge" x="395.0" y="555" text-anchor="middle">{say: текст ответа}</text>
+<text class="t-step" x="16" y="606">6</text>
+<path class="edge" d="M910 602 H504" marker-end="url(#ah)"/>
+<text class="t-edge" x="705.0" y="595" text-anchor="middle">{judge, correct: true}</text>
+<path class="edge" d="M500 642 H696" marker-end="url(#ah)"/>
+<text class="t-edge" x="600.0" y="635" text-anchor="middle">applyVerdict: +цена, Б выбирает</text>
+<text class="t-step" x="16" y="686">7</text>
+<path class="edge gold" d="M500 682 H114" marker-end="url(#ah-g)"/>
+<path class="edge gold" d="M500 682 H906" marker-end="url(#ah-g)"/>
+<circle class="dot" cx="290" cy="682" r="4"/>
+<text class="t-edge gold" x="395.0" y="675" text-anchor="middle">SSE: правильный ответ и новый счёт</text>
+<rect class="note" x="535.0" y="710" width="330" height="28" rx="6"/>
+<text class="t-note" x="700" y="729" text-anchor="middle">5 с показа → afterAnswer() → фаза choose</text>
+        </svg>
+      </div>
+      <figcaption><b>Рис. 2.</b> Обычный вопрос с кнопкой. При ошибке <code>applyVerdict</code> снимает цену, отмечает игрока как «уже отвечал» и снова открывает кнопки для остальных. Если никто не нажал за 5 секунд, показывается ответ. Нажатие до открытия кнопок — фальстарт: кнопка блокируется на 1 секунду.</figcaption>
+    </figure>
+  </section>
+
+  <section id="phases">
+    <h2>3. Фазы игры</h2>
+    <div class="prose">
+      <p>Комната — это машина состояний. Текущая фаза хранится в поле <code>phase</code>, переходы описаны в <code>game/flow.go</code>. Особые вопросы из пакета (атрибут <code>type</code>) уводят партию в отдельные ветки, но все ветки сходятся в показе ответа.</p>
+    </div>
+    <figure>
+      <div class="diagram">
+        <svg viewBox="0 0 1040 640" role="img" aria-labelledby="f-title f-desc">
+          <title id="f-title">Диаграмма фаз</title>
+          <desc id="f-desc">Из лобби игра переходит к заставке раунда, затем к выбору вопроса. Оттуда ветки ведут к коту в мешке, аукциону, обычному вопросу и письменному ответу, все они сходятся в показе ответа. После финала — итоги.</desc>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah"/></marker>
+<marker id="ah-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah-g"/></marker>
+</defs>
+<rect class="node" x="20" y="60" width="150" height="52" rx="26"/>
+<text class="t-title" x="95" y="83" text-anchor="middle">Лобби</text>
+<text class="t-code" x="95" y="101" text-anchor="middle">lobby</text>
+<rect class="node" x="210" y="60" width="150" height="52" rx="26"/>
+<text class="t-title" x="285" y="83" text-anchor="middle">Заставка раунда</text>
+<text class="t-code" x="285" y="101" text-anchor="middle">roundIntro</text>
+<rect class="node hl" x="400" y="60" width="150" height="52" rx="26"/>
+<text class="t-title" x="475" y="83" text-anchor="middle">Выбор вопроса</text>
+<text class="t-code" x="475" y="101" text-anchor="middle">choose</text>
+<rect class="node" x="20" y="200" width="150" height="52" rx="26"/>
+<text class="t-title" x="95" y="223" text-anchor="middle">Финал: темы</text>
+<text class="t-code" x="95" y="241" text-anchor="middle">finalRemove</text>
+<rect class="node" x="20" y="310" width="150" height="52" rx="26"/>
+<text class="t-title" x="95" y="333" text-anchor="middle">Финал: ставки</text>
+<text class="t-code" x="95" y="351" text-anchor="middle">finalStake</text>
+<rect class="node" x="190" y="200" width="150" height="52" rx="26"/>
+<text class="t-title" x="265" y="223" text-anchor="middle">Кот: кому</text>
+<text class="t-code" x="265" y="241" text-anchor="middle">secretTransfer</text>
+<rect class="node" x="190" y="310" width="150" height="52" rx="26"/>
+<text class="t-title" x="265" y="333" text-anchor="middle">Кот: цена</text>
+<text class="t-code" x="265" y="351" text-anchor="middle">secretPrice</text>
+<rect class="node" x="380" y="200" width="150" height="52" rx="26"/>
+<text class="t-title" x="455" y="223" text-anchor="middle">Аукцион</text>
+<text class="t-code" x="455" y="241" text-anchor="middle">auction</text>
+<rect class="node hl" x="570" y="200" width="150" height="52" rx="26"/>
+<text class="t-title" x="645" y="223" text-anchor="middle">Вопрос</text>
+<text class="t-code" x="645" y="241" text-anchor="middle">question</text>
+<rect class="node" x="760" y="200" width="150" height="52" rx="26"/>
+<text class="t-title" x="835" y="223" text-anchor="middle">Письменный ответ</text>
+<text class="t-code" x="835" y="241" text-anchor="middle">written</text>
+<rect class="node" x="760" y="310" width="150" height="52" rx="26"/>
+<text class="t-title" x="835" y="333" text-anchor="middle">Проверка</text>
+<text class="t-code" x="835" y="351" text-anchor="middle">writtenJudge</text>
+<rect class="node hl" x="380" y="430" width="340" height="52" rx="26"/>
+<text class="t-title" x="550" y="453" text-anchor="middle">Показ ответа</text>
+<text class="t-code" x="550" y="471" text-anchor="middle">answer</text>
+<rect class="node" x="475" y="540" width="150" height="52" rx="26"/>
+<text class="t-title" x="550" y="563" text-anchor="middle">Итоги</text>
+<text class="t-code" x="550" y="581" text-anchor="middle">gameOver</text>
+<path class="edge" d="M170 86 H208" marker-end="url(#ah)"/>
+<text class="t-edge" x="172" y="78" text-anchor="start">старт</text>
+<path class="edge" d="M360 86 H398" marker-end="url(#ah)"/>
+<path class="edge" d="M240 112 V170 H95 V198" marker-end="url(#ah)"/>
+<text class="t-edge" x="104" y="164" text-anchor="start">финальный раунд</text>
+<path class="edge" d="M95 252 V308" marker-end="url(#ah)"/>
+<text class="t-edge" x="104" y="284" text-anchor="start">осталась одна тема</text>
+<path class="edge" d="M475 112 V156 H265 V198" marker-end="url(#ah)"/>
+<text class="t-edge" x="272" y="186" text-anchor="start">кот в мешке</text>
+<path class="edge" d="M475 112 V198" marker-end="url(#ah)"/>
+<text class="t-edge" x="482" y="186" text-anchor="start">аукцион</text>
+<path class="edge" d="M475 156 H645 V198" marker-end="url(#ah)"/>
+<text class="t-edge" x="652" y="186" text-anchor="start">обычный, без риска, для себя</text>
+<path class="edge" d="M645 156 H835 V198" marker-end="url(#ah)"/>
+<text class="t-edge" x="842" y="186" text-anchor="start">для всех</text>
+<path class="edge" d="M265 252 V308" marker-end="url(#ah)"/>
+<text class="t-edge" x="272" y="284" text-anchor="start">цена на выбор</text>
+<path class="edge" d="M340 336 H600 V254" marker-end="url(#ah)"/>
+<text class="t-edge" x="420" y="328" text-anchor="start">цена выбрана</text>
+<path class="edge" d="M530 226 H568" marker-end="url(#ah)"/>
+<text class="t-edge" x="470" y="268" text-anchor="middle">победитель торгов</text>
+<path class="edge" d="M835 252 V308" marker-end="url(#ah)"/>
+<text class="t-edge" x="842" y="284" text-anchor="start">все ответили / время</text>
+<path class="edge" d="M670 254 V428" marker-end="url(#ah)"/>
+<text class="t-edge" x="678" y="400" text-anchor="start">верно · все ошиблись · время</text>
+<path class="edge" d="M835 362 V456 H722" marker-end="url(#ah)"/>
+<text class="t-edge" x="842" y="410" text-anchor="start">все отмечены</text>
+<path class="edge" d="M95 362 V610 H1000 V226 H912" marker-end="url(#ah)"/>
+<text class="t-edge" x="120" y="602" text-anchor="start">финальный вопрос: ставки сделаны</text>
+<path class="edge gold" d="M380 444 H362 V132 H430 V114" marker-end="url(#ah-g)"/>
+<text class="t-edge" x="368" y="380" text-anchor="start">есть несыгранные</text>
+<path class="edge gold" d="M380 470 H180 V100 H208" marker-end="url(#ah-g)"/>
+<text class="t-edge" x="190" y="462" text-anchor="start">раунд сыгран</text>
+<path class="edge gold" d="M550 482 V538" marker-end="url(#ah-g)"/>
+<text class="t-edge" x="558" y="516" text-anchor="start">после финала</text>
+        </svg>
+      </div>
+      <div class="legend" aria-hidden="true"><span>переход по действию или таймеру</span><span class="push">возврат после показа ответа</span></div>
+      <figcaption><b>Рис. 3.</b> Пропущены короткие пути: «кот без вопроса» (<code>secretNoQuestion</code>) сразу начисляет цену и идёт к показу ответа; если цена кота известна, вопрос начинается сразу после выбора игрока; «Сыграть ещё раз» возвращает из итогов в лобби. Ведущий может досрочно перейти дальше в любой фазе с таймером (действие <code>next</code>) или закончить раунд (<code>nextRound</code>).</figcaption>
+    </figure>
+  </section>
+
+  <section id="packages">
+    <h2>4. Пакеты кода</h2>
+    <div class="table-wrap">
+      <table>
+        <caption>Состав проекта (строки — по текущим файлам)</caption>
+        <thead><tr><th scope="col">Пакет</th><th scope="col">Файлы</th><th scope="col">Отвечает за</th><th scope="col">Строк</th></tr></thead>
+        <tbody>
+          <tr><td><code>cmd/server</code></td><td>main.go</td><td>Флаги <code>-addr</code>, <code>-packs</code>, <code>-uploads</code>, <code>-web</code>; запуск HTTP-сервера</td><td class="num">47</td></tr>
+          <tr><td><code>server</code></td><td>server.go, packs.go</td><td>Маршруты API, SSE-поток, приём действий, раздача медиа, загрузка и кэш пакетов, удаление пустых комнат</td><td class="num">351 + 148</td></tr>
+          <tr><td><code>game</code></td><td>types.go</td><td>Тайминги, фазы, роли, формат действий и View</td><td class="num">239</td></tr>
+          <tr><td></td><td>room.go</td><td>Комната, вход участников, подписки, таймеры, лента событий, сборка контента вопроса</td><td class="num">437</td></tr>
+          <tr><td></td><td>flow.go</td><td>Правила: раунды, выбор, кот в мешке, аукцион, кнопка и вердикт, письменные ответы, финал</td><td class="num">1001</td></tr>
+          <tr><td></td><td>view.go</td><td>Персональная View: скрывает ответ, чужие ставки и ответы</td><td class="num">156</td></tr>
+          <tr><td><code>siq</code></td><td>model.go, archive.go</td><td>Модель пакета SIGame v5 и чтение zip-архива с медиа</td><td class="num">193 + 160</td></tr>
+          <tr><td><code>cmd/siqdump</code></td><td>main.go</td><td>Печать структуры пакета в консоль или JSON</td><td class="num">101</td></tr>
+          <tr><td><code>web</code></td><td>embed.go, static/*</td><td>Клиент: index.html, app.js, app.css. Встраивается в бинарник</td><td class="num">15 + 920 + 300</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="prose">
+      <p>Зависимости идут в одну сторону: <code>cmd/server</code> → <code>server</code> → <code>game</code> → <code>siq</code>. Пакет <code>game</code> ничего не знает об HTTP, поэтому правила можно тестировать и переиспользовать отдельно от сервера.</p>
+    </div>
+  </section>
+
+  <section id="visibility">
+    <h2>5. Кто что видит</h2>
+    <div class="prose"><p>Скрытием занимается сервер: <code>Room.View(c)</code> собирает отдельную версию состояния для каждого участника. Поэтому скрытые данные не попадают в браузер, даже если открыть инструменты разработчика.</p></div>
+    <div class="table-wrap">
+      <table>
+        <caption>Видимость данных</caption>
+        <thead><tr><th scope="col">Данные</th><th scope="col">Ведущий</th><th scope="col">Игрок</th><th scope="col">Зритель</th></tr></thead>
+        <tbody>
+          <tr><td>Правильный и неверные ответы</td><td>всегда, пока идёт вопрос</td><td>правильный — при показе ответа и проверке</td><td>как у игрока</td></tr>
+          <tr><td>Ставки в финале</td><td>всегда</td><td>своя; чужие — после окончания приёма ответов</td><td>после окончания приёма ответов</td></tr>
+          <tr><td>Письменные ответы</td><td>сразу после отправки</td><td>свой; чужие — при проверке</td><td>при проверке</td></tr>
+          <tr><td>Текст ответа отвечающего (<code>say</code>)</td><td>да</td><td>да</td><td>да</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="storage">
+    <h2>6. Хранение, тайминги и ограничения</h2>
+    <div class="prose">
+      <h3>Где что хранится</h3>
+      <ul>
+        <li><b>Комнаты и счёт</b> — только в памяти процесса. После перезапуска сервера они пропадают.</li>
+        <li><b>Пакеты</b> — файлы <code>.siq</code> в папке <code>-packs</code> и загруженные в <code>-uploads</code>. Открытые архивы кэшируются в <code>PackStore</code>.</li>
+        <li><b>Участник</b> — случайный токен из ответа на создание комнаты или вход. Браузер хранит его в <code>localStorage</code> и после перезагрузки возвращается на своё место.</li>
+        <li><b>Очистка</b> — фоновая задача раз в минуту удаляет комнаты, где больше 30 минут нет ни одного подключения.</li>
+      </ul>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <caption>Тайминги по умолчанию (<code>game.DefaultConfig()</code>)</caption>
+        <thead><tr><th scope="col">Этап</th><th scope="col">Длительность</th></tr></thead>
+        <tbody>
+          <tr><td>Заставка раунда</td><td class="num">4 с</td></tr>
+          <tr><td>Чтение вопроса</td><td class="num">65 мс на символ текста; 4 с на картинку; 15 с на аудио или видео без длительности; итог от 3 до 90 с</td></tr>
+          <tr><td>Окно для нажатия кнопки</td><td class="num">5 с</td></tr>
+          <tr><td>Устный ответ</td><td class="num">20 с</td></tr>
+          <tr><td>Блокировка за фальстарт</td><td class="num">1 с</td></tr>
+          <tr><td>Показ ответа</td><td class="num">5 с (+3 с, если у ответа есть медиа)</td></tr>
+          <tr><td>Письменный ответ на «вопрос для всех»</td><td class="num">чтение + 30 с</td></tr>
+          <tr><td>Ставки в финале</td><td class="num">30 с</td></tr>
+          <tr><td>Ответ в финале</td><td class="num">чтение + 45 с</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="prose">
+      <h3>Ограничения текущей архитектуры</h3>
+      <ul>
+        <li>Один процесс и состояние в памяти: горизонтально масштабировать нельзя без внешнего хранилища и общей шины событий.</li>
+        <li>При каждом изменении участнику уходит вся View целиком. Для компании до 12 игроков это просто и надёжно, но для больших комнат стоит перейти на отправку только изменений.</li>
+        <li>Медиа читается из архива в память при каждом запросе. Для больших видео лучше отдавать несжатые записи zip напрямую по смещению.</li>
+        <li>Нет аккаунтов и голосовой связи. Режима без ведущего тоже нет.</li>
+      </ul>
+    </div>
+  </section>
+</article>
+</main>
+</body>
+</html>

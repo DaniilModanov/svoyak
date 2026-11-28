@@ -1,0 +1,12 @@
+# пакеты вопросов: большие и с чужими медиа — держим локально
+game_examples/*.siq
+
+# сборка
+*.exe
+*.test
+*.out
+
+# IDE / ОС
+.idea/
+.vscode/
+.DS_Store

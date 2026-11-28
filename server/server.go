@@ -1,0 +1,351 @@
+// Package server — HTTP-слой: список пакетов и комнат, вход в комнату,
+// поток состояния (Server-Sent Events), приём действий и раздача медиа из .siq.
+package server
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net/http"
+	"path"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"svoyak/game"
+)
+
+type Options struct {
+	PacksDir    string        // папка с .siq (по умолчанию game_examples)
+	UploadDir   string        // куда сохранять загруженные пакеты
+	Static      fs.FS         // веб-клиент
+	Game        game.Config   // тайминги
+	MaxUpload   int64         // предел размера загрузки, байт
+	RoomIdleTTL time.Duration // через сколько удалять пустую комнату
+}
+
+type Server struct {
+	opt   Options
+	packs *PackStore
+	mux   *http.ServeMux
+
+	mu    sync.RWMutex
+	rooms map[string]*game.Room
+}
+
+func New(opt Options) (*Server, error) {
+	if opt.MaxUpload == 0 {
+		opt.MaxUpload = 1 << 30
+	}
+	if opt.RoomIdleTTL == 0 {
+		opt.RoomIdleTTL = 30 * time.Minute
+	}
+	ps, err := NewPackStore(opt.PacksDir, opt.UploadDir)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{opt: opt, packs: ps, mux: http.NewServeMux(), rooms: map[string]*game.Room{}}
+	s.routes()
+	go s.janitor()
+	return s, nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /api/packs", s.handlePacks)
+	s.mux.HandleFunc("POST /api/packs", s.handleUpload)
+	s.mux.HandleFunc("GET /api/rooms", s.handleRooms)
+	s.mux.HandleFunc("POST /api/rooms", s.handleCreate)
+	s.mux.HandleFunc("GET /api/rooms/{id}", s.handleRoom)
+	s.mux.HandleFunc("POST /api/rooms/{id}/join", s.handleJoin)
+	s.mux.HandleFunc("GET /api/rooms/{id}/events", s.handleEvents)
+	s.mux.HandleFunc("POST /api/rooms/{id}/action", s.handleAction)
+	s.mux.HandleFunc("GET /api/rooms/{id}/media", s.handleMedia)
+	s.mux.Handle("/", spa(s.opt.Static))
+}
+
+// ---- пакеты ----
+
+func (s *Server) handlePacks(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.packs.List())
+}
+
+func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, s.opt.MaxUpload)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Ожидается файл .siq")
+		return
+	}
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "Файл не передан")
+			return
+		}
+		if part.FormName() != "file" {
+			continue
+		}
+		name := part.FileName()
+		if !strings.EqualFold(path.Ext(name), ".siq") {
+			writeErr(w, http.StatusBadRequest, "Нужен файл с расширением .siq")
+			return
+		}
+		info, err := s.packs.Add(part, name)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, info)
+		return
+	}
+}
+
+// ---- комнаты ----
+
+func (s *Server) handleRooms(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	list := make([]game.RoomInfo, 0, len(s.rooms))
+	for _, room := range s.rooms {
+		list = append(list, room.Info())
+	}
+	s.mu.RUnlock()
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	writeJSON(w, http.StatusOK, list)
+}
+
+type createReq struct {
+	UserName   string    `json:"userName"`
+	RoomName   string    `json:"roomName"`
+	Password   string    `json:"password"`
+	PackID     string    `json:"packId"`
+	MaxPlayers int       `json:"maxPlayers"`
+	Role       game.Role `json:"role"`
+}
+
+type joinResp struct {
+	RoomID string `json:"roomId"`
+	Token  string `json:"token"`
+}
+
+func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
+	var req createReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	pack, err := s.packs.Get(req.PackID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.MaxPlayers == 0 {
+		req.MaxPlayers = 3
+	}
+	room := game.NewRoom(req.RoomName, req.Password, pack, req.MaxPlayers, s.opt.Game)
+	c, err := room.Join(req.UserName, req.Role, req.Password)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.mu.Lock()
+	s.rooms[room.ID] = room
+	s.mu.Unlock()
+	log.Printf("комната %s «%s» создана, пакет «%s»", room.ID, room.Name, pack.Name())
+	writeJSON(w, http.StatusOK, joinResp{RoomID: room.ID, Token: c.Token})
+}
+
+func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
+	room := s.room(w, r)
+	if room == nil {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"room":   room.Info(),
+		"member": room.ClientByToken(r.URL.Query().Get("token")) != nil,
+	})
+}
+
+type joinReq struct {
+	UserName string    `json:"userName"`
+	Password string    `json:"password"`
+	Role     game.Role `json:"role"`
+}
+
+func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
+	room := s.room(w, r)
+	if room == nil {
+		return
+	}
+	var req joinReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	c, err := room.Join(req.UserName, req.Role, req.Password)
+	if err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, game.ErrPassword) {
+			code = http.StatusForbidden
+		}
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, joinResp{RoomID: room.ID, Token: c.Token})
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	room := s.room(w, r)
+	if room == nil {
+		return
+	}
+	c := room.ClientByToken(r.URL.Query().Get("token"))
+	if c == nil {
+		writeErr(w, http.StatusForbidden, "Вы не участник этой комнаты")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "Потоковая передача не поддерживается")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Accel-Buffering", "no")
+
+	ch, unsubscribe := room.Subscribe(c)
+	defer unsubscribe()
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ping.C:
+			fmt.Fprint(w, ": ping\n\n")
+			flusher.Flush()
+		case <-ch:
+			data, err := json.Marshal(room.View(c))
+			if err != nil {
+				log.Printf("view: %v", err)
+				return
+			}
+			fmt.Fprintf(w, "data: %s\n\n", data)
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
+	room := s.room(w, r)
+	if room == nil {
+		return
+	}
+	c := room.ClientByToken(r.URL.Query().Get("token"))
+	if c == nil {
+		writeErr(w, http.StatusForbidden, "Вы не участник этой комнаты")
+		return
+	}
+	var a game.Action
+	if !readJSON(w, r, &a) {
+		return
+	}
+	if err := room.Do(c, a); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	room := s.room(w, r)
+	if room == nil {
+		return
+	}
+	p := r.URL.Query().Get("p")
+	data, err := room.Media(p)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, path.Base(p), time.Time{}, bytes.NewReader(data))
+}
+
+func (s *Server) room(w http.ResponseWriter, r *http.Request) *game.Room {
+	s.mu.RLock()
+	room := s.rooms[r.PathValue("id")]
+	s.mu.RUnlock()
+	if room == nil {
+		writeErr(w, http.StatusNotFound, "Комната не найдена")
+	}
+	return room
+}
+
+// janitor удаляет комнаты, в которых долго никого нет.
+func (s *Server) janitor() {
+	for range time.Tick(time.Minute) {
+		s.mu.Lock()
+		for id, room := range s.rooms {
+			if room.Idle(s.opt.RoomIdleTTL) {
+				room.Close()
+				delete(s.rooms, id)
+				log.Printf("комната %s удалена: пустует", id)
+			}
+		}
+		s.mu.Unlock()
+	}
+}
+
+// ---- статика ----
+
+// spa раздаёт клиент; неизвестные пути отдают index.html.
+func spa(static fs.FS) http.Handler {
+	files := http.FileServer(http.FS(static))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if name == "" {
+			name = "index.html"
+		}
+		if _, err := fs.Stat(static, name); err != nil {
+			r.URL.Path = "/"
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	})
+}
+
+// ---- JSON ----
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		writeErr(w, http.StatusBadRequest, "Некорректный запрос")
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

@@ -1,0 +1,437 @@
+package game
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"svoyak/siq"
+)
+
+var (
+	ErrPassword = errors.New("Неверный пароль")
+	ErrName     = errors.New("Введите имя")
+)
+
+// Client — участник комнаты (ведущий, игрок или зритель).
+type Client struct {
+	ID    string
+	Token string
+	Name  string
+
+	conns int
+	subs  map[chan struct{}]struct{}
+}
+
+type seat struct {
+	clientID     string
+	name         string
+	score        int
+	tried        bool
+	blockedUntil time.Time
+	stake        int
+	stakeSet     bool
+	answer       string
+	answerSet    bool
+	verdict      int
+}
+
+type current struct {
+	theme, q      int
+	question      *siq.Question
+	themeName     string
+	kind          string
+	price         int
+	answerer      int
+	fixed         int // игрок, который отвечает без кнопки (-1 — розыгрыш кнопкой)
+	noRisk        bool
+	reading       bool
+	buttonsOpen   bool
+	spoken        string
+	content       []Content
+	answerContent []Content
+}
+
+type auction struct {
+	bids   map[int]int // место → ставка, -1 — пас
+	order  []int       // порядок ставок для истории
+	leader int
+	amount int
+	turn   int
+	allIn  bool
+}
+
+type secret struct {
+	candidates []int
+	options    []int
+	recipient  int
+}
+
+type final struct {
+	participants []int
+	removed      map[int]bool
+	turn         int
+	theme        int
+}
+
+type written struct {
+	participants []int
+	final        bool
+}
+
+// Room — одна игровая комната. Все методы потокобезопасны.
+type Room struct {
+	ID       string
+	Name     string
+	password string
+	cfg      Config
+	pack     *Pack
+
+	mu          sync.Mutex
+	clients     map[string]*Client
+	byToken     map[string]*Client
+	hostID      string
+	showmanID   string
+	seats       []seat
+	phase       Phase
+	roundIdx    int
+	played      map[[2]int]bool
+	chooser     int
+	cur         *current
+	auc         *auction
+	sec         *secret
+	fin         *final
+	wr          *written
+	feed        []FeedEntry
+	deadline    time.Time
+	deadlineDur time.Duration
+	timer       *time.Timer
+	gen         int
+	lastActive  time.Time
+}
+
+func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg Config) *Room {
+	if maxPlayers < 1 {
+		maxPlayers = 1
+	}
+	if maxPlayers > 12 {
+		maxPlayers = 12
+	}
+	name = clip(strings.TrimSpace(name), 60)
+	if name == "" {
+		name = "Своя игра"
+	}
+	return &Room{
+		ID:         randHex(4),
+		Name:       name,
+		password:   password,
+		cfg:        cfg,
+		pack:       pack,
+		clients:    map[string]*Client{},
+		byToken:    map[string]*Client{},
+		seats:      make([]seat, maxPlayers),
+		phase:      PhaseLobby,
+		roundIdx:   -1,
+		chooser:    -1,
+		lastActive: time.Now(),
+	}
+}
+
+// Join добавляет участника. Если желаемая роль занята, участник становится зрителем.
+func (r *Room) Join(name string, role Role, password string) (*Client, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.password != "" && password != r.password {
+		return nil, ErrPassword
+	}
+	name = clip(strings.Join(strings.Fields(name), " "), 32)
+	if name == "" {
+		return nil, ErrName
+	}
+	name = r.uniqueName(name)
+	c := &Client{ID: randHex(8), Token: randHex(16), Name: name, subs: map[chan struct{}]struct{}{}}
+	r.clients[c.ID] = c
+	r.byToken[c.Token] = c
+	if r.hostID == "" {
+		r.hostID = c.ID
+	}
+	switch role {
+	case RoleShowman:
+		if r.showmanID == "" {
+			r.showmanID = c.ID
+		}
+	case RolePlayer:
+		if i := r.freeSeat(); i >= 0 {
+			r.seats[i] = seat{clientID: c.ID, name: c.Name}
+		}
+	}
+	r.system("%s входит в комнату как %s", c.Name, r.roleLabel(c))
+	r.lastActive = time.Now()
+	r.notify()
+	return c, nil
+}
+
+func (r *Room) ClientByToken(token string) *Client {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.byToken[token]
+}
+
+// Subscribe подписывает соединение клиента на изменения состояния.
+func (r *Room) Subscribe(c *Client) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	r.mu.Lock()
+	c.subs[ch] = struct{}{}
+	c.conns++
+	r.lastActive = time.Now()
+	r.notify()
+	r.mu.Unlock()
+	return ch, func() {
+		r.mu.Lock()
+		delete(c.subs, ch)
+		c.conns--
+		r.lastActive = time.Now()
+		r.notify()
+		r.mu.Unlock()
+	}
+}
+
+// Idle сообщает, что в комнате никого нет дольше d.
+func (r *Room) Idle(d time.Duration) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.clients {
+		if c.conns > 0 {
+			return false
+		}
+	}
+	return time.Since(r.lastActive) > d
+}
+
+// Close останавливает таймеры комнаты.
+func (r *Room) Close() {
+	r.mu.Lock()
+	r.stopTimer()
+	r.mu.Unlock()
+}
+
+func (r *Room) CheckPassword(p string) bool { return r.password == "" || r.password == p }
+
+func (r *Room) Info() RoomInfo {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.infoLocked()
+}
+
+func (r *Room) infoLocked() RoomInfo {
+	online := 0
+	for _, c := range r.clients {
+		if c.conns > 0 {
+			online++
+		}
+	}
+	return RoomInfo{
+		ID:          r.ID,
+		Name:        r.Name,
+		HasPassword: r.password != "",
+		PackName:    r.pack.Name(),
+		Players:     len(r.activeSeats()),
+		MaxPlayers:  len(r.seats),
+		HasShowman:  r.showmanID != "",
+		Phase:       r.phase,
+		Online:      online,
+	}
+}
+
+// Media читает медиафайл пакета по логическому пути (например, "Images/a.png").
+func (r *Room) Media(p string) ([]byte, error) {
+	f, ok := r.pack.Archive.Media(p)
+	if !ok {
+		return nil, fmt.Errorf("файл %q не найден в пакете", p)
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(rc)
+}
+
+// ---- вспомогательное ----
+
+func (r *Room) notify() {
+	for _, c := range r.clients {
+		for ch := range c.subs {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+func (r *Room) system(format string, args ...any) {
+	r.pushFeed(FeedEntry{Kind: "system", Text: fmt.Sprintf(format, args...)})
+}
+
+func (r *Room) pushFeed(e FeedEntry) {
+	e.Time = time.Now().UnixMilli()
+	r.feed = append(r.feed, e)
+	if len(r.feed) > 200 {
+		r.feed = r.feed[len(r.feed)-200:]
+	}
+}
+
+// setTimer запускает таймер фазы. Предыдущий таймер отменяется.
+func (r *Room) setTimer(d time.Duration, fn func()) {
+	r.stopTimer()
+	r.deadline = time.Now().Add(d)
+	r.deadlineDur = d
+	gen := r.gen
+	r.timer = time.AfterFunc(d, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.gen != gen {
+			return
+		}
+		r.timer = nil
+		r.deadline = time.Time{}
+		fn()
+		r.notify()
+	})
+}
+
+func (r *Room) stopTimer() {
+	r.gen++
+	if r.timer != nil {
+		r.timer.Stop()
+		r.timer = nil
+	}
+	r.deadline = time.Time{}
+	r.deadlineDur = 0
+}
+
+func (r *Room) uniqueName(name string) string {
+	taken := func(n string) bool {
+		for _, c := range r.clients {
+			if strings.EqualFold(c.Name, n) {
+				return true
+			}
+		}
+		return false
+	}
+	if !taken(name) {
+		return name
+	}
+	for i := 2; ; i++ {
+		n := fmt.Sprintf("%s %d", name, i)
+		if !taken(n) {
+			return n
+		}
+	}
+}
+
+func (r *Room) freeSeat() int {
+	for i, s := range r.seats {
+		if s.clientID == "" {
+			return i
+		}
+	}
+	return -1
+}
+
+func (r *Room) activeSeats() []int {
+	var out []int
+	for i, s := range r.seats {
+		if s.clientID != "" {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func (r *Room) seatOf(c *Client) int {
+	for i, s := range r.seats {
+		if s.clientID == c.ID {
+			return i
+		}
+	}
+	return -1
+}
+
+func (r *Room) roleOf(c *Client) Role {
+	if c.ID == r.showmanID {
+		return RoleShowman
+	}
+	if r.seatOf(c) >= 0 {
+		return RolePlayer
+	}
+	return RoleViewer
+}
+
+func (r *Room) roleLabel(c *Client) string {
+	switch r.roleOf(c) {
+	case RoleShowman:
+		return "ведущий"
+	case RolePlayer:
+		return "игрок"
+	}
+	return "зритель"
+}
+
+func (r *Room) online(id string) bool {
+	c := r.clients[id]
+	return c != nil && c.conns > 0
+}
+
+func (r *Room) seatName(i int) string {
+	if i < 0 || i >= len(r.seats) {
+		return "—"
+	}
+	return r.seats[i].name
+}
+
+func (r *Room) mediaURL(p string) string {
+	return "/api/rooms/" + r.ID + "/media?p=" + url.QueryEscape(p)
+}
+
+func (r *Room) buildContent(items []siq.Item) []Content {
+	var out []Content
+	for _, it := range items {
+		c := Content{Kind: it.Kind(), Placement: it.Placement}
+		v := strings.TrimSpace(it.Value)
+		switch {
+		case c.Kind == siq.ItemText:
+			if v == "" {
+				continue
+			}
+			c.Text = v
+		case it.IsRef:
+			c.URL = r.mediaURL(it.MediaPath())
+		default:
+			c.URL = v
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func clip(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
+}
