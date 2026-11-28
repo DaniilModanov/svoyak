@@ -129,6 +129,11 @@ func openEntry(id, path, file string, uploaded bool) *packEntry {
 		return e
 	}
 	p := a.Package
+	if err := p.Validate(); err != nil {
+		a.Close()
+		e.info.Error = err.Error()
+		return e
+	}
 	if strings.TrimSpace(p.Name) != "" {
 		e.info.Name = p.Name
 	}

@@ -92,6 +92,7 @@ h3 { font-size: 18px; }
   padding: var(--s3) var(--s4); border-radius: var(--r-md);
   background: var(--surface-2); border: 1px solid var(--line);
   animation: toast-in var(--t-mid) var(--ease-out);
+  white-space: pre-line;
 }
 .toast.error { border-color: var(--bad); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
