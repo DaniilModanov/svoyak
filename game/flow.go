@@ -504,7 +504,11 @@ func (r *Room) transfer(to int) error {
 	return r.setSecretPrice(price)
 }
 
-// numberOptions lists the prices a secret-question recipient may choose from.
+// maxNumberOptions caps how many prices a secret-question recipient is offered.
+const maxNumberOptions = 50
+
+// numberOptions lists the prices a secret-question recipient may choose from:
+// min, then every step below max, then max, at most maxNumberOptions in all.
 // It never returns an empty slice, even for a malformed numberSet from an
 // uploaded package (min > max, step <= 0).
 func numberOptions(min, max, step int) []int {
@@ -518,7 +522,7 @@ func numberOptions(min, max, step int) []int {
 		return []int{min, max}
 	}
 	out := []int{min}
-	for v := min + step; v < max && v > min && len(out) < 50; v += step {
+	for v := min + step; v < max && v > min && len(out) < maxNumberOptions-1; v += step {
 		out = append(out, v)
 	}
 	return append(out, max)
