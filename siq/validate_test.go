@@ -28,6 +28,8 @@ func TestValidate(t *testing.T) {
 		wantErr string // "" — пакет корректен
 	}{
 		{"valid", func(p *Package) {}, ""},
+		{"round type standart (SIGame spelling)", func(p *Package) { p.Rounds[0].Type = "standart" }, ""},
+		{"round type standard (English spelling)", func(p *Package) { p.Rounds[0].Type = "standard" }, ""},
 		{"no rounds", func(p *Package) { p.Rounds = nil }, "нет раундов"},
 		{"round without themes", func(p *Package) { p.Rounds[0].Themes = nil }, "раунд 1 «Первый»: нет тем"},
 		{"final without themes", func(p *Package) { p.Rounds[1].Themes = nil }, "в финальном раунде нет тем"},
@@ -85,5 +87,30 @@ func TestValidateExamplePackages(t *testing.T) {
 			t.Errorf("%s: %v", filepath.Base(f), err)
 		}
 		a.Close()
+	}
+}
+
+// TestValidateStandartFromXML parses round types as SIGame writes them.
+func TestValidateStandartFromXML(t *testing.T) {
+	const xml = `<?xml version="1.0" encoding="utf-8"?>
+<package name="p" version="5"><rounds>
+  <round name="Первый" type="standart"><themes><theme name="t"><questions>
+    <question price="100"><params><param name="question" type="content"><item>?</item></param></params>
+    <right><answer>!</answer></right></question>
+  </questions></theme></themes></round>
+  <round name="Финал" type="final"><themes><theme name="f"><questions>
+    <question price="0"><params><param name="question" type="content"><item>?</item></param></params>
+    <right><answer>!</answer></right></question>
+  </questions></theme></themes></round>
+</rounds></package>`
+	p, err := Parse(strings.NewReader(xml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("SIGame package with type=standart rejected: %v", err)
+	}
+	if p.Rounds[0].IsFinal() || !p.Rounds[1].IsFinal() {
+		t.Errorf("IsFinal = %v, %v; want false, true", p.Rounds[0].IsFinal(), p.Rounds[1].IsFinal())
 	}
 }
