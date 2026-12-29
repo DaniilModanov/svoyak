@@ -2146,7 +2146,15 @@ async function copyText(text) {
 
 async function invite() {
   const url = location.href;
-  if (await copyText(url)) toast('Ссылка на комнату скопирована', 'info');
+  const isCopied = await copyText(url);
+  // Хозяин сервера открыл игру по localhost: у друзей такая ссылка ведёт на их же компьютер.
+  if (['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
+    toast(
+      'Эта ссылка работает только на вашем компьютере.\n' +
+        'Откройте игру по адресу, который доступен друзьям, и пригласите оттуда.',
+    );
+  }
+  if (isCopied) toast('Ссылка на комнату скопирована', 'info');
   else prompt('Скопируйте ссылку на комнату', url);
 }
 

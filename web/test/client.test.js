@@ -920,6 +920,28 @@ test('«Пригласить» копирует ссылку и без Clipboard
   assert.deepEqual(copied, [location.href]);
 });
 
+test('«Пригласить» предупреждает, что ссылка с localhost у друзей не откроется', async (t) => {
+  await openRoom();
+  document.execCommand = () => true;
+  const lastToasts = () => elements['#toasts'].children.slice(-2).map((toast) => toast.textContent);
+  const { href } = location;
+  t.after(() => Object.assign(location, { href }));
+
+  for (const host of ['localhost:8080', '127.0.0.1:8080', '[::1]:8080']) {
+    Object.assign(location, { href: `http://${host}/#/room/r1` });
+    await clickInvite();
+    assert.match(lastToasts()[0], /только на вашем компьютере/, host);
+    assert.match(lastToasts()[1], /скопирована/, host);
+  }
+  const before = elements['#toasts'].children.length;
+  for (const origin of ['http://192.168.0.5:8080', 'https://mac.example.ts.net']) {
+    Object.assign(location, { href: `${origin}/#/room/r1` });
+    await clickInvite();
+  }
+  const shown = elements['#toasts'].children.slice(before).map((toast) => toast.textContent);
+  assert.deepEqual(shown, ['Ссылка на комнату скопирована', 'Ссылка на комнату скопирована']);
+});
+
 test('на телефоне игрок видит свой счёт над кнопкой, зритель — нет', async () => {
   await show(questionView());
   assert.match(elements['#r-me'].innerHTML, /Ваш счёт: <b>300<\/b>/);
