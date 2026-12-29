@@ -84,7 +84,7 @@ func deflate(t *testing.T, data []byte) []byte {
 
 func openMedia(ctx context.Context, t *testing.T, a *Archive) io.ReadSeekCloser {
 	t.Helper()
-	r, err := a.MediaReader(ctx, mediaName)
+	r, err := a.MediaReader(ctx, mediaName, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +136,52 @@ func TestMediaReaderStopsWhenCancelled(t *testing.T) {
 	}
 }
 
+// TestMediaReaderTakesTurns: a seek asks for a turn for every piece and ends
+// each before the next, while plain reading needs none.
+func TestMediaReaderTakesTurns(t *testing.T) {
+	t.Parallel()
+	const pieces = 3
+	data := make([]byte, pieces*skipChunk+1)
+	packed := deflate(t, data)
+	var taken, held int
+	turn := func(context.Context) (func(), error) {
+		taken++
+		held++
+		if held > 1 {
+			t.Error("a new turn started before the last one ended")
+		}
+		return func() { held-- }, nil
+	}
+	r, err := mediaArchive(t, header(zip.Deflate, data, packed), packed).MediaReader(t.Context(), mediaName, turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.Copy(io.Discard, r); err != nil {
+		t.Fatal(err)
+	}
+	if taken != 0 {
+		t.Errorf("reading in order took %d turns", taken)
+	}
+	if _, err = r.Seek(-1, io.SeekEnd); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Seek(pieces*skipChunk, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if n, readErr := r.Read(make([]byte, 1)); n != 1 {
+		t.Fatalf("last byte: n = %d, err = %v", n, readErr)
+	}
+	if taken != pieces || held != 0 {
+		t.Errorf("seek: %d turns, %d not ended, want %d and 0", taken, held, pieces)
+	}
+	if err = r.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestMediaReaderBrokenEntry: packs are untrusted. A broken entry is an error,
 // never data beyond the declared size.
 func TestMediaReaderBrokenEntry(t *testing.T) {
@@ -170,11 +216,11 @@ func TestMediaReaderNotOpened(t *testing.T) {
 	data := []byte("data")
 	const lzma = 14
 	a := mediaArchive(t, header(lzma, data, data), data)
-	if _, err := a.MediaReader(t.Context(), mediaName); !errors.Is(err, zip.ErrAlgorithm) {
+	if _, err := a.MediaReader(t.Context(), mediaName, nil); !errors.Is(err, zip.ErrAlgorithm) {
 		t.Errorf("unknown compression: err = %v, want zip.ErrAlgorithm", err)
 	}
 	var missing MediaNotFoundError
-	if _, err := a.MediaReader(t.Context(), "Video/none.mp4"); !errors.As(err, &missing) {
+	if _, err := a.MediaReader(t.Context(), "Video/none.mp4", nil); !errors.As(err, &missing) {
 		t.Errorf("missing file: err = %v, want MediaNotFoundError", err)
 	}
 }

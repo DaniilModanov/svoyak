@@ -17,6 +17,7 @@ type Timeouts struct {
 	Idle        time.Duration // keep-alive wait for the next request
 	Upload      time.Duration // reading an uploaded pack
 	Media       time.Duration // no progress in sending a media file; a client stalled longer is dropped
+	MediaTotal  time.Duration // sending one media file, however slowly it is read
 	StreamWrite time.Duration // one SSE event; a client stalled longer is dropped
 	Ping        time.Duration // SSE heartbeat, also keeps proxies from closing the stream
 }
@@ -31,6 +32,7 @@ func DefaultTimeouts() Timeouts {
 		Idle:        2 * time.Minute,
 		Upload:      10 * time.Minute,
 		Media:       10 * time.Minute,
+		MediaTotal:  time.Hour,
 		StreamWrite: 30 * time.Second,
 		Ping:        20 * time.Second,
 	}
@@ -46,6 +48,7 @@ func (t Timeouts) withDefaults() Timeouts {
 		{&t.Idle, &d.Idle},
 		{&t.Upload, &d.Upload},
 		{&t.Media, &d.Media},
+		{&t.MediaTotal, &d.MediaTotal},
 		{&t.StreamWrite, &d.StreamWrite},
 		{&t.Ping, &d.Ping},
 	} {

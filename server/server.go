@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"path"
 	"slices"
 	"strings"
@@ -36,6 +37,14 @@ type Options struct {
 	UploadTTL   time.Duration // сколько ждать, пока загруженный пакет возьмут в комнату
 	RoomIdleTTL time.Duration // через сколько удалять пустую комнату
 	Timeouts    Timeouts      // таймауты HTTP; нулевые поля — из DefaultTimeouts
+	Limits      Limits        // ограничения на посетителя; нулевые поля — из DefaultLimits
+
+	// ClientIPHeader — заголовок, в котором прокси или туннель передаёт адрес
+	// игрока. Пусто — заголовкам не верим.
+	ClientIPHeader string
+	// TrustedProxies — адреса, с которых принимается ClientIPHeader
+	// (по умолчанию этот же компьютер).
+	TrustedProxies []netip.Prefix
 }
 
 // Server обслуживает HTTP API, поток состояния и веб-клиент.
@@ -46,8 +55,21 @@ type Server struct {
 	// handler is mux wrapped in headers common to all responses.
 	handler http.Handler
 
-	mu    sync.RWMutex
-	rooms map[string]*game.Room
+	addrs     *clientAddrs
+	joins     *limiter
+	passwords *limiter
+	creates   *limiter
+	uploads   *limiter
+	uploading *gate
+	media     *gate
+
+	// creating is held from the check of the room limits until the new room is
+	// in the map, so that simultaneous requests cannot slip past them.
+	creating sync.Mutex
+
+	mu     sync.RWMutex
+	rooms  map[string]*game.Room
+	owners map[string]clientAddr // room ID → where it was created from
 }
 
 // New создаёт сервер и запускает фоновую уборку комнат и загрузок.
@@ -64,12 +86,28 @@ func New(opt Options) (*Server, error) {
 	if opt.RoomIdleTTL == 0 {
 		opt.RoomIdleTTL = 30 * time.Minute
 	}
+	if opt.TrustedProxies == nil {
+		opt.TrustedProxies = loopbackProxies()
+	}
 	opt.Timeouts = opt.Timeouts.withDefaults()
+	opt.Limits = opt.Limits.withDefaults()
 	ps, err := NewPackStore(opt.PacksDir, opt.UploadDir, opt.MaxUploads)
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{opt: opt, packs: ps, mux: http.NewServeMux(), rooms: map[string]*game.Room{}}
+	lim := opt.Limits
+	s := &Server{
+		opt: opt, packs: ps, mux: http.NewServeMux(),
+		addrs:     &clientAddrs{header: opt.ClientIPHeader, proxies: opt.TrustedProxies},
+		joins:     newLimiter(lim.Join, maxBuckets),
+		passwords: newLimiter(lim.Password, maxBuckets),
+		creates:   newLimiter(lim.Create, maxBuckets),
+		uploads:   newLimiter(lim.Upload, maxBuckets),
+		uploading: newGate(lim.UploadsPerAddr, 0),
+		media:     newGate(lim.MediaPerAddr, lim.Unpack),
+		rooms:     map[string]*game.Room{},
+		owners:    map[string]clientAddr{},
+	}
 	s.routes()
 	s.handler = withSecurityHeaders(s.mux)
 	go s.janitor()
@@ -98,6 +136,20 @@ func (s *Server) handlePacks(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	addr := s.addrs.of(r)
+	if s.uploading.enter(addr) == nil {
+		s.refuseUpload(w, r, retryBusy, "Слишком много загрузок одновременно")
+		return
+	}
+	defer s.uploading.leave(addr)
+	if wait := s.uploads.take(addr, time.Now()); wait > 0 {
+		s.refuseUpload(w, r, wait, "Слишком много загрузок")
+		return
+	}
+	s.receivePack(w, r)
+}
+
+func (s *Server) receivePack(w http.ResponseWriter, r *http.Request) {
 	// A pack may be hundreds of megabytes. Both deadlines need widening:
 	// WriteTimeout counts from the end of the headers, so a long body read
 	// would otherwise leave no time to send the response.
@@ -130,7 +182,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		info, err := s.packs.Add(part, name)
 		if errors.Is(err, ErrTooManyUploads) {
-			writeErr(w, http.StatusServiceUnavailable, err.Error())
+			s.refuseUpload(w, r, retryRooms, err.Error())
 			return
 		}
 		var tooBig *http.MaxBytesError
@@ -146,6 +198,24 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, info)
 		return
 	}
+}
+
+// refuseUpload answers an upload over a limit. A browser reads the answer only
+// after sending the file, and a connection closed before that looks to it like
+// a network failure, so the file is received first, for as long as an ordinary
+// request may take, and thrown away.
+func (s *Server) refuseUpload(w http.ResponseWriter, r *http.Request, wait time.Duration, msg string) {
+	until := time.Now().Add(s.opt.Timeouts.Read)
+	if err := setReadDeadline(w, until); err != nil {
+		log.Printf("upload: read deadline: %v", err)
+	}
+	if err := setWriteDeadline(w, until.Add(s.opt.Timeouts.Write)); err != nil {
+		log.Printf("upload: write deadline: %v", err)
+	}
+	if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, s.opt.MaxUpload)); err != nil {
+		log.Printf("upload: лишняя загрузка не дочитана: %v", err)
+	}
+	writeTooMany(w, wait, msg)
 }
 
 // ---- комнаты ----
@@ -176,8 +246,19 @@ type joinResp struct {
 }
 
 func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
+	addr := s.addrs.of(r)
+	if wait := s.creates.take(addr, time.Now()); wait > 0 {
+		writeTooMany(w, wait, "Слишком много новых комнат")
+		return
+	}
 	var req createReq
 	if !readJSON(w, r, &req) {
+		return
+	}
+	s.creating.Lock()
+	defer s.creating.Unlock()
+	if msg := s.roomsFull(addr); msg != "" {
+		writeTooMany(w, retryRooms, msg)
 		return
 	}
 	pack, err := s.packs.Take(req.PackID)
@@ -198,14 +279,39 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	s.rooms[room.ID] = room
+	s.owners[room.ID] = addr
 	s.mu.Unlock()
 	log.Printf("комната %s «%s» создана, пакет «%s»", room.ID, room.Name, pack.Name())
 	writeJSON(w, http.StatusOK, joinResp{RoomID: room.ID, Token: c.Token})
 }
 
+// roomsFull explains why addr may not create one more room; "" if it may.
+func (s *Server) roomsFull(addr clientAddr) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.rooms) >= s.opt.Limits.Rooms {
+		return "На сервере слишком много комнат"
+	}
+	if isShared(addr) {
+		return ""
+	}
+	own := 0
+	for _, owner := range s.owners {
+		if owner == addr {
+			own++
+		}
+	}
+	if own >= s.opt.Limits.RoomsPerAddr {
+		return "Вы создали слишком много комнат, пустые скоро удалятся"
+	}
+	return ""
+}
+
 type roomResp struct {
-	Room   game.RoomInfo `json:"room"`
-	Member bool          `json:"member"`
+	Room game.RoomInfo `json:"room"`
+	// ClientID is set if the request came from a member of the room. It names
+	// them in the URL of the event stream.
+	ClientID string `json:"clientId,omitempty"`
 }
 
 func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
@@ -213,10 +319,12 @@ func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
 	if room == nil {
 		return
 	}
-	writeJSON(w, http.StatusOK, roomResp{
-		Room:   room.Info(),
-		Member: room.ClientByToken(r.URL.Query().Get("token")) != nil,
-	})
+	resp := roomResp{Room: room.Info()}
+	if c := room.ClientByToken(bearerToken(r)); c != nil {
+		resp.ClientID = c.ID
+		s.setStreamCookie(w, r, room, c)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 type joinReq struct {
@@ -230,11 +338,27 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	if room == nil {
 		return
 	}
+	addr := s.addrs.of(r)
+	if wait := s.joins.take(addr, time.Now()); wait > 0 {
+		writeTooMany(w, wait, "Слишком много попыток входа")
+		return
+	}
 	var req joinReq
 	if !readJSON(w, r, &req) {
 		return
 	}
+	if room.HasPassword() {
+		// Spent before the check, so that parallel guesses cannot all pass,
+		// and given back below unless the password was wrong.
+		if wait := s.passwords.take(addr, time.Now()); wait > 0 {
+			writeTooMany(w, wait, "Слишком много неверных паролей")
+			return
+		}
+	}
 	c, err := room.Join(req.UserName, req.Role, req.Password)
+	if room.HasPassword() && !errors.Is(err, game.ErrPassword) {
+		s.passwords.refund(addr)
+	}
 	if err != nil {
 		code := http.StatusBadRequest
 		if errors.Is(err, game.ErrPassword) {
@@ -247,11 +371,15 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	if fromOtherSite(r) {
+		writeErr(w, http.StatusForbidden, "Запрос с другого сайта")
+		return
+	}
 	room := s.room(w, r)
 	if room == nil {
 		return
 	}
-	c := room.ClientByToken(r.URL.Query().Get("token"))
+	c := streamClient(r, room)
 	if c == nil {
 		writeErr(w, http.StatusForbidden, "Вы не участник этой комнаты")
 		return
@@ -337,7 +465,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	if room == nil {
 		return
 	}
-	c := room.ClientByToken(r.URL.Query().Get("token"))
+	c := room.ClientByToken(bearerToken(r))
 	if c == nil {
 		writeErr(w, http.StatusForbidden, "Вы не участник этой комнаты")
 		return
@@ -362,8 +490,15 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "Нет доступа к файлам комнаты")
 		return
 	}
+	addr := s.addrs.of(r)
+	v := s.media.enter(addr)
+	if v == nil {
+		writeTooMany(w, retryBusy, "Слишком много файлов одновременно")
+		return
+	}
+	defer s.media.leave(addr)
 	p := r.URL.Query().Get("p")
-	f, err := room.Media(r.Context(), p)
+	f, err := room.Media(r.Context(), p, v.unpackTurn)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
@@ -380,18 +515,25 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del("Range")
 	}
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	mw := &mediaWriter{ResponseWriter: w, stall: s.opt.Timeouts.Media}
+	mw := &mediaWriter{
+		ResponseWriter: w,
+		stall:          s.opt.Timeouts.Media,
+		until:          time.Now().Add(s.opt.Timeouts.MediaTotal),
+	}
 	mw.extend()
 	http.ServeContent(mw, r, path.Base(p), time.Time{}, f)
 }
 
 // mediaWriter moves the write deadline with every piece of the file sent. A
-// player reads a long video at the pace it is watched, so there is no limit
-// on the whole response, only on how long the client may accept nothing.
+// player reads a long video at the pace it is watched, so the whole response
+// gets far more time than a stall, but not forever: until ends it even if the
+// client keeps accepting a few bytes now and then. A player cut off there asks
+// for the rest with Range.
 type mediaWriter struct {
 	http.ResponseWriter
 
 	stall time.Duration
+	until time.Time
 }
 
 func (w *mediaWriter) Write(p []byte) (int, error) {
@@ -400,7 +542,11 @@ func (w *mediaWriter) Write(p []byte) (int, error) {
 }
 
 func (w *mediaWriter) extend() {
-	if err := setWriteDeadline(w.ResponseWriter, time.Now().Add(w.stall)); err != nil {
+	deadline := time.Now().Add(w.stall)
+	if deadline.After(w.until) {
+		deadline = w.until
+	}
+	if err := setWriteDeadline(w.ResponseWriter, deadline); err != nil {
 		log.Printf("media: write deadline: %v", err)
 	}
 }
@@ -428,6 +574,7 @@ func (s *Server) sweep(now time.Time) {
 	for id, room := range s.rooms {
 		if room.Idle(s.opt.RoomIdleTTL) {
 			delete(s.rooms, id)
+			delete(s.owners, id)
 			gone = append(gone, room)
 		}
 	}

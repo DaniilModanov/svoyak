@@ -46,7 +46,7 @@ func uploadPack(t *testing.T, base string, data []byte) (code int, info PackInfo
 // createWith tries to create a room on the pack and returns the status.
 func createWith(t *testing.T, base, packID string) int {
 	t.Helper()
-	req := createReq{UserName: "Ведущий", PackID: packID, Role: game.RoleShowman}
+	req := createReq{UserName: showmanName, PackID: packID, Role: game.RoleShowman}
 	return call(t, http.MethodPost, base+"/api/rooms", req, nil)
 }
 
@@ -151,8 +151,8 @@ func TestUploadLimits(t *testing.T) {
 	if code, _ := uploadPack(t, ts.URL, pack); code != http.StatusOK {
 		t.Fatalf("first upload: %d", code)
 	}
-	if code, _ := uploadPack(t, ts.URL, pack); code != http.StatusServiceUnavailable {
-		t.Fatalf("upload over MaxUploads: %d, want 503", code)
+	if code, _ := uploadPack(t, ts.URL, pack); code != http.StatusTooManyRequests {
+		t.Fatalf("upload over MaxUploads: %d, want 429", code)
 	}
 
 	s2, ts2 := newTestServer(t, Options{MaxUpload: int64(len(pack))}) // multipart overhead pushes it over

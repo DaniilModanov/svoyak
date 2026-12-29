@@ -1,6 +1,7 @@
 package game
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -10,6 +11,33 @@ import (
 func testRoom(rounds ...siq.Round) *Room {
 	pkg := &siq.Package{Name: "test", Rounds: rounds}
 	return NewRoom(pkg.Name, "", &Pack{ID: pkg.Name, Archive: &siq.Archive{Package: pkg}}, 3, DefaultConfig())
+}
+
+func TestJoinPassword(t *testing.T) {
+	t.Parallel()
+	pack := &Pack{Archive: &siq.Archive{Package: &siq.Package{}}}
+	const right = "тайна"
+	for _, c := range []struct {
+		room, given string
+		ok          bool
+	}{
+		{"", "", true},
+		{"", "что угодно", true},
+		{right, right, true},
+		{right, "", false},
+		{right, "тайнa", false}, // latin "a"
+		{right, right + " ", false},
+		{right, "тай", false},
+	} {
+		r := NewRoom("", c.room, pack, 3, DefaultConfig())
+		if r.HasPassword() != (c.room != "") {
+			t.Errorf("room password %q: HasPassword = %v", c.room, r.HasPassword())
+		}
+		_, err := r.Join("Игрок", RolePlayer, c.given)
+		if c.ok && err != nil || !c.ok && !errors.Is(err, ErrPassword) {
+			t.Errorf("room password %q, given %q: err = %v", c.room, c.given, err)
+		}
+	}
 }
 
 func TestTimerPanicDoesNotCrash(t *testing.T) {

@@ -25,4 +25,14 @@ export default [
     files: ['web/static/**/*.js'],
     languageOptions: { globals: globals.browser, sourceType: 'module' },
   },
+  {
+    files: ['web/test/**/*.js'],
+    languageOptions: { globals: { ...globals.browser, ...globals.node }, sourceType: 'module' },
+    rules: {
+      // Браузер здесь — заглушки в globalThis, а не настоящий DOM.
+      'unicorn/no-global-object-property-assignment': 'off',
+      'unicorn/no-null': 'off',
+      'unicorn/prefer-dom-node-html-methods': 'off',
+    },
+  },
 ];

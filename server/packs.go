@@ -46,7 +46,7 @@ type upload struct {
 
 // ErrTooManyUploads is returned when the server already keeps MaxLive
 // uploaded packs.
-var ErrTooManyUploads = errors.New("Сервер перегружен загрузками, попробуйте позже")
+var ErrTooManyUploads = errors.New("Сервер перегружен загрузками")
 
 // Тексты ошибок показываются пользователю как есть.
 var (

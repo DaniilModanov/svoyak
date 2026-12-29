@@ -105,6 +105,35 @@ func newTestServer(t *testing.T, opt Options) (srv *Server, web *httptest.Server
 // call sends a JSON request and decodes a JSON response into out (if not nil).
 func call(t *testing.T, method, url string, body, out any) int {
 	t.Helper()
+	return callAs(t, caller{}, method, url, body, out)
+}
+
+// caller is who a test request comes from.
+type caller struct {
+	token string // room member
+	ip    string // address reported by the tunnel (testIPHeader)
+}
+
+// testIPHeader is what servers in tests that use caller.ip are configured with.
+const testIPHeader = "Cf-Connecting-Ip"
+
+const (
+	showmanName = "Ведущий"
+	lockWord    = "тайна"
+	homeA       = "198.51.100.1"
+	homeB       = "198.51.100.2"
+)
+
+// callAs is call on behalf of who.
+func callAs(t *testing.T, who caller, method, url string, body, out any) int {
+	t.Helper()
+	code, _ := request(t, who, method, url, body, out)
+	return code
+}
+
+// request is callAs that returns the headers too.
+func request(t *testing.T, who caller, method, url string, body, out any) (code int, header http.Header) {
+	t.Helper()
 	var rd io.Reader = http.NoBody
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -113,17 +142,30 @@ func call(t *testing.T, method, url string, body, out any) int {
 		}
 		rd = bytes.NewReader(b)
 	}
-	return send(t, method, url, "application/json", rd, out)
+	return sendAs(t, who, method, url, "application/json", rd, out)
 }
 
 // send makes a request and decodes a JSON response into out (if not nil).
 func send(t *testing.T, method, url, contentType string, body io.Reader, out any) int {
+	t.Helper()
+	code, _ := sendAs(t, caller{}, method, url, contentType, body, out)
+	return code
+}
+
+func sendAs(t *testing.T, who caller, method, url, contentType string, body io.Reader, out any,
+) (code int, header http.Header) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", contentType)
+	if who.token != "" {
+		req.Header.Set("Authorization", "Bearer "+who.token)
+	}
+	if who.ip != "" {
+		req.Header.Set(testIPHeader, who.ip)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +176,7 @@ func send(t *testing.T, method, url, contentType string, body io.Reader, out any
 			t.Fatalf("%s %s: decode: %v", method, url, err)
 		}
 	}
-	return resp.StatusCode
+	return resp.StatusCode, resp.Header
 }
 
 // fetch makes a GET request and returns the status and headers.
@@ -180,7 +222,7 @@ func createRoomWith(t *testing.T, base, packFile string) joinResp {
 		t.Fatalf("test pack not listed: %+v", packs)
 	}
 	var res joinResp
-	req := createReq{UserName: "Ведущий", PackID: packID, Role: game.RoleShowman}
+	req := createReq{UserName: showmanName, PackID: packID, Role: game.RoleShowman}
 	code := call(t, http.MethodPost, base+"/api/rooms", req, &res)
 	if code != http.StatusOK || res.Token == "" {
 		t.Fatalf("create room: %d %+v", code, res)

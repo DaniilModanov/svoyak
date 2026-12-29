@@ -8,8 +8,18 @@ import (
 	"io"
 )
 
-// skipChunk is how much is unpacked between checks that the reader is still
-// wanted.
+// Turn waits until some more unpacking may be done; done ends the turn. It
+// returns an error once ctx is done. The caller of MediaReader uses it to
+// bound how much CPU all readers take together.
+type Turn func(ctx context.Context) (done func(), err error)
+
+// noQueue is the Turn that never waits.
+func noQueue(ctx context.Context) (done func(), err error) {
+	return func() {}, ctx.Err() //nolint:wrapcheck // свою причину добавит Read
+}
+
+// skipChunk is how much a seek unpacks in one turn. It takes milliseconds, so
+// long seeks do not keep short ones waiting.
 const skipChunk = 1 << 20
 
 var (
@@ -22,10 +32,11 @@ var (
 // compression is read from the archive at its offset, a compressed one is
 // unpacked on the fly. Deflate has no random access, so there a seek costs
 // unpacking everything before the new position (backwards, from the start of
-// the file); that work stops when ctx is done.
+// the file); that work is done in turns (nil: at once) and stops when ctx is
+// done.
 //
 // The CRC of a stored entry is not checked: that would take reading all of it.
-func (a *Archive) MediaReader(ctx context.Context, path string) (io.ReadSeekCloser, error) {
+func (a *Archive) MediaReader(ctx context.Context, path string, turn Turn) (io.ReadSeekCloser, error) {
 	f, ok := a.media[path]
 	if !ok {
 		return nil, MediaNotFoundError(path)
@@ -46,8 +57,12 @@ func (a *Archive) MediaReader(ctx context.Context, path string) (io.ReadSeekClos
 	if err != nil {
 		return nil, fmt.Errorf("siq: open media %q: %w", path, err)
 	}
+	if turn == nil {
+		turn = noQueue
+	}
 	return &unpackReader{
-		file: f, size: f.FileInfo().Size(), cancelled: ctx.Err, rc: rc,
+		file: f, size: f.FileInfo().Size(), rc: rc,
+		turn: func() (func(), error) { return turn(ctx) },
 	}, nil
 }
 
@@ -60,9 +75,9 @@ func (storedReader) Close() error { return nil }
 // unpackReader makes a compressed entry seekable. Seek only remembers the
 // position; Read unpacks up to it.
 type unpackReader struct {
-	file      *zip.File
-	size      int64
-	cancelled func() error // non-nil error = nobody needs the data any more
+	file *zip.File
+	size int64
+	turn func() (done func(), err error)
 
 	rc  io.ReadCloser // nil after a failed reopen
 	at  int64         // position of rc
@@ -122,10 +137,12 @@ func (u *unpackReader) advance() error {
 		}
 	}
 	for u.at < u.pos {
-		if err := u.cancelled(); err != nil {
+		done, err := u.turn()
+		if err != nil {
 			return err
 		}
 		n, err := io.CopyN(io.Discard, u.rc, min(skipChunk, u.pos-u.at))
+		done()
 		u.at += n
 		if errors.Is(err, io.EOF) {
 			return io.ErrUnexpectedEOF

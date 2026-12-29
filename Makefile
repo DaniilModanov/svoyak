@@ -11,17 +11,17 @@ GOVULNCHECK_VERSION := v1.11.0
 GOLANGCI_LINT := $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 GOVULNCHECK := $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 
-# Минимальное покрытие тестами, %: уровень на момент SAN-14, поэтому любое снижение
+# Минимальное покрытие тестами, %: уровень на момент SAN-9, поэтому любое снижение
 # роняет `make test`. Покрытие выросло — подними порог; ниже 80 для game и siq нельзя.
-COVERAGE_MIN := total=75.06 svoyak/game=80.58 svoyak/siq=88.70
+COVERAGE_MIN := total=80.00 svoyak/game=81.10 svoyak/siq=89.20
 
 # Системы, под которые проект обязан собираться.
 BUILD_OS := linux darwin windows
 
-.PHONY: check lint go-lint build test fmt fmt-check tidy-check vet golangci-lint web-lint contract vuln fuzz hooks
+.PHONY: check lint go-lint build test fmt fmt-check tidy-check vet golangci-lint web-lint web-test contract vuln fuzz hooks
 
 ## check: всё, что должно быть зелёным перед коммитом и в CI
-check: lint vuln build test
+check: lint vuln build test web-test
 
 ## lint: формат, go.mod, go vet, golangci-lint и проверки веб-клиента
 lint: go-lint web-lint
@@ -67,6 +67,10 @@ node_modules/.package-lock.json: package.json package-lock.json
 ## web-lint: tsc, ESLint, Stylelint, html-validate и Prettier (нужен Node.js, версия в .nvmrc)
 web-lint: node_modules/.package-lock.json
 	$(NPM) run lint
+
+## web-test: тесты веб-клиента (node --test, без зависимостей)
+web-test:
+	$(NPM) test
 
 ## contract: обновить типы протокола для клиента (web/types) по структурам Go
 contract:

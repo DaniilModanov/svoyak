@@ -2,6 +2,7 @@ package game
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -176,7 +177,7 @@ func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg Config) *Roo
 func (r *Room) Join(name string, role Role, password string) (*Client, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.password != "" && password != r.password {
+	if !r.passwordOK(password) {
 		return nil, ErrPassword
 	}
 	name = clip(strings.Join(strings.Fields(name), " "), maxUserNameLen)
@@ -260,8 +261,8 @@ func (r *Room) Close() {
 	r.mu.Unlock()
 }
 
-// CheckPassword сообщает, подходит ли пароль к комнате.
-func (r *Room) CheckPassword(p string) bool { return r.password == "" || r.password == p }
+// HasPassword сообщает, закрыта ли комната паролем.
+func (r *Room) HasPassword() bool { return r.password != "" }
 
 // Info возвращает сведения для списка комнат.
 func (r *Room) Info() RoomInfo {
@@ -278,8 +279,9 @@ func (r *Room) MediaKeyOK(k string) bool {
 // Media открывает медиафайл пакета по логическому пути (например, "Images/a.png").
 // Файл читается из архива по мере надобности, целиком в память он не попадает.
 // Закрыть его должен вызывающий; когда ctx отменён, долгая перемотка прерывается.
-func (r *Room) Media(ctx context.Context, p string) (io.ReadSeekCloser, error) {
-	f, err := r.pack.Archive.MediaReader(ctx, p)
+// Перемотка сжатого файла идёт частями, на каждую берётся очередь turn (nil — без очереди).
+func (r *Room) Media(ctx context.Context, p string, turn siq.Turn) (io.ReadSeekCloser, error) {
+	f, err := r.pack.Archive.MediaReader(ctx, p, turn)
 	var missing siq.MediaNotFoundError
 	if errors.As(err, &missing) {
 		return nil, mediaNotFoundError(p)
@@ -292,6 +294,16 @@ func (r *Room) Media(ctx context.Context, p string) (io.ReadSeekCloser, error) {
 
 // ---- вспомогательное ----
 
+// passwordOK compares hashes, not the passwords: ConstantTimeCompare returns
+// early on different lengths, which would give away the length.
+func (r *Room) passwordOK(p string) bool {
+	if !r.HasPassword() {
+		return true
+	}
+	got, want := sha256.Sum256([]byte(p)), sha256.Sum256([]byte(r.password))
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
+}
+
 func (r *Room) infoLocked() RoomInfo {
 	online := 0
 	for _, c := range r.clients {
@@ -302,7 +314,7 @@ func (r *Room) infoLocked() RoomInfo {
 	return RoomInfo{
 		ID:          r.ID,
 		Name:        r.Name,
-		HasPassword: r.password != "",
+		HasPassword: r.HasPassword(),
 		PackName:    r.pack.Name(),
 		Players:     len(r.activeSeats()),
 		MaxPlayers:  len(r.seats),

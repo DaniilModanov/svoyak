@@ -24,6 +24,7 @@ func tinyTimeouts() Timeouts {
 		Idle:        200 * time.Millisecond,
 		Upload:      time.Second,
 		Media:       time.Second,
+		MediaTotal:  time.Minute,
 		StreamWrite: 200 * time.Millisecond,
 		Ping:        50 * time.Millisecond,
 	}
@@ -31,13 +32,13 @@ func tinyTimeouts() Timeouts {
 
 // openEvents connects a room member to the SSE stream until ctx is done or
 // the test ends.
-func openEvents(ctx context.Context, t *testing.T, base string, room joinResp) io.Reader {
+func openEvents(ctx context.Context, t *testing.T, link string, cookie *http.Cookie) io.Reader {
 	t.Helper()
-	url := base + "/api/rooms/" + room.RoomID + "/events?token=" + room.Token
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.AddCookie(cookie)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -57,9 +58,10 @@ func TestEventsOutliveGlobalTimeouts(t *testing.T) {
 	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
 	room := createRoom(t, ts.URL)
 
+	link, cookie := streamAccess(t, ts.URL, room)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	stream := openEvents(ctx, t, ts.URL, room)
+	stream := openEvents(ctx, t, link, cookie)
 
 	const streamFor = 1200 * time.Millisecond // 6× Read/Write timeouts
 	start := time.Now()
@@ -153,9 +155,10 @@ func TestEventsDisconnectNoticed(t *testing.T) {
 		return s.rooms[room.RoomID].Info().Online
 	}
 
+	link, cookie := streamAccess(t, ts.URL, room)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	openEvents(ctx, t, ts.URL, room)
+	openEvents(ctx, t, link, cookie)
 	time.Sleep(4 * tinyTimeouts().Read) // well past ReadTimeout
 	if n := online(); n != 1 {
 		t.Fatalf("online = %d while streaming, want 1", n)

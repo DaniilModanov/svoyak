@@ -8,10 +8,13 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"svoyak/game"
 	"svoyak/server"
@@ -23,7 +26,16 @@ func main() {
 	packs := flag.String("packs", "game_examples", "папка с пакетами .siq")
 	webDir := flag.String("web", "", "раздавать клиент из этой папки вместо встроенного (для разработки)")
 	uploads := flag.String("uploads", filepath.Join(os.TempDir(), "svoyak-uploads"), "папка для загруженных пакетов")
+	ipHeader := flag.String("client-ip-header", "",
+		"заголовок с адресом игрока от прокси или туннеля, например CF-Connecting-IP (по умолчанию заголовкам не верим)")
+	proxies := flag.String("trusted-proxies", "127.0.0.0/8,::1/128",
+		"адреса и подсети прокси через запятую, от которых принимается -client-ip-header")
 	flag.Parse()
+
+	trusted, err := parseProxies(*proxies)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	static := web.Static()
 	if *webDir != "" {
@@ -35,6 +47,9 @@ func main() {
 		UploadDir: *uploads,
 		Static:    static,
 		Game:      game.DefaultConfig(),
+
+		ClientIPHeader: *ipHeader,
+		TrustedProxies: trusted,
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -46,6 +61,27 @@ func main() {
 	}
 	log.Printf("Свояк запущен: %s (пакеты: %s)", displayURL(ln.Addr()), *packs)
 	log.Fatal(srv.HTTPServer().Serve(ln))
+}
+
+// parseProxies reads a comma-separated list of addresses and subnets.
+func parseProxies(list string) ([]netip.Prefix, error) {
+	proxies := []netip.Prefix{}
+	for item := range strings.SplitSeq(list, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if ip, err := netip.ParseAddr(item); err == nil {
+			proxies = append(proxies, netip.PrefixFrom(ip, ip.BitLen()))
+			continue
+		}
+		p, err := netip.ParsePrefix(item)
+		if err != nil {
+			return nil, fmt.Errorf("trusted-proxies: %w", err)
+		}
+		proxies = append(proxies, p)
+	}
+	return proxies, nil
 }
 
 // displayURL turns a listener address into a URL to open in a browser:

@@ -1,6 +1,28 @@
 package main
 
-import "testing"
+import (
+	"net/netip"
+	"slices"
+	"testing"
+)
+
+func TestParseProxies(t *testing.T) {
+	t.Parallel()
+	got, err := parseProxies("127.0.0.0/8, ::1,,172.17.0.1")
+	want := []netip.Prefix{
+		netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"), netip.MustParsePrefix("172.17.0.1/32"),
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("parseProxies = %v, %v, want %v", got, err, want)
+	}
+	// Not nil: an empty list means nobody is trusted, not the default.
+	if got, err := parseProxies(""); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("empty list = %#v, %v", got, err)
+	}
+	if _, err := parseProxies("localhost"); err == nil {
+		t.Error("a host name was accepted")
+	}
+}
 
 func TestDisplayURL(t *testing.T) {
 	t.Parallel()

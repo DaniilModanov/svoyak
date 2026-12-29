@@ -48,6 +48,8 @@ jobs:
           cache: npm
       - name: Lint (tsc, ESLint, Stylelint, html-validate, Prettier)
         run: make web-lint
+      - name: Test (node --test)
+        run: make web-test
 
   build:
     runs-on: ubuntu-latest
