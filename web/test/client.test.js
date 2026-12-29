@@ -931,3 +931,121 @@ test('ведущий видит, что таймер ответа игру не 
   push({ ...view, timerManual: true });
   assert.match(elements['#r-actions'].innerHTML, /решаете вы/);
 });
+
+const RESULTS = [
+  {
+    place: 1,
+    name: '=HYPERLINK("http://evil";"Приз")',
+    isMe: false,
+    score: 1200,
+    right: 5,
+    wrong: 2,
+    edits: 300,
+    bestRound: { name: 'Первый; "разминка"', points: 900 },
+    bestQuestion: { theme: 'Кино,-1+1', price: 800 },
+  },
+  { place: 2, name: '<b>Боря</b>', isMe: true, score: -400, right: 0, wrong: 1, edits: 0 },
+  { place: 0, name: 'Вера', isMe: false, score: 100, right: 1, wrong: 0, edits: 0 },
+];
+const resultsView = (changes = {}) => gameView({ phase: 'gameOver', results: RESULTS, ...changes });
+const pressUi = async (ui) => {
+  click(new FakeButton({ ui }), 1);
+  await settle();
+};
+
+test('итоги видят все, а новая игра их убирает', async () => {
+  const viewer = { id: 'v', name: 'Зоя', role: 'viewer', seat: -1, isHost: false };
+  for (const view of [resultsView(), resultsView({ me: viewer })]) {
+    await show(view);
+    const { innerHTML } = elements['#r-stage'];
+    assert.equal(innerHTML.match(/<li /g).length, 3);
+    assert.match(innerHTML, /&lt;b&gt;Боря&lt;\/b&gt; \(вы\)/);
+    assert.match(innerHTML, /Вера<small>к концу игры не за столом/);
+    assert.equal(innerHTML.match(/Правка ведущего/g).length, 1);
+    assert.match(innerHTML, /copyResults.*downloadResults/s);
+  }
+  push(gameView());
+  assert.doesNotMatch(elements['#r-stage'].innerHTML, /Правка ведущего|downloadResults/);
+  await show(resultsView({ results: undefined }));
+  assert.match(elements['#r-stage'].innerHTML, /Игроков нет/);
+  assert.doesNotMatch(elements['#r-stage'].innerHTML, /downloadResults/);
+});
+
+test('итоги копируются текстом и по http, а об отказе браузера сказано', async () => {
+  await show(resultsView());
+  document.execCommand = () => true;
+  await pressUi('copyResults');
+  const text = created.textarea.value.replaceAll(/\s/g, ' ');
+  assert.match(text, /^Итоги игры «Игра», пакет «Пакет» {2}1\. =HYPERLINK/);
+  assert.match(text, /верно: 5, неверно: 2, лучший раунд: Первый; "разминка" \(\+900\)/);
+  assert.match(text, /— Вера: 100 \(к концу игры не за столом\)/);
+  assert.match(elements['#toasts'].children.at(-1).textContent, /скопированы/);
+
+  document.execCommand = () => false;
+  await pressUi('copyResults');
+  assert.match(elements['#toasts'].children.at(-1).textContent, /не разрешил/);
+});
+
+/** Скачивание подменено: файл остаётся в files, клик по ссылке ничего не делает, а уборка ждёт в cleanups. */
+function catchDownloads(context) {
+  const files = [];
+  const cleanups = [];
+  context.mock.method(URL, 'createObjectURL', (blob) => {
+    files.push(blob);
+    return `blob:${files.length}`;
+  });
+  const { setTimeout: startTimer } = globalThis;
+  context.mock.method(globalThis, 'setTimeout', (callback, delay) =>
+    delay < 60_000 ? startTimer(callback, delay) : void cleanups.push(callback),
+  );
+  FakeElement.prototype.click = () => {};
+  context.after(() => delete FakeElement.prototype.click);
+  return { files, cleanups };
+}
+
+test('CSV открывается в Excel по-русски, а имя игрока не станет формулой', async (t) => {
+  const { files, cleanups } = catchDownloads(t);
+  const revoke = t.mock.method(URL, 'revokeObjectURL', () => {});
+  await show(resultsView());
+  await pressUi('downloadResults');
+
+  assert.match(created.a.download, /^svoyak-\d{4}-\d\d-\d\d\.csv$/);
+  assert.equal(created.a.href, 'blob:1');
+  assert.equal(revoke.mock.callCount(), 0);
+  cleanups[0]();
+  assert.deepEqual(revoke.mock.calls[0].arguments, ['blob:1']);
+  const bytes = new Uint8Array(await files[0].arrayBuffer());
+  assert.deepEqual([...bytes.slice(0, 3)], [239, 187, 191]);
+  const lines = new TextDecoder().decode(bytes).split('\r\n');
+  assert.equal(lines[0].split(';').length, 11);
+  assert.deepEqual(lines.slice(1), [
+    `1;"'=HYPERLINK(""http://evil"";""Приз"")";1200;5;2;"Первый; ""разминка""";900;"Кино,'-1+1";800;300;""`,
+    '2;"<b>Боря</b>";-400;0;1;"";;"";;0;""',
+    ';"Вера";100;1;0;"";;"";;0;"к концу игры не за столом"',
+    '',
+  ]);
+  assert.ok(!lines.join('').includes(TOKEN));
+});
+
+test('ни один вид формулы не проходит в CSV', async (t) => {
+  const { files } = catchDownloads(t);
+  const cases = {
+    '+1': "'+1",
+    '-1': "'-1",
+    '@SUM(A1)': "'@SUM(A1)",
+    '\t=1': "'=1",
+    '\r\n=1': "'=1",
+    '＝1': "'＝1",
+    'x,"=1': `x,'""=1`,
+    'x; =1': "x;' =1",
+    'Анна-Мария': 'Анна-Мария',
+  };
+  await show(resultsView({ results: Object.keys(cases).map((name) => ({ ...RESULTS[1], name })) }));
+  await pressUi('downloadResults');
+  const csv = await files[0].text();
+  const lines = csv.split('\r\n').slice(1, -1);
+  assert.deepEqual(
+    lines.map((line) => /^2;"(.*)";-400;/.exec(line)?.[1]),
+    Object.values(cases),
+  );
+});

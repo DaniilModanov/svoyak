@@ -22,7 +22,10 @@ type game struct {
 	players []*Client // index == seat
 }
 
-const rightAnswer = "Ответ"
+const (
+	rightAnswer = "Ответ"
+	finalName   = "Финал"
+)
 
 func question(price int, kind string, params ...siq.Param) siq.Question {
 	return siq.Question{
@@ -70,7 +73,7 @@ func newGame(t *testing.T, players int, qs []siq.Question, finalThemes int) *gam
 		{Name: "Первый", Themes: []siq.Theme{{Name: "Тема", Questions: qs}}},
 	}}
 	if finalThemes > 0 {
-		fin := siq.Round{Name: "Финал", Type: siq.RoundFinal}
+		fin := siq.Round{Name: finalName, Type: siq.RoundFinal}
 		for i := range finalThemes {
 			fin.Themes = append(fin.Themes, siq.Theme{
 				Name:      "Финал " + string(rune('А'+i)),

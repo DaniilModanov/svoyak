@@ -156,6 +156,9 @@ func (r *Room) takeSeat(c *Client, i int) {
 	if r.phase != PhaseLobby {
 		r.ensureChooser() // everyone had left, and there was nobody to choose
 	}
+	if !r.inPhase(PhaseLobby, PhaseGameOver) { // before the start or after the end is not playing
+		r.enroll(c)
+	}
 }
 
 // resetScores starts the count anew, also for those who may yet return.

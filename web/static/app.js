@@ -5,7 +5,7 @@
 /**
  * @import {
  *   Action, CreateReq, ErrorResp, JoinReq, JoinResp, LeftView, PackInfo, Person, Phase, Role, RoomInfo,
- *   RoomResp, Content, QuestionView, SeatView, ThemeView, TimerOptions, TimerPreset, TimerSettings, TimerValues, View,
+ *   ResultView, RoomResp, Content, QuestionView, SeatView, ThemeView, TimerOptions, TimerPreset, TimerSettings, TimerValues, View,
  * } from '../types/contract.d.ts'
  */
 
@@ -1174,16 +1174,128 @@ const STAGE = {
         <p class="stage-sub">Участники делают ставки</p>
       </div>`;
   },
-  gameOver(view) {
-    const rows = takenSeats(view)
-      .toSorted((a, b) => b.score - a.score)
-      .map((s) => `<div class="result-row"><span>${esc(s.name)}</span><b>${fmt(s.score)}</b></div>`);
-    return `<div class="center">
-        <div class="stage-title">Игра окончена</div>
-        <div class="results">${rows.join('') || '<p class="stage-sub">Игроков нет</p>'}</div>
-      </div>`;
-  },
+  gameOver: resultsHtml,
 };
+
+/** @param {number} n */
+const signed = (n) => (n > 0 ? '+' : '') + fmt(n);
+
+/**
+ * Числа итогов игрока: подпись и значение. Правка ведущего видна, только если она была.
+ * @param {ResultView} result
+ * @returns {[label: string, value: string][]}
+ */
+function resultFacts({ right, wrong, bestRound, bestQuestion, edits }) {
+  /** @type {[string, string][]} */
+  const facts = [
+    ['Верно', fmt(right)],
+    ['Неверно', fmt(wrong)],
+    ['Лучший раунд', bestRound ? `${bestRound.name} (${signed(bestRound.points)})` : '—'],
+    ['Самый дорогой вопрос', bestQuestion ? `${bestQuestion.theme || 'без темы'} (${fmt(bestQuestion.price)})` : '—'],
+  ];
+  if (edits !== 0) facts.push(['Правка ведущего', signed(edits)]);
+  return facts;
+}
+
+const GONE_TEXT = 'к концу игры не за столом';
+
+/** @param {ResultView} result */
+function resultHtml(result) {
+  const { place, name, isMe, score } = result;
+  const facts = resultFacts(result).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`);
+  return `<li class="result ${place === 1 ? 'first' : ''} ${isMe ? 'me' : ''}">
+      <div class="result-head">
+        <span class="place">${place ? `<span class="sr-only">Место </span>${place}` : '—'}</span>
+        <span class="who">${esc(name)}${isMe ? ' (вы)' : ''}${place ? '' : `<small>${GONE_TEXT}</small>`}</span>
+        <b>${fmt(score)}</b>
+      </div>
+      <dl>${facts.join('')}</dl>
+    </li>`;
+}
+
+/** @param {View} view */
+function resultsHtml({ results = [] }) {
+  const list =
+    results.length > 0
+      ? `<ul class="results">${results.map((result) => resultHtml(result)).join('')}</ul>
+        <div class="row export">
+          <button class="btn touch" data-ui="copyResults">Скопировать текстом</button>
+          <button class="btn touch" data-ui="downloadResults">Скачать таблицу (CSV)</button>
+        </div>`
+      : '<p class="stage-sub">Игроков нет</p>';
+  return `<div class="center">
+        <div class="stage-title">Игра окончена</div>
+        ${list}
+      </div>`;
+}
+
+/* ---------- экспорт итогов ---------- */
+
+/**
+ * Итоги для чата.
+ * @param {View} view
+ */
+function resultsText({ room, pack, results = [] }) {
+  const players = results.map((result) => {
+    const { place, name, score } = result;
+    const facts = resultFacts(result).map(([label, value]) => `${label.toLowerCase()}: ${value}`);
+    return `${place ? `${place}.` : '—'} ${name}: ${fmt(score)}${place ? '' : ` (${GONE_TEXT})`}\n${facts.join(', ')}`;
+  });
+  return [`Итоги игры «${room.name}», пакет «${pack.name}»`, ...players].join('\n\n');
+}
+
+/**
+ * Текстовая ячейка CSV. Имена и темы приходят от чужих людей, а Excel считает формулой всё, что начинается
+ * с = + - @. Апостроф перед ними делает ячейку текстом. Он нужен и после разделителей внутри ячейки:
+ * программа с другими настройками может разрезать строку по запятой.
+ * @param {string} text
+ */
+function csvText(text) {
+  const safe = text
+    .replaceAll(/[\s\p{Cc}]+/gu, ' ')
+    .trim()
+    .replaceAll(/(^|[,;])([\s"']*)([=+\-@＝＋－＠])/g, "$1'$2$3");
+  return `"${safe.replaceAll('"', '""')}"`;
+}
+
+const CSV_HEADER = [
+  'Место',
+  'Игрок',
+  'Счёт',
+  'Верно',
+  'Неверно',
+  'Лучший раунд',
+  'Очки за лучший раунд',
+  'Самый дорогой вопрос',
+  'Цена вопроса',
+  'Правка ведущего',
+  'Примечание',
+];
+
+/** По этой метке Excel узнаёт UTF-8. */
+const BOM = '\u{FEFF}';
+const CSV_LINE_END = '\r\n';
+
+/**
+ * Таблица для Excel: точка с запятой — разделитель ячеек в русских настройках.
+ * @param {View} view
+ */
+function resultsCsv({ results = [] }) {
+  const rows = results.map(({ place, name, score, right, wrong, bestRound, bestQuestion, edits }) => [
+    place || '',
+    csvText(name),
+    score,
+    right,
+    wrong,
+    csvText(bestRound?.name ?? ''),
+    bestRound?.points ?? '',
+    csvText(bestQuestion?.theme ?? ''),
+    bestQuestion?.price ?? '',
+    edits,
+    csvText(place ? '' : GONE_TEXT),
+  ]);
+  return BOM + [CSV_HEADER, ...rows].map((row) => row.join(';') + CSV_LINE_END).join('');
+}
 
 /** @param {View} view */
 function auctionHtml(view) {
@@ -1530,7 +1642,7 @@ const ACTIONS = {
   finalStake: finalStakeActions,
   gameOver(view) {
     const canRestart = view.me.isHost || isShowman(view);
-    return `<div class="row">${canRestart ? `<button class="btn primary" ${act({ type: 'restart' })}>Сыграть ещё раз</button>` : ''}<a class="btn" href="#/">На главную</a></div>`;
+    return `<div class="row">${canRestart ? `<button class="btn primary touch" ${act({ type: 'restart' })}>Сыграть ещё раз</button>` : ''}<a class="btn touch" href="#/">На главную</a></div>`;
   },
 };
 
@@ -1911,6 +2023,22 @@ async function invite() {
   else prompt('Скопируйте ссылку на комнату', url);
 }
 
+async function copyResults() {
+  if (await copyText(resultsText(need(state.view)))) toast('Итоги скопированы', 'info');
+  else toast('Браузер не разрешил копирование. Выделите итоги на экране или скачайте таблицу');
+}
+
+function downloadResults() {
+  const csv = resultsCsv(need(state.view));
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `svoyak-${new Date().toLocaleDateString('sv-SE')}.csv`; // 2026-12-31
+  link.click();
+  // Не сразу: телефон сначала спрашивает, сохранять ли файл.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 /** @param {DOMStringMap} data */
 function editScore(data) {
   const seat = Number(data['seat']);
@@ -1940,6 +2068,8 @@ const UI_ACTIONS = {
   refreshRooms: loadRooms,
   join: joinFromList,
   invite,
+  copyResults,
+  downloadResults,
   leave() {
     location.hash = '#/';
   },

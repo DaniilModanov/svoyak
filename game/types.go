@@ -201,6 +201,7 @@ type View struct {
 	Secret      *SecretView   `json:"secret,omitempty"`
 	Written     *WrittenView  `json:"written,omitempty"`
 	Final       *FinalView    `json:"final,omitempty"`
+	Results     []ResultView  `json:"results,omitempty"` // только после конца игры
 	Paused      bool          `json:"paused"`
 	Deadline    int64         `json:"deadline"`    // unix ms, 0 — таймера нет или он стоит
 	DeadlineDur int64         `json:"deadlineDur"` // полная длительность, ms
@@ -358,6 +359,31 @@ type FinalView struct {
 	Participants []int `json:"participants"`
 	Turn         int   `json:"turn"`
 	Theme        int   `json:"theme"`
+}
+
+// ResultView — итог одного игрока. Счёт складывается из очков за раунды и правок ведущего.
+type ResultView struct {
+	Place        int               `json:"place"` // при равном счёте общее; 0 — к концу игры не был за столом
+	Name         string            `json:"name"`
+	IsMe         bool              `json:"isMe"`
+	Score        int               `json:"score"`
+	Right        int               `json:"right"`
+	Wrong        int               `json:"wrong"`
+	Edits        int               `json:"edits"` // сумма правок счёта ведущим, в другие числа не входит
+	BestRound    *BestRoundView    `json:"bestRound,omitempty"`
+	BestQuestion *BestQuestionView `json:"bestQuestion,omitempty"`
+}
+
+// BestRoundView — раунд, который принёс игроку больше всего очков.
+type BestRoundView struct {
+	Name   string `json:"name"`
+	Points int    `json:"points"`
+}
+
+// BestQuestionView — самый дорогой вопрос, на который игрок ответил верно.
+type BestQuestionView struct {
+	Theme string `json:"theme"`
+	Price int    `json:"price"` // сколько стоял ответ: цена, ставка в аукционе или в финале
 }
 
 // FeedEntry — запись в ленте комнаты.

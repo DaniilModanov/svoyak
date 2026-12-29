@@ -788,6 +788,7 @@ func TestLeavingAtAnyMoment(t *testing.T) {
 			}
 			g.with(checkNotStuck(t, when))
 			g.with(checkClock(t, when))
+			g.with(checkRecords(t, when))
 			if step%10 == 0 {
 				g.checkViews()
 			}
