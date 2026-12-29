@@ -1,8 +1,6 @@
 package game
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"svoyak/internal/randhex"
 	"svoyak/siq"
 )
 
@@ -131,7 +130,7 @@ func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg Config) *Roo
 		name = "Своя игра"
 	}
 	return &Room{
-		ID:         randHex(4),
+		ID:         randhex.String(4),
 		Name:       name,
 		password:   password,
 		cfg:        cfg,
@@ -158,7 +157,7 @@ func (r *Room) Join(name string, role Role, password string) (*Client, error) {
 		return nil, ErrName
 	}
 	name = r.uniqueName(name)
-	c := &Client{ID: randHex(8), Token: randHex(16), Name: name, subs: map[chan struct{}]struct{}{}}
+	c := &Client{ID: randhex.String(8), Token: randhex.String(16), Name: name, subs: map[chan struct{}]struct{}{}}
 	r.clients[c.ID] = c
 	r.byToken[c.Token] = c
 	if r.hostID == "" {
@@ -443,12 +442,6 @@ func (r *Room) buildContent(items []siq.Item) []Content {
 		out = append(out, c)
 	}
 	return out
-}
-
-func randHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 func clip(s string, n int) string {
