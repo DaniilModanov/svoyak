@@ -23,6 +23,7 @@ type Config struct {
 	FinalTime      time.Duration // письменный ответ в финале
 	FalseStart     time.Duration // блокировка кнопки за фальстарт
 	OfflineTimeout time.Duration // сколько ждать отключившегося, прежде чем освободить его место
+	ManualAnswer   bool          // время на устный ответ показывается, но решает ведущий
 }
 
 // DefaultConfig — тайминги по умолчанию.
@@ -105,6 +106,9 @@ const (
 	ActionStake        ActionType = "stake"
 	ActionSetScore     ActionType = "setScore"
 	ActionFreeSeat     ActionType = "freeSeat"
+	ActionPause        ActionType = "pause"
+	ActionResume       ActionType = "resume"
+	ActionAddTime      ActionType = "addTime"
 )
 
 // BidKind — вид ставки в аукционе.
@@ -116,6 +120,47 @@ const (
 	BidAllIn BidKind = "allin"
 	BidRaise BidKind = "raise"
 )
+
+// TimerPreset — набор таймеров комнаты.
+type TimerPreset string
+
+// Наборы таймеров.
+const (
+	TimersFast   TimerPreset = "fast"
+	TimersNormal TimerPreset = "normal"
+	TimersSlow   TimerPreset = "slow"
+	TimersCustom TimerPreset = "custom"
+)
+
+// TimerSettings — таймеры, выбранные при создании комнаты.
+type TimerSettings struct {
+	Preset       TimerPreset  `json:"preset"`
+	Custom       *TimerValues `json:"custom,omitempty"` // только для TimersCustom
+	ManualAnswer bool         `json:"manualAnswer"`     // время на устный ответ вышло — решает ведущий
+}
+
+// TimerValues — длительности в секундах.
+type TimerValues struct {
+	Button     int `json:"button"`     // нажать кнопку после чтения
+	Answer     int `json:"answer"`     // устный ответ
+	AnswerShow int `json:"answerShow"` // показ правильного ответа
+	Written    int `json:"written"`    // письменный ответ, кроме времени на чтение
+	FinalStake int `json:"finalStake"` // ставка в финале
+	Final      int `json:"final"`      // ответ в финале, кроме времени на чтение
+}
+
+// TimerOptions — готовые наборы таймеров и границы своих значений.
+type TimerOptions struct {
+	Presets []TimerPresetView `json:"presets"`
+	Min     TimerValues       `json:"min"`
+	Max     TimerValues       `json:"max"`
+}
+
+// TimerPresetView — готовый набор таймеров.
+type TimerPresetView struct {
+	Preset TimerPreset `json:"preset"`
+	Values TimerValues `json:"values"`
+}
 
 // Action — команда клиента. Набор полей зависит от Type.
 type Action struct {
@@ -132,6 +177,8 @@ type Action struct {
 	// the action arrives, the player may be back or the seat may be someone else's.
 	Name   string `json:"name,omitempty"`
 	Online bool   `json:"online,omitempty"`
+	// Timer is the timerId the showman saw when adding time.
+	Timer int `json:"timer,omitempty"`
 }
 
 // ---- Представление для клиента ----
@@ -154,8 +201,13 @@ type View struct {
 	Secret      *SecretView   `json:"secret,omitempty"`
 	Written     *WrittenView  `json:"written,omitempty"`
 	Final       *FinalView    `json:"final,omitempty"`
-	Deadline    int64         `json:"deadline"`    // unix ms, 0 — таймера нет
+	Paused      bool          `json:"paused"`
+	Deadline    int64         `json:"deadline"`    // unix ms, 0 — таймера нет или он стоит
 	DeadlineDur int64         `json:"deadlineDur"` // полная длительность, ms
+	TimeLeft    int64         `json:"timeLeft"`    // сколько осталось, ms, пока таймер стоит на паузе
+	TimerID     int           `json:"timerId"`     // какой это таймер, для addTime
+	TimerManual bool          `json:"timerManual"` // время показывается, но решает ведущий
+	CanAddTime  bool          `json:"canAddTime"`
 	Feed        []FeedEntry   `json:"feed"`
 }
 

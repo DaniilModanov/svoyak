@@ -128,27 +128,28 @@ type Room struct {
 	cfg      Config
 	pack     *Pack
 
-	mu          sync.Mutex
-	clients     map[string]*Client
-	byToken     map[string]*Client
-	hostID      string
-	showmanID   string
-	seats       []seat
-	phase       Phase
-	roundIdx    int
-	played      map[[2]int]bool
-	chooser     int
-	cur         *current
-	auc         *auction
-	sec         *secret
-	fin         *final
-	wr          *written
-	feed        []FeedEntry
-	deadline    time.Time
-	deadlineDur time.Duration
-	timer       *time.Timer
-	gen         int
-	lastActive  time.Time
+	mu         sync.Mutex
+	clients    map[string]*Client
+	byToken    map[string]*Client
+	hostID     string
+	showmanID  string
+	seats      []seat
+	phase      Phase
+	roundIdx   int
+	played     map[[2]int]bool
+	chooser    int
+	cur        *current
+	auc        *auction
+	sec        *secret
+	fin        *final
+	wr         *written
+	feed       []FeedEntry
+	timer      *countdown // nil — игру двигают только действия
+	timerID    int
+	gen        int // меняется, когда таймер останавливают: сработавший раньше не считается
+	paused     bool
+	pausedAt   time.Time
+	lastActive time.Time
 }
 
 // NewRoom создаёт комнату в лобби. Число мест приводится к допустимому.
@@ -361,22 +362,6 @@ func (r *Room) pushFeed(e FeedEntry) {
 	}
 }
 
-// setTimer запускает таймер фазы. Предыдущий таймер отменяется.
-func (r *Room) setTimer(d time.Duration, fn func()) {
-	r.stopTimer()
-	r.deadline = time.Now().Add(d)
-	r.deadlineDur = d
-	gen := r.gen
-	r.timer = time.AfterFunc(d, r.timerFunc(
-		func() bool { return r.gen == gen },
-		func() {
-			r.timer = nil
-			r.deadline = time.Time{}
-			fn()
-		},
-	))
-}
-
 // timerFunc wraps fn to run in a timer goroutine, unless the timer turns out
 // to be cancelled by the time it gets the lock.
 func (r *Room) timerFunc(current func() bool, fn func()) func() {
@@ -411,16 +396,6 @@ func (r *Room) timerPanicked(v any) {
 	r.systemf("Внутренняя ошибка сервера — игра остановлена")
 	r.gameOver()
 	r.notify()
-}
-
-func (r *Room) stopTimer() {
-	r.gen++
-	if r.timer != nil {
-		r.timer.Stop()
-		r.timer = nil
-	}
-	r.deadline = time.Time{}
-	r.deadlineDur = 0
 }
 
 func (r *Room) uniqueName(name string) string {

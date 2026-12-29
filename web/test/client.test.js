@@ -93,6 +93,10 @@ class FakePlayer extends FakeElement {
     if (!this.isAllowed) throw new Error('NotAllowedError');
     this.paused = false;
   }
+
+  pause() {
+    this.paused = true;
+  }
 }
 
 class FakeVideo extends FakePlayer {}
@@ -114,6 +118,10 @@ class FakeEventSource extends EventTarget {
   }
 }
 
+/** Кадры таймера, которые app.js попросил нарисовать. */
+const frames = [];
+const drawFrame = () => frames.pop()();
+
 const elements = {
   '#app': new FakeElement(),
   '#toasts': new FakeElement(),
@@ -125,6 +133,8 @@ const elements = {
   '#r-side': new FakeElement(),
   '#r-feed': new FakeElement(),
   '#r-me': new FakeElement(),
+  '#r-host': new FakeElement(),
+  '#r-pause': new FakeElement(),
   '#soundBtn': new FakeElement(),
 };
 /** Переменные CSS, заданные на <html>. */
@@ -147,6 +157,8 @@ Object.assign(globalThis, {
   HTMLFormElement: FakeForm,
   HTMLButtonElement: FakeButton,
   HTMLVideoElement: FakeVideo,
+  HTMLMediaElement: FakePlayer,
+  HTMLFieldSetElement: FakeElement,
   scrollTo() {},
   CSS: { escape: (text) => text },
   visualViewport: new EventTarget(),
@@ -175,7 +187,9 @@ Object.assign(globalThis, {
   addEventListener(name, listener) {
     listeners[name] = listener;
   },
-  requestAnimationFrame() {},
+  requestAnimationFrame(callback) {
+    frames.push(callback);
+  },
   async fetch(url, { method, headers, body: sent }) {
     server.requests.push({ method, url, headers, body: sent });
     const [status, body] = server.answers[`${method} ${url}`] ?? [404, {}];
@@ -770,4 +784,150 @@ test('на телефоне игрок видит свой счёт над кн�
   assert.match(elements['#r-me'].innerHTML, /Ваш счёт: <b>300<\/b>/);
   await show(gameView());
   assert.equal(elements['#r-me'].innerHTML, '');
+});
+
+/** Игра на паузе: таймер стоит на 12 секундах. */
+const paused = (view, changes = {}) => ({
+  ...view,
+  paused: true,
+  deadline: 0,
+  deadlineDur: 20_000,
+  timeLeft: 12_000,
+  timerId: 7,
+  canAddTime: true,
+  ...changes,
+});
+
+const sentBodies = () => server.requests.filter((r) => r.method === 'POST').map((r) => JSON.parse(r.body));
+
+test('на паузе знак видят все, кнопки игры выключены, а поля ввода остаются', async () => {
+  const question = { answerer: 0, buttonsOpen: false };
+  await show(questionView(question));
+  assert.equal(elements['#r-pause'].innerHTML, '');
+  push(paused(questionView(question)));
+  assert.match(elements['#r-pause'].innerHTML, /Пауза/);
+  const { innerHTML } = elements['#r-actions'];
+  assert.match(innerHTML, /<button disabled class="btn primary" type="submit">Отправить/);
+  assert.doesNotMatch(innerHTML, /<input[^>]*disabled/);
+
+  push(paused(questionView()));
+  assert.match(elements['#r-actions'].innerHTML, /<button disabled class="buzz "[^>]*>Пауза</);
+  pointerDown(new FakeButton({ act: 'buzz' })); // кнопку ещё не перерисовали
+  pointerEnd(1, 'pointercancel');
+  assert.deepEqual(sentActions(), []);
+
+  push(paused(gameView()));
+  assert.doesNotMatch(elements['#r-stage'].innerHTML, /<button class="cell"/);
+});
+
+test('пауза и «+10 секунд» есть только у ведущего и только во время игры', async () => {
+  const host = elements['#r-host'];
+  await show(gameView());
+  assert.match(host.innerHTML, /data-act="pause">Пауза/);
+  assert.match(host.innerHTML, /disabled>\+10 секунд/); // таймера нет
+  push(paused(gameView()));
+  assert.match(host.innerHTML, /data-act="resume">Продолжить/);
+  assert.match(host.innerHTML, /data-act="addTime" data-timer="7" >\+10 секунд/);
+  push(gameView({ phase: 'gameOver' }));
+  assert.equal(host.innerHTML, '');
+  push(paused(questionView()));
+  assert.equal(host.innerHTML, '');
+});
+
+test('двойной щелчок по «Пауза» не продолжает игру, а «+10 секунд» называет таймер', async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  await show(gameView({ paused: false }));
+  const pause = new FakeButton({ act: 'pause' });
+  const resume = new FakeButton({ act: 'resume' });
+  click(pause, 1);
+  now += 100;
+  push(paused(gameView()));
+  click(resume, 2);
+  assert.deepEqual(sentActions(), ['pause']);
+  now += 1000;
+  click(new FakeButton({ act: 'addTime', timer: '7' }), 1);
+  click(resume, 1);
+  assert.deepEqual(sentBodies(), [{ type: 'pause' }, { type: 'addTime', timer: 7 }, { type: 'resume' }]);
+  await settle();
+});
+
+test('на паузе таймер стоит, а после неё идёт с того же места', async (t) => {
+  const seconds = Object.assign(new FakeElement(), {});
+  const bar = Object.assign(new FakeElement(), { style: {} });
+  elements['#r-left'] = seconds;
+  document.querySelectorAll = () => [bar];
+  t.after(() => {
+    delete elements['#r-left'];
+    delete document.querySelectorAll;
+  });
+  const now = Date.now();
+  let shift = 0;
+  t.mock.method(Date, 'now', () => now + shift);
+  await show(paused(gameView()));
+  shift = 60_000;
+  drawFrame();
+  assert.deepEqual([seconds.textContent, bar.style.width], ['Пауза · 12 с', '60%']);
+
+  push({ ...gameView({ serverNow: now + shift }), deadline: now + shift + 12_000, deadlineDur: 20_000 });
+  shift += 2000;
+  drawFrame();
+  assert.deepEqual([seconds.textContent, bar.style.width], ['10 с', '50%']);
+
+  push(paused(gameView(), { deadlineDur: 0, timeLeft: 0 })); // в этой фазе таймера нет
+  drawFrame();
+  assert.deepEqual([seconds.textContent, bar.style.width], ['Пауза', '0']);
+});
+
+test('медиа вопроса стоит вместе с игрой и продолжается само', async (t) => {
+  const stage = elements['#r-stage'];
+  t.after(() => {
+    delete stage.querySelectorAll;
+  });
+  const playing = Object.assign(new FakePlayer(), { isAllowed: true, paused: false });
+  const stopped = Object.assign(new FakePlayer(), { isAllowed: true }); // остановил сам игрок
+  await show(questionView());
+  stage.querySelectorAll = (selector) => (selector === 'audio, video' ? [playing, stopped] : []);
+  push(paused(questionView()));
+  assert.equal(playing.paused, true);
+
+  playing.paused = false; // нажали кнопку самого проигрывателя
+  listeners.play({ target: playing });
+  assert.equal(playing.paused, true);
+
+  push(questionView());
+  await settle();
+  assert.deepEqual([playing.paused, stopped.paused], [false, true]);
+});
+
+test('медиа, появившееся на паузе, ждёт продолжения игры', async (t) => {
+  const stage = elements['#r-stage'];
+  t.after(() => {
+    delete stage.querySelectorAll;
+  });
+  const slot = Object.assign(new FakePlayer(), {
+    dataset: { src: '/three.mp3' },
+    replaceWith(element) {
+      slot.replacement = element;
+    },
+  });
+  stage.querySelectorAll = (tag) => (tag === 'audio' ? [slot] : []);
+  const view = questionView({ content: [{ kind: 'audio', url: '/three.mp3' }] });
+  await show(paused(view));
+  await settle();
+  const player = slot.replacement;
+  assert.deepEqual([player.src, player.paused], ['/three.mp3', true]);
+  player.isAllowed = true;
+  push({ ...view, paused: false });
+  await settle();
+  assert.equal(player.paused, false);
+});
+
+test('ведущий видит, что таймер ответа игру не двигает', async () => {
+  const me = { id: 'host', name: 'Ведущий', role: 'showman', seat: -1, isHost: true };
+  const view = { ...questionView({ answerer: 0, buttonsOpen: false }), me };
+  await show(view);
+  assert.doesNotMatch(elements['#r-actions'].innerHTML, /решаете вы/);
+  push({ ...view, timerManual: true });
+  assert.match(elements['#r-actions'].innerHTML, /решаете вы/);
 });

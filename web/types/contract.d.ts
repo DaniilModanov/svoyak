@@ -41,12 +41,21 @@ export type ActionType =
   | 'removeTheme'
   | 'stake'
   | 'setScore'
-  | 'freeSeat';
+  | 'freeSeat'
+  | 'pause'
+  | 'resume'
+  | 'addTime';
 
 export type BidKind =
   | 'pass'
   | 'allin'
   | 'raise';
+
+export type TimerPreset =
+  | 'fast'
+  | 'normal'
+  | 'slow'
+  | 'custom';
 
 export interface CreateReq {
   userName: string;
@@ -55,6 +64,7 @@ export interface CreateReq {
   packId: string;
   maxPlayers: number;
   role: Role;
+  timers?: TimerSettings;
 }
 
 export interface JoinReq {
@@ -87,6 +97,32 @@ export interface PackInfo {
   error?: string;
 }
 
+export interface TimerSettings {
+  preset: TimerPreset;
+  custom?: TimerValues;
+  manualAnswer: boolean;
+}
+
+export interface TimerValues {
+  button: number;
+  answer: number;
+  answerShow: number;
+  written: number;
+  finalStake: number;
+  final: number;
+}
+
+export interface TimerOptions {
+  presets: TimerPresetView[];
+  min: TimerValues;
+  max: TimerValues;
+}
+
+export interface TimerPresetView {
+  preset: TimerPreset;
+  values: TimerValues;
+}
+
 export interface Action {
   type: ActionType;
   role?: Role;
@@ -99,6 +135,7 @@ export interface Action {
   correct?: boolean;
   name?: string;
   online?: boolean;
+  timer?: number;
 }
 
 export interface View {
@@ -118,8 +155,13 @@ export interface View {
   secret?: SecretView;
   written?: WrittenView;
   final?: FinalView;
+  paused: boolean;
   deadline: number;
   deadlineDur: number;
+  timeLeft: number;
+  timerId: number;
+  timerManual: boolean;
+  canAddTime: boolean;
   feed: FeedEntry[];
 }
 

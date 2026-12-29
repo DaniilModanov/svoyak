@@ -770,14 +770,24 @@ func TestLeavingAtAnyMoment(t *testing.T) {
 			qs = append(qs, question(100, k, numberSet(100, 300, 100)))
 		}
 		g := newGame(t, 3, qs, 3)
-		for step := range 150 {
+		for step := range 220 {
 			a := randomAction(rng, g)
 			who := g.host
 			if a.Type == ActionSeat || a.Type == ActionStake || a.Type == ActionWriteAnswer || a.Type == ActionBuzz {
 				who = g.players[rng.IntN(3)]
 			}
-			g.try(who, a)
-			g.with(checkNotStuck(t, fmt.Sprintf("seed %d, step %d, after %+v", seed, step, a)))
+			when := fmt.Sprintf("seed %d, step %d, after %+v", seed, step, a)
+			if rng.IntN(5) == 0 { // the same, but during a pause
+				g.try(g.host, Action{Type: ActionPause})
+				g.try(who, a)
+				g.with(checkNotStuck(t, when+" on pause"))
+				g.with(checkClock(t, when+" on pause"))
+				g.try(g.host, Action{Type: ActionResume})
+			} else {
+				g.try(who, a)
+			}
+			g.with(checkNotStuck(t, when))
+			g.with(checkClock(t, when))
 			if step%10 == 0 {
 				g.checkViews()
 			}

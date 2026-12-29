@@ -119,6 +119,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.S
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/packs", s.handlePacks)
 	s.mux.HandleFunc("POST /api/packs", s.handleUpload)
+	s.mux.HandleFunc("GET /api/timers", s.handleTimers)
 	s.mux.HandleFunc("GET /api/rooms", s.handleRooms)
 	s.mux.HandleFunc("POST /api/rooms", s.handleCreate)
 	s.mux.HandleFunc("GET /api/rooms/{id}", s.handleRoom)
@@ -231,6 +232,11 @@ func (s *Server) handleRooms(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// handleTimers tells the client which timers a new room may have.
+func (s *Server) handleTimers(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.opt.Game.TimerOptions())
+}
+
 type createReq struct {
 	UserName   string    `json:"userName"`
 	RoomName   string    `json:"roomName"`
@@ -238,6 +244,8 @@ type createReq struct {
 	PackID     string    `json:"packId"`
 	MaxPlayers int       `json:"maxPlayers"`
 	Role       game.Role `json:"role"`
+	// Timers may be left out: the room then keeps the server's timings.
+	Timers *game.TimerSettings `json:"timers,omitempty"`
 }
 
 type joinResp struct {
@@ -255,6 +263,11 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	cfg, err := s.opt.Game.WithTimers(req.Timers)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	s.creating.Lock()
 	defer s.creating.Unlock()
 	if msg := s.roomsFull(addr); msg != "" {
@@ -269,7 +282,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if req.MaxPlayers == 0 {
 		req.MaxPlayers = 3
 	}
-	room := game.NewRoom(req.RoomName, req.Password, pack, req.MaxPlayers, s.opt.Game)
+	room := game.NewRoom(req.RoomName, req.Password, pack, req.MaxPlayers, cfg)
 	c, err := room.Join(req.UserName, req.Role, req.Password)
 	if err != nil {
 		room.Close()

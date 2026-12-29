@@ -5,7 +5,7 @@
 /**
  * @import {
  *   Action, CreateReq, ErrorResp, JoinReq, JoinResp, LeftView, PackInfo, Person, Phase, Role, RoomInfo,
- *   RoomResp, Content, QuestionView, SeatView, ThemeView, View,
+ *   RoomResp, Content, QuestionView, SeatView, ThemeView, TimerOptions, TimerPreset, TimerSettings, TimerValues, View,
  * } from '../types/contract.d.ts'
  */
 
@@ -116,6 +116,8 @@ const state = {
   homeTimer: undefined,
   /** @type {Map<string, RoomInfo>} */
   rooms: new Map(),
+  /** Наборы таймеров и границы своих; до их загрузки «Свои» недоступны. @type {TimerOptions | undefined} */
+  timerOptions: undefined,
   /** @type {{ id: string, token: string, clientId: string, events: EventSource } | undefined} */
   connection: undefined,
   /** Последнее состояние с сервера. @type {View | undefined} */
@@ -128,6 +130,8 @@ const state = {
   hasBuzzed: false,
   /** Браузер уже разрешил звук: на странице был жест. */
   isSoundOn: false,
+  /** Когда игру последний раз поставили на паузу или продолжили. */
+  pauseChangedAt: 0,
 };
 
 /**
@@ -219,6 +223,14 @@ addEventListener('hashchange', route);
 
 /* ================= главная ================= */
 
+const ROLE_HTML = `<fieldset class="field" style="border:0;padding:0;margin:0">
+            <legend class="hint" style="margin-bottom:4px">Ваша роль</legend>
+            <div class="segmented">
+              <label><input type="radio" name="role" value="showman" checked><span>Ведущий</span></label>
+              <label><input type="radio" name="role" value="player"><span>Игрок</span></label>
+            </div>
+          </fieldset>`;
+
 function renderHome() {
   document.title = 'Свояк — сетевая «Своя игра»';
   app.innerHTML = `
@@ -251,13 +263,8 @@ function renderHome() {
               <input class="input" type="text" name="password" maxlength="40" autocomplete="off">
             </label>
           </div>
-          <fieldset class="field" style="border:0;padding:0;margin:0">
-            <legend class="hint" style="margin-bottom:4px">Ваша роль</legend>
-            <div class="segmented">
-              <label><input type="radio" name="role" value="showman" checked><span>Ведущий</span></label>
-              <label><input type="radio" name="role" value="player"><span>Игрок</span></label>
-            </div>
-          </fieldset>
+          ${ROLE_HTML}
+          ${timersFormHtml()}
           <button class="btn primary" type="submit" id="createBtn">Создать комнату</button>
         </form>
       </section>
@@ -274,9 +281,90 @@ function renderHome() {
   input.addEventListener('change', () => {
     store.name = input.value.trim();
   });
+  get('#timerPresets', HTMLElement).addEventListener('change', showTimers);
   loadPacks();
+  loadTimers();
   loadRooms();
   state.homeTimer = setInterval(loadRooms, 4000);
+}
+
+/* ---------- таймеры новой комнаты ---------- */
+
+/** @type {[TimerPreset, string][]} */
+const TIMER_PRESETS = [
+  ['fast', 'Быстро'],
+  ['normal', 'Обычно'],
+  ['slow', 'Медленно'],
+  ['custom', 'Свои'],
+];
+
+/** @type {[keyof TimerValues, string][]} */
+const TIMER_FIELDS = [
+  ['button', 'Нажать кнопку'],
+  ['answer', 'Устный ответ'],
+  ['answerShow', 'Показ ответа'],
+  ['written', 'Письменный ответ'],
+  ['finalStake', 'Ставка в финале'],
+  ['final', 'Ответ в финале'],
+];
+
+function timersFormHtml() {
+  const presets = TIMER_PRESETS.map(
+    ([value, label]) =>
+      `<label><input type="radio" name="timers" value="${value}" ${value === 'normal' ? 'checked' : ''} ${value === 'custom' ? 'disabled' : ''}><span>${label}</span></label>`,
+  );
+  return `<fieldset class="field" style="border:0;padding:0;margin:0" id="timerPresets">
+            <legend class="hint" style="margin-bottom:4px">Таймеры</legend>
+            <div class="segmented timers">${presets.join('')}</div>
+            <p class="hint" id="timersHint"></p>
+            <fieldset class="timer-fields" id="timerFields" aria-label="Свои таймеры, секунды" hidden disabled></fieldset>
+            <label class="check"><input type="checkbox" name="manualAnswer"><span>Ведущий сам решает, когда время на устный ответ вышло<small class="hint">Таймер виден, но ответ не закрывает</small></span></label>
+          </fieldset>`;
+}
+
+async function loadTimers() {
+  /** @type {TimerOptions} */
+  let options;
+  try {
+    options = await api('GET', '/api/timers');
+  } catch {
+    return; // готовые наборы сервер знает и без подсказок
+  }
+  state.timerOptions = options;
+  const fields = find('#timerFields', HTMLElement);
+  if (!fields) return;
+  const { presets, min, max } = options;
+  const normal = need(presets.find((p) => p.preset === 'normal')).values;
+  fields.innerHTML = TIMER_FIELDS.map(
+    ([name, label]) => `<label class="field"><span>${label}, с <small>(${min[name]}–${max[name]})</small></span>
+        <input class="input" type="number" inputmode="numeric" name="timer-${name}" required min="${min[name]}" max="${max[name]}" value="${normal[name]}"></label>`,
+  ).join('');
+  get('input[value="custom"]', HTMLInputElement).disabled = false;
+  showTimers();
+}
+
+/** Показывает длительности выбранного набора или поля для своих. */
+function showTimers() {
+  const chosen = find('input[name="timers"]:checked', HTMLInputElement)?.value;
+  const fields = get('#timerFields', HTMLFieldSetElement);
+  fields.hidden = chosen !== 'custom';
+  fields.disabled = fields.hidden; // скрытые поля не должны мешать отправке формы
+  const values = state.timerOptions?.presets.find((p) => p.preset === chosen)?.values;
+  get('#timersHint', HTMLElement).textContent = values
+    ? TIMER_FIELDS.map(([name, label]) => `${label.toLowerCase()} — ${values[name]} с`).join(', ')
+    : '';
+}
+
+/**
+ * @param {FormData} data
+ * @returns {TimerSettings}
+ */
+function timerSettings(data) {
+  const preset = /** @type {TimerPreset} */ (formText(data, 'timers') || 'normal');
+  const settings = { preset, manualAnswer: data.has('manualAnswer') };
+  if (preset !== 'custom') return settings;
+  const values = TIMER_FIELDS.map(([name]) => [name, Number(formText(data, `timer-${name}`))]);
+  return { ...settings, custom: /** @type {TimerValues} */ (Object.fromEntries(values)) };
 }
 
 async function loadPacks() {
@@ -391,6 +479,7 @@ async function createRoom(form) {
         packId,
         maxPlayers: Number(formText(data, 'maxPlayers')) || 3,
         role: formRole(data),
+        timers: timerSettings(data),
       },
     });
     store.setToken(joined.roomId, joined.token);
@@ -502,6 +591,8 @@ function closeRoom() {
   state.connection = undefined;
   state.view = undefined;
   state.hasBuzzed = false;
+  state.pauseChangedAt = 0;
+  heldMedia.clear();
   for (const element of Object.values(mediaPlayers)) unload(element);
   keepAwake();
 }
@@ -517,6 +608,7 @@ function connect(id, token, clientId) {
     <header class="topbar" id="r-top"></header>
     <main class="stage-wrap">
       <div class="timer" aria-hidden="true"><div></div></div>
+      <div id="r-pause" role="status"></div>
       <div class="stage" id="r-stage"><div class="center"><p class="stage-sub">Подключение…</p></div></div>
     </main>
     <section class="players" id="r-players" aria-label="Игроки"></section>
@@ -526,6 +618,7 @@ function connect(id, token, clientId) {
         <div class="timer"><div></div></div>
       </div>
       <button class="btn sound" id="soundBtn" data-ui="sound" ${state.isSoundOn ? 'hidden' : ''}>Включить звук</button>
+      <div class="host-controls" id="r-host"></div>
       <div class="actions-body" id="r-actions"></div>
     </section>
     <aside class="side" aria-label="Ведущий и чат">
@@ -557,6 +650,7 @@ function listen(id, token, clientId) {
     /** @type {View} */
     const view = JSON.parse(event.data);
     const isNewPhase = state.view?.phase !== view.phase;
+    if ((state.view?.paused ?? false) !== view.paused) state.pauseChangedAt = Date.now();
     state.view = view;
     state.clockOffset = view.serverNow - Date.now();
     renderRoom(view);
@@ -684,6 +778,7 @@ function vibrate(pattern) {
 
 /** Нажатие игровой кнопки: касание, клавиша или программа чтения с экрана. */
 async function buzz() {
+  if (state.view?.paused) return;
   const isEarly = !state.view?.question?.buttonsOpen;
   state.hasBuzzed = true;
   const isAccepted = await send({ type: 'buzz' });
@@ -711,14 +806,55 @@ const mediaPlayers = {
   video: document.createElement('video'),
 };
 
+/**
+ * Медиа, которое стоит из-за паузы и продолжится вместе с игрой.
+ * @type {Set<HTMLMediaElement>}
+ */
+const heldMedia = new Set();
+
+/** @param {HTMLMediaElement} element */
+function hold(element) {
+  heldMedia.add(element);
+  element.pause();
+}
+
 /** @param {HTMLMediaElement} element */
 async function play(element) {
   try {
-    await element.play();
+    const started = element.play();
+    // Запуск нужен и на паузе: им жест разрешает звук этому элементу.
+    if (state.view?.paused) hold(element);
+    await started;
   } catch {
     // Жеста ещё не было: остаются «Включить звук» и кнопки проигрывателя.
   }
 }
+
+/**
+ * Останавливает медиа вопроса на паузе и продолжает с того же места после неё.
+ * Что игрок остановил сам, остаётся остановленным.
+ * @param {HTMLElement} stage
+ * @param {boolean} isPaused
+ */
+function syncMedia(stage, isPaused) {
+  if (isPaused) {
+    for (const element of stage.querySelectorAll('audio, video')) {
+      if (element instanceof HTMLMediaElement && !element.paused && !element.ended) hold(element);
+    }
+    return;
+  }
+  for (const element of heldMedia) play(element);
+  heldMedia.clear();
+}
+
+// На паузе вопрос стоит у всех: кнопка проигрывателя сработает, когда игра продолжится.
+document.addEventListener(
+  'play',
+  ({ target }) => {
+    if (state.view?.paused && target instanceof HTMLMediaElement) hold(target);
+  },
+  { capture: true },
+);
 
 /** @param {HTMLMediaElement} element */
 function unload(element) {
@@ -733,6 +869,7 @@ function unload(element) {
  * @param {HTMLElement} stage
  */
 function startMedia(stage) {
+  heldMedia.clear();
   for (const kind of /** @type {const} */ (['audio', 'video'])) {
     const [first, ...others] = stage.querySelectorAll(kind);
     const player = mediaPlayers[kind];
@@ -855,16 +992,46 @@ function renderRoom(view) {
   const stage = get('#r-stage', HTMLElement);
   patch(get('#r-top', HTMLElement), topHtml(view));
   const shown = rendered.get(stage);
-  patch(stage, STAGE[view.phase]?.(view) ?? '');
+  patch(get('#r-pause', HTMLElement), pauseHtml(view));
+  patch(stage, frozen(view, STAGE[view.phase]?.(view) ?? ''));
   if (rendered.get(stage) !== shown) startMedia(stage);
+  syncMedia(stage, view.paused);
   patch(get('#r-players', HTMLElement), playersHtml(view));
   patch(get('#r-me', HTMLElement), myScoreHtml(view));
   const isHadAnswerForm = !!find('#sayText', HTMLInputElement);
-  patch(get('#r-actions', HTMLElement), noticeHtml(view) + (ACTIONS[view.phase]?.(view) ?? ''));
+  patch(get('#r-host', HTMLElement), hostControlsHtml(view));
+  patch(get('#r-actions', HTMLElement), noticeHtml(view) + frozen(view, ACTIONS[view.phase]?.(view) ?? ''));
   if (!isHadAnswerForm) focusAnswer();
   patch(get('#r-side', HTMLElement), sideHtml(view));
   renderFeed(view);
-  stage.classList.toggle('armed', view.phase === 'question' && !!view.question?.buttonsOpen);
+  stage.classList.toggle('armed', view.phase === 'question' && !!view.question?.buttonsOpen && !view.paused);
+}
+
+/**
+ * На паузе игру не двигает никто, поэтому кнопки выключены. Поля ввода остаются:
+ * начатый ответ можно дописать и отправить, когда игра продолжится.
+ * @param {View} view
+ * @param {string} html
+ */
+const frozen = (view, html) => (view.paused ? html.replaceAll('<button ', '<button disabled ') : html);
+
+/** @param {View} view */
+function pauseHtml(view) {
+  if (!view.paused) return '';
+  const hint = isShowman(view) ? 'Игра ждёт, пока вы её продолжите' : 'Ведущий остановил игру';
+  return `<div class="pause-sign"><b>Пауза</b><span>${hint}</span></div>`;
+}
+
+/**
+ * Пауза и добавка времени: у ведущего, пока идёт игра.
+ * @param {View} view
+ */
+function hostControlsHtml(view) {
+  if (!isShowman(view) || view.phase === 'lobby' || view.phase === 'gameOver') return '';
+  const toggle = view.paused
+    ? `<button class="btn primary" id="pauseBtn" ${act({ type: 'resume' })}>Продолжить</button>`
+    : `<button class="btn" id="pauseBtn" ${act({ type: 'pause' })}>Пауза</button>`;
+  return `${toggle}<button class="btn" id="addTimeBtn" ${act({ type: 'addTime', timer: view.timerId })} ${view.canAddTime ? '' : 'disabled'}>+10 секунд</button>`;
 }
 
 /**
@@ -1418,7 +1585,7 @@ function showmanControls(view) {
     return `${status('Идёт чтение вопроса')}<button class="btn" ${act({ type: 'openButtons' })}>${q.fixed >= 0 ? 'Дать слово игроку' : 'Открыть кнопки'}</button>`;
   }
   if (q.answerer < 0) return status('Кнопки открыты — ждём нажатия');
-  return `${status(`Отвечает ${esc(nameOf(view, q.answerer))}`)}
+  return `${status(`Отвечает ${esc(nameOf(view, q.answerer))}`)}${view.timerManual ? '<span class="hint">Время не ограничивает ответ — решаете вы</span>' : ''}
           <button class="btn ok" ${act({ type: 'judge', correct: true })}>Верно +${fmt(q.price)}</button>
           <button class="btn bad" ${act({ type: 'judge', correct: false })}>Неверно${q.noRisk ? '' : ` −${fmt(q.price)}`}</button>`;
 }
@@ -1457,10 +1624,11 @@ function playerQuestionActions(view) {
 function buzzHtml(view) {
   const q = need(view.question);
   const hasTried = need(view.seats[view.me.seat]).tried;
-  const isDisabled = hasTried || q.answerer >= 0;
+  const isDisabled = hasTried || q.answerer >= 0 || view.paused;
   let label = q.buttonsOpen ? 'Ответить' : 'Ждите — рано жать';
   if (hasTried) label = 'Вы уже отвечали';
   else if (q.answerer >= 0) label = `Отвечает ${nameOf(view, q.answerer)}`;
+  else if (view.paused) label = 'Пауза';
   return `<button class="buzz ${!isDisabled && q.buttonsOpen ? 'armed' : ''}" id="buzz" ${act({ type: 'buzz' })} ${isDisabled ? 'disabled' : ''}>${esc(label)}</button>`;
 }
 
@@ -1542,16 +1710,19 @@ function renderFeed(view) {
 /* ---------- таймер ---------- */
 
 /** @param {View} view */
-function drawTimer({ deadline, deadlineDur }) {
-  const isRunning = deadline > 0 && deadlineDur > 0;
-  const left = isRunning ? Math.max(0, deadline - (Date.now() + state.clockOffset)) : 0;
+function drawTimer({ deadline, deadlineDur, timeLeft, paused: isPaused }) {
+  const hasTimer = deadlineDur > 0;
+  const left = isPaused ? timeLeft : Math.max(0, deadline - (Date.now() + state.clockOffset));
   for (const bar of document.querySelectorAll('.timer > div')) {
     if (!(bar instanceof HTMLElement)) continue;
-    bar.style.width = isRunning ? `${(left / deadlineDur) * 100}%` : '0';
-    bar.parentElement?.classList.toggle('low', isRunning && left < 3000);
+    bar.style.width = hasTimer ? `${(left / deadlineDur) * 100}%` : '0';
+    bar.parentElement?.classList.toggle('low', hasTimer && left < 3000);
   }
   const seconds = get('#r-left', HTMLElement);
-  const text = isRunning ? `${Math.ceil(left / 1000)} с` : '';
+  const parts = [];
+  if (isPaused) parts.push('Пауза');
+  if (hasTimer) parts.push(`${Math.ceil(left / 1000)} с`);
+  const text = parts.join(' · ');
   if (seconds.textContent !== text) seconds.textContent = text;
 }
 
@@ -1569,7 +1740,7 @@ requestAnimationFrame(tick);
  */
 function actionFrom(data) {
   const action = /** @type {Action} */ ({ type: data['act'] });
-  for (const name of /** @type {const} */ (['seat', 'theme', 'question', 'amount'])) {
+  for (const name of /** @type {const} */ (['seat', 'theme', 'question', 'amount', 'timer'])) {
     if (data[name] !== undefined) action[name] = Number(data[name]);
   }
   if (data['role']) action.role = /** @type {Role} */ (data['role']);
@@ -1577,6 +1748,13 @@ function actionFrom(data) {
   if (data['correct']) action.correct = data['correct'] === 'true';
   return action;
 }
+
+/** Второй щелчок по «Пауза» не должен попасть в появившееся на её месте «Продолжить», мс. */
+const PAUSE_GUARD = 400;
+
+/** @param {Action['type']} type */
+const isPauseBounce = (type) =>
+  (type === 'pause' || type === 'resume') && Date.now() - state.pauseChangedAt < PAUSE_GUARD;
 
 /** Сколько после отпускания ждать click того же касания, мс. */
 const CLICK_DELAY = 500;
@@ -1673,8 +1851,9 @@ document.addEventListener('click', (event) => {
   const button = closest(event, 'button[data-act]');
   if (!(button instanceof HTMLButtonElement) || button.disabled || !state.connection) return;
   event.preventDefault();
-  if (button.dataset['act'] === 'buzz') buzz();
-  else send(actionFrom(button.dataset));
+  const action = actionFrom(button.dataset);
+  if (action.type === 'buzz') buzz();
+  else if (!isPauseBounce(action.type)) send(action);
 });
 
 /** @param {DOMStringMap} data */
