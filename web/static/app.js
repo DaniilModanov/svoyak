@@ -126,8 +126,6 @@ const state = {
   hiddenAt: 0,
   /** Игрок нажал «Ответить» и ещё не знает, успел ли. */
   hasBuzzed: false,
-  /** Указатель, чьё касание «Ответить» уже отправлено: его click отправлять нельзя. @type {number | undefined} */
-  pressPointer: undefined,
   /** Браузер уже разрешил звук: на странице был жест. */
   isSoundOn: false,
 };
@@ -592,6 +590,7 @@ const LONG_HIDDEN = 10_000;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     state.hiddenAt = Date.now();
+    presses.clear();
     return;
   }
   const { connection } = state;
@@ -1579,17 +1578,72 @@ function actionFrom(data) {
   return action;
 }
 
+/** Сколько после отпускания ждать click того же касания, мс. */
+const CLICK_DELAY = 500;
+
+/**
+ * Касания кнопки «Ответить» по pointerId: действие уже отправлено, их click отправлять нельзя.
+ * isHeld — этим касанием кнопку нажали и ещё держат.
+ * @type {Map<number, { type: string, isHeld: boolean }>}
+ */
+const presses = new Map();
+
+/**
+ * Кнопку уже держат другим пальцем (или мышью, если жмут мышью).
+ * @param {string} type
+ */
+function isButtonHeld(type) {
+  for (const press of presses.values()) if (press.isHeld && press.type === type) return true;
+  return false;
+}
+
 // Гонку за кнопку честнее решать по касанию, а не по отпусканию пальца, как click.
 // Прокрутку с самой кнопки начать нельзя (touch-action в app.css), поэтому любое
 // касание здесь — нажатие, а прокрутка, начатая в другом месте, кнопку не заденет.
-// Второй палец на экране не жмёт и не отменяет нажатие первого.
+// Палец может лежать на экране, пока жмут другим, поэтому isPrimary не важен.
 document.addEventListener('pointerdown', (event) => {
-  if (!event.isPrimary) return;
-  state.pressPointer = undefined;
+  const { pointerId, pointerType: type, isPrimary } = event;
+  // Основное касание — первое на экране: прежние пальцы подняты, даже если об этом не сообщили.
+  for (const [id, press] of presses) {
+    if (id === pointerId || (isPrimary && press.type === type)) presses.delete(id);
+  }
   const button = closest(event, 'button[data-act="buzz"]');
   if (event.button !== 0 || !(button instanceof HTMLButtonElement) || button.disabled) return;
-  state.pressPointer = event.pointerId;
-  buzz();
+  const isHeldAlready = isButtonHeld(type);
+  presses.set(pointerId, { type, isHeld: !isHeldAlready });
+  capturePointer(pointerId);
+  if (!isHeldAlready) buzz();
+});
+
+/**
+ * Кнопка под пальцем сменится при перерисовке, и об отпускании могли бы не сообщить.
+ * Поэтому события касания получает элемент, который остаётся на странице.
+ * @param {number} pointerId
+ */
+function capturePointer(pointerId) {
+  try {
+    app.setPointerCapture(pointerId);
+  } catch {
+    // Касание уже закончилось.
+  }
+}
+
+/** @param {PointerEvent} event */
+function endPress({ pointerId }) {
+  const press = presses.get(pointerId);
+  if (!press) return;
+  press.isHeld = false;
+  setTimeout(() => {
+    // Мышь всегда с одним pointerId: за это время ею могли нажать снова.
+    if (presses.get(pointerId) === press) presses.delete(pointerId);
+  }, CLICK_DELAY);
+}
+document.addEventListener('pointerup', endPress);
+// За прерванным касанием click не приходит.
+document.addEventListener('pointercancel', ({ pointerId }) => presses.delete(pointerId));
+document.addEventListener('lostpointercapture', (event) => {
+  // Захват, который кнопка отдала странице, — ещё не конец касания.
+  if (event.target === app) endPress(event);
 });
 
 /**
@@ -1598,16 +1652,15 @@ document.addEventListener('pointerdown', (event) => {
  * @param {MouseEvent} event
  */
 function isPressClick(event) {
-  if (state.pressPointer === undefined || event.detail === 0) return false;
+  if (presses.size === 0 || event.detail === 0) return false;
   const { pointerId } = /** @type {Partial<PointerEvent>} */ (event);
-  return !pointerId || pointerId < 0 || pointerId === state.pressPointer;
+  return !pointerId || pointerId < 0 || presses.has(pointerId);
 }
 
 document.addEventListener('click', (event) => {
   enableSound();
   // Кнопка под пальцем могла уже смениться формой ответа, поэтому гасим click, куда бы он ни пришёл.
   if (isPressClick(event)) {
-    state.pressPointer = undefined;
     event.preventDefault();
     return;
   }

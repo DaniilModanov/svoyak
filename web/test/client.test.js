@@ -17,6 +17,8 @@ class FakeElement extends EventTarget {
 
   focus() {}
 
+  setPointerCapture() {}
+
   select() {}
 
   hasAttribute(name) {
@@ -334,8 +336,11 @@ function stubNavigator(context, properties) {
   }
 }
 
-const pointerDown = (target, { button = 0, pointerId = 1, isPrimary = true } = {}) =>
-  listeners.pointerdown({ target, button, pointerId, isPrimary });
+const pointerDown = (target, { button = 0, pointerId = 1, isPrimary = true, pointerType = 'touch' } = {}) =>
+  listeners.pointerdown({ target, button, pointerId, isPrimary, pointerType });
+
+/** Палец поднят или касание прервано: type — pointerup, pointercancel или lostpointercapture. */
+const pointerEnd = (pointerId, type = 'pointerup') => listeners[type]({ target: elements['#app'], pointerId });
 
 /** Click по элементу; возвращает событие, чтобы проверить, отменил ли его обработчик. */
 function click(target, detail, pointerId) {
@@ -503,6 +508,75 @@ test('второй палец в стороне не пропускает click 
   assert.equal(click(new FakeElement(), 1, 7).defaultPrevented, false);
   assert.equal(click(new FakeElement(), 1, 5).defaultPrevented, true);
   await settle();
+});
+
+test('палец, лежащий на экране, не мешает нажать другим', async () => {
+  await show(questionView());
+  const button = new FakeButton({ act: 'buzz' });
+  pointerDown(new FakeElement(), { pointerId: 5 });
+  pointerDown(button, { pointerId: 6, isPrimary: false });
+  assert.deepEqual(sentActions(), ['buzz']);
+
+  // Пока кнопку держат, третий палец не жмёт, и его click тоже не попадёт в форму ответа.
+  pointerDown(button, { pointerId: 7, isPrimary: false });
+  assert.deepEqual(sentActions(), ['buzz']);
+  pointerEnd(6);
+  pointerEnd(7);
+  for (const pointerId of [6, 7]) {
+    assert.equal(click(new FakeElement(), 1, pointerId).defaultPrevented, true);
+  }
+
+  // Фальстарт позади: первый палец всё ещё лежит, новое нажатие проходит.
+  pointerDown(button, { pointerId: 8, isPrimary: false });
+  assert.deepEqual(sentActions(), ['buzz', 'buzz']);
+  pointerEnd(8);
+  await settle();
+});
+
+test('прерванное или потерянное касание не оставляет кнопку нажатой', async () => {
+  await show(questionView());
+  const button = new FakeButton({ act: 'buzz' });
+  pointerDown(new FakeElement(), { pointerId: 5 });
+  let pointerId = 6;
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    pointerDown(button, { pointerId, isPrimary: false });
+    pointerEnd(pointerId, type);
+    pointerId++;
+  }
+  assert.equal(sentActions().length, 2);
+
+  // Об отпускании не сообщил никто: новое основное касание значит, что старых пальцев на экране нет.
+  pointerDown(button, { pointerId: 8, isPrimary: false });
+  pointerDown(button, { pointerId: 9 });
+  assert.equal(sentActions().length, 4);
+
+  // Потерянное касание не мешает и мыши.
+  pointerDown(button, { pointerId: 1, pointerType: 'mouse' });
+  assert.equal(sentActions().length, 5);
+  pointerEnd(1);
+  pointerEnd(9, 'pointercancel');
+  await settle();
+});
+
+test('быстрый второй щелчок мыши отправлен один раз: его не путают с первым', async (t) => {
+  await show(questionView());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const button = new FakeButton({ act: 'buzz' });
+  const mouse = { pointerId: 1, pointerType: 'mouse' };
+  pointerDown(button, mouse);
+  pointerEnd(1);
+  click(button, 1, 1);
+  t.mock.timers.tick(400);
+  pointerDown(button, mouse);
+  t.mock.timers.tick(400); // срок первого щелчка вышел, второй ещё держат
+  pointerEnd(1);
+  click(button, 2, 1);
+  assert.deepEqual(sentActions(), ['buzz', 'buzz']);
+
+  // Click без pointerId глушат, только пока он может относиться к нажатию.
+  t.mock.timers.tick(1000);
+  click(button, 1);
+  assert.equal(sentActions().length, 3);
 });
 
 test('вибрация различает фальстарт и успех, чужой ответ её не вызывает', async (t) => {
