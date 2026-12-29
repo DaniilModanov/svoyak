@@ -78,13 +78,14 @@ func writePack(t *testing.T, file string, media ...packFile) {
 }
 
 // newTestServer starts the real HTTP server (timeouts included) over a
-// temporary packs folder holding the test pack.
-func newTestServer(t *testing.T, opt Options) (srv *Server, web *httptest.Server) {
+// temporary packs folder holding the test pack. It notes the folders in opt.
+func newTestServer(t *testing.T, opt *Options) (srv *Server, web *httptest.Server) {
 	t.Helper()
-	packs := t.TempDir()
-	writeTestPack(t, packs)
-	opt.PacksDir = packs
-	opt.UploadDir = t.TempDir()
+	if opt.PacksDir == "" { // otherwise a restart with the folders of another server
+		opt.PacksDir = t.TempDir()
+		opt.UploadDir = t.TempDir()
+		writeTestPack(t, opt.PacksDir)
+	}
 	if opt.Static == nil {
 		opt.Static = fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}}
 	}

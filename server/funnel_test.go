@@ -219,7 +219,7 @@ func (s *funnelStream) stayQuiet(t *testing.T, d time.Duration) {
 func TestFunnelGame(t *testing.T) {
 	cfg := game.DefaultConfig()
 	cfg.IntroTime = 50 * time.Millisecond
-	sv := serve(t, Options{ClientIPHeader: funnelIPHeader, Timeouts: tinyTimeouts(), Game: cfg})
+	sv := serve(t, &Options{ClientIPHeader: funnelIPHeader, Timeouts: tinyTimeouts(), Game: cfg})
 	host, anna := newFunnelPlayer(t, sv.url, homeA), newFunnelPlayer(t, sv.url, homeB)
 	var packs []PackInfo
 	host.call(t, http.MethodGet, "/api/packs", nil, &packs)
@@ -282,7 +282,7 @@ func (p *funnelPlayer) wantPicturePart(t *testing.T, link string) {
 func TestFunnelLimits(t *testing.T) {
 	t.Parallel()
 	const burst = 3
-	s, ts := newTestServer(t, Options{
+	s, ts := newTestServer(t, &Options{
 		ClientIPHeader: funnelIPHeader,
 		Limits:         Limits{Join: Rate{Burst: burst, Every: time.Hour}},
 	})
@@ -318,7 +318,7 @@ func TestFunnelLimits(t *testing.T) {
 func TestFunnelLargeUpload(t *testing.T) {
 	t.Parallel()
 	const size = 48 << 20
-	s, ts := newTestServer(t, Options{ClientIPHeader: funnelIPHeader})
+	s, ts := newTestServer(t, &Options{ClientIPHeader: funnelIPHeader})
 	noise := make([]byte, size)
 	if _, err := rand.Read(noise); err != nil {
 		t.Fatal(err)

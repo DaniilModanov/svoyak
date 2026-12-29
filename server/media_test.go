@@ -35,7 +35,7 @@ func memberLogoURL(t *testing.T, s *Server, room joinResp) string {
 
 func TestMediaNeedsRoomKey(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{})
+	s, ts := newTestServer(t, &Options{})
 	room := createRoom(t, ts.URL)
 	if len(room.RoomID) != 32 {
 		t.Errorf("room ID %q: want 128 bits (32 hex chars)", room.RoomID)
@@ -81,7 +81,7 @@ func videoBytes(n int) []byte {
 
 // videoServer serves a room whose pack holds the same video stored and
 // compressed. link returns the media URL of a file in the pack.
-func videoServer(t *testing.T, opt Options, data []byte) (link func(name string) string) {
+func videoServer(t *testing.T, opt *Options, data []byte) (link func(name string) string) {
 	t.Helper()
 	s, ts := newTestServer(t, opt)
 	writePack(t, filepath.Join(s.opt.PacksDir, "video.siq"),
@@ -120,7 +120,7 @@ func TestMediaRanges(t *testing.T) {
 	const size = 3<<20 + 5
 	const partial, invalid = http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable
 	data := videoBytes(size)
-	link := videoServer(t, Options{}, data)
+	link := videoServer(t, &Options{}, data)
 	whole := fmt.Sprintf("/%d", size)
 
 	for _, c := range []struct {
@@ -188,7 +188,7 @@ func (want mediaReply) check(t *testing.T, resp *http.Response) {
 
 func TestMediaMissingFile(t *testing.T) {
 	t.Parallel()
-	link := videoServer(t, Options{}, nil)
+	link := videoServer(t, &Options{}, nil)
 	if code, _ := fetch(t, link("Video/none.mp4")); code != http.StatusNotFound {
 		t.Errorf("status %d, want %d", code, http.StatusNotFound)
 	}
@@ -199,7 +199,7 @@ func TestMediaMissingFile(t *testing.T) {
 func TestMediaConcurrent(t *testing.T) {
 	t.Parallel()
 	data := videoBytes(2 << 20)
-	link := videoServer(t, Options{}, data)
+	link := videoServer(t, &Options{}, data)
 
 	var wg sync.WaitGroup
 	for i := range 24 {
@@ -236,7 +236,7 @@ func TestMediaMemoryStaysFlat(t *testing.T) {
 		size  = 32 << 20
 		limit = 4 << 20 // for all requests to one file together
 	)
-	link := videoServer(t, Options{}, make([]byte, size))
+	link := videoServer(t, &Options{}, make([]byte, size))
 	for _, file := range []string{storedVideo, deflatedVideo} {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
@@ -267,7 +267,7 @@ func TestLongVideoNotCutOff(t *testing.T) {
 	// Far more than socket buffers hold, so the server is still sending
 	// when Timeouts.Media has long passed.
 	const size = 32 << 20
-	link := videoServer(t, Options{Timeouts: tinyTimeouts()}, make([]byte, size))
+	link := videoServer(t, &Options{Timeouts: tinyTimeouts()}, make([]byte, size))
 	resp, err := getRange(t, link(deflatedVideo), "bytes=0-")
 	if err != nil {
 		t.Fatal(err)
@@ -294,7 +294,7 @@ func TestTricklingClientCutOff(t *testing.T) {
 	timeouts := tinyTimeouts()
 	timeouts.MediaTotal = 500 * time.Millisecond
 	data := videoBytes(32 << 20)
-	link := videoServer(t, Options{Timeouts: timeouts}, data)
+	link := videoServer(t, &Options{Timeouts: timeouts}, data)
 	resp, err := getRange(t, link(storedVideo), "")
 	if err != nil {
 		t.Fatal(err)
@@ -331,7 +331,7 @@ func TestTricklingClientCutOff(t *testing.T) {
 // and the same address a moment later are served.
 func TestMediaPerAddress(t *testing.T) {
 	t.Parallel()
-	opt := Options{ClientIPHeader: testIPHeader, Limits: Limits{MediaPerAddr: 2}}
+	opt := &Options{ClientIPHeader: testIPHeader, Limits: Limits{MediaPerAddr: 2}}
 	link := videoServer(t, opt, make([]byte, 32<<20))(storedVideo)
 	greedy, other := caller{ip: homeA}, caller{ip: homeB}
 
@@ -367,7 +367,7 @@ func TestMediaPerAddress(t *testing.T) {
 func TestFullRoomSeeksOneVideo(t *testing.T) {
 	t.Parallel()
 	data := videoBytes(3 << 20)
-	for name, opt := range map[string]Options{
+	for name, opt := range map[string]*Options{
 		"one home":    {ClientIPHeader: testIPHeader, Limits: Limits{Unpack: 1}},
 		"many homes":  {ClientIPHeader: testIPHeader, Limits: Limits{Unpack: 4}},
 		"no IP known": {Limits: Limits{Unpack: 2}},
@@ -417,7 +417,7 @@ func checkTail(t *testing.T, link, ip string, data []byte) {
 func TestStalledVideoCutOff(t *testing.T) {
 	timeouts := tinyTimeouts()
 	timeouts.Media = 200 * time.Millisecond
-	link := videoServer(t, Options{Timeouts: timeouts}, make([]byte, 32<<20))
+	link := videoServer(t, &Options{Timeouts: timeouts}, make([]byte, 32<<20))
 	resp, err := getRange(t, link(storedVideo), "")
 	if err != nil {
 		t.Fatal(err)

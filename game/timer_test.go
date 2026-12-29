@@ -150,7 +150,7 @@ func timedPhases() map[string]func(t *testing.T) *game {
 			g.wantPhase(PhaseWritten)
 			return g
 		},
-		"reading":          ask(""),
+		reading:            ask(""),
 		"buttons":          ask("", open),
 		"answer":           ask("", open, Action{Type: ActionBuzz}),
 		"own question":     ask(siq.QForYourself, open),

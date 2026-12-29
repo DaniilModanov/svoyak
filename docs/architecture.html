@@ -187,7 +187,7 @@
 <text class="t-body" x="720" y="516">медиа из zip по имени</text>
 <rect class="zone disk" x="330" y="598" width="694" height="68" rx="14"/>
 <text class="t-zone" x="348" y="628">Диск</text>
-<text class="t-body" x="348" y="650">game_examples/*.siq  ·  $TMPDIR/svoyak-uploads/*.siq</text>
+<text class="t-body" x="348" y="650">game_examples/*.siq  ·  -uploads/*.siq  ·  -saves/*.json</text>
 <path class="edge" d="M270 131 H348" marker-end="url(#ah)"/>
 <text class="t-edge" x="280" y="124" text-anchor="start">статика</text>
 <path class="edge" d="M270 236 H348" marker-end="url(#ah)"/>
@@ -413,7 +413,7 @@
         <caption>Состав проекта (строки — по текущим файлам)</caption>
         <thead><tr><th scope="col">Пакет</th><th scope="col">Файлы</th><th scope="col">Отвечает за</th><th scope="col">Строк</th></tr></thead>
         <tbody>
-          <tr><td><code>cmd/server</code></td><td>main.go</td><td>Флаги <code>-addr</code>, <code>-packs</code>, <code>-uploads</code>, <code>-web</code>; запуск HTTP-сервера</td><td class="num">47</td></tr>
+          <tr><td><code>cmd/server</code></td><td>main.go</td><td>Флаги <code>-addr</code>, <code>-packs</code>, <code>-uploads</code>, <code>-saves</code>, <code>-web</code>; запуск HTTP-сервера</td><td class="num">47</td></tr>
           <tr><td><code>server</code></td><td>server.go, packs.go</td><td>Маршруты API, SSE-поток, приём действий, раздача медиа, загрузка и кэш пакетов, удаление пустых комнат</td><td class="num">351 + 148</td></tr>
           <tr><td><code>game</code></td><td>types.go</td><td>Тайминги, фазы, роли, формат действий и View</td><td class="num">239</td></tr>
           <tr><td></td><td>room.go</td><td>Комната, вход участников, подписки, таймеры, лента событий, сборка контента вопроса</td><td class="num">437</td></tr>
@@ -452,7 +452,7 @@
     <div class="prose">
       <h3>Где что хранится</h3>
       <ul>
-        <li><b>Комнаты и счёт</b> — только в памяти процесса. После перезапуска сервера они пропадают. При остановке сервер предупреждает игроков и до 8 секунд ждёт начатые запросы (<code>server/shutdown.go</code>).</li>
+        <li><b>Комнаты и счёт</b> — в памяти процесса. Раз в секунду изменившиеся комнаты записываются в папку <code>-saves</code> (<code>game/save.go</code>, <code>server/saves.go</code>), и после перезапуска или сбоя игры возвращаются на паузе. При остановке сервер предупреждает игроков и до 8 секунд ждёт начатые запросы (<code>server/shutdown.go</code>).</li>
         <li><b>Пакеты</b> — файлы <code>.siq</code> в папке <code>-packs</code> и загруженные в <code>-uploads</code>. Открытые архивы кэшируются в <code>PackStore</code>.</li>
         <li><b>Участник</b> — случайный токен из ответа на создание комнаты или вход. Браузер хранит его в <code>localStorage</code> и после перезагрузки возвращается на своё место. Если участника не было дольше <code>-offline-timeout</code>, место освобождается, а счёт ждёт его до конца игры.</li>
         <li><b>Очистка</b> — фоновая задача раз в минуту удаляет комнаты, где больше 30 минут нет ни одного подключения.</li>

@@ -151,6 +151,8 @@ type Room struct {
 	paused     bool
 	pausedAt   time.Time
 	lastActive time.Time
+	revision   int  // растёт с каждым изменением, которое стоит сохранить (save.go)
+	suspended  bool // сервер останавливается: игру больше никто не двигает
 	closed     bool // комнату убрали: новые таймеры не заводятся
 }
 
@@ -343,7 +345,9 @@ func (r *Room) infoLocked() RoomInfo {
 	}
 }
 
+// notify tells everyone that the state has changed.
 func (r *Room) notify() {
+	r.revision++
 	for _, c := range r.clients {
 		for ch := range c.subs {
 			select {

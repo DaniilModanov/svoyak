@@ -575,7 +575,7 @@ async function renderJoin(id) {
 function renderGone(message) {
   const reason =
     state.outage === 'stopped'
-      ? 'Сервер перезапустили, прежние игры не сохранились.'
+      ? 'Сервер перезапустили, а эта игра не сохранилась.'
       : 'Возможно, игра закончилась и комната удалена.';
   closeRoom();
   renderCard(message, reason);
@@ -602,10 +602,7 @@ const RETRY_MAX = 30_000;
 
 /** @type {Record<'stopped' | 'lost', [string, string]>} */
 const OUTAGES = {
-  stopped: [
-    'Сервер остановлен',
-    'Эту игру уже не продолжить. Когда сервер снова заработает, страница заметит это сама',
-  ],
+  stopped: ['Сервер остановлен', 'Когда он снова заработает, страница сама вернёт вас в игру'],
   lost: [OFFLINE_TEXT, 'Пробуем подключиться снова'],
 };
 
@@ -1145,7 +1142,7 @@ const frozen = (view, html) => (view.paused ? html.replaceAll('<button ', '<butt
 /** @param {View} view */
 function pauseHtml(view) {
   if (!view.paused) return '';
-  const hint = isShowman(view) ? 'Игра ждёт, пока вы её продолжите' : 'Ведущий остановил игру';
+  const hint = isShowman(view) ? 'Игра ждёт, пока вы её продолжите' : 'Игра ждёт, пока ведущий её продолжит';
   return `<div class="pause-sign"><b>Пауза</b><span>${hint}</span></div>`;
 }
 

@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -21,6 +23,54 @@ func TestParseProxies(t *testing.T) {
 	}
 	if _, err := parseProxies("localhost"); err == nil {
 		t.Error("a host name was accepted")
+	}
+}
+
+func TestInside(t *testing.T) {
+	t.Parallel()
+	const static = "../../web/static" // a real folder: files are compared, not names
+	for _, c := range []struct {
+		dir, path string
+		want      bool
+	}{
+		{static, static, true},
+		{static, static + "/x/saves", true},
+		{static, "../../web", false},
+		{static, static + "-saves", false},
+		{static, "/saves", false},
+		{".", "saves", true},
+	} {
+		if got := inside(c.dir, c.path); got != c.want {
+			t.Errorf("inside(%q, %q) = %v", c.dir, c.path, got)
+		}
+	}
+}
+
+// TestInsideThroughLinks: neither a link nor another case of letters hides
+// that the folder is the public one.
+func TestInsideThroughLinks(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	static, link := filepath.Join(dir, "static"), filepath.Join(dir, "link")
+	if err := os.Mkdir(static, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(static, link); err != nil {
+		t.Skipf("ссылки создать нельзя: %v", err)
+	}
+	for _, c := range [][2]string{
+		{static, link},
+		{static, filepath.Join(link, "new", "saves")},
+		{link, filepath.Join(static, "saves")},
+	} {
+		if !inside(c[0], c[1]) {
+			t.Errorf("inside(%q, %q) = false", c[0], c[1])
+		}
+	}
+	upper := filepath.Join(dir, "STATIC")
+	_, err := os.Stat(upper)
+	if got, want := inside(static, filepath.Join(upper, "saves")), err == nil; got != want {
+		t.Errorf("another case: inside = %v, want %v on this disk", got, want)
 	}
 }
 

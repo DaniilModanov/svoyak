@@ -77,7 +77,7 @@ func joinRoom(t *testing.T, base, roomID, name string) joinResp {
 // so no client can go on leaking it into logs.
 func TestTokenInURLRefused(t *testing.T) {
 	t.Parallel()
-	_, ts := newTestServer(t, Options{})
+	_, ts := newTestServer(t, &Options{})
 	room := createRoom(t, ts.URL)
 	base := ts.URL + "/api/rooms/" + room.RoomID
 	query := "?token=" + room.Token
@@ -112,7 +112,7 @@ func TestTokenInURLRefused(t *testing.T) {
 // tab, reconnecting included, gets its own player.
 func TestTwoPlayersInOneBrowser(t *testing.T) {
 	t.Parallel()
-	_, ts := newTestServer(t, Options{})
+	_, ts := newTestServer(t, &Options{})
 	room := createRoom(t, ts.URL)
 	annaLink, annaCookie := streamAccess(t, ts.URL, joinRoom(t, ts.URL, room.RoomID, annaName))
 	borisLink, borisCookie := streamAccess(t, ts.URL, joinRoom(t, ts.URL, room.RoomID, "Борис"))
@@ -136,7 +136,7 @@ func TestTwoPlayersInOneBrowser(t *testing.T) {
 
 func TestStreamCookieAttributes(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{ClientIPHeader: testIPHeader})
+	s, ts := newTestServer(t, &Options{ClientIPHeader: testIPHeader})
 	room := createRoom(t, ts.URL)
 	target := "/api/rooms/" + room.RoomID
 	for _, c := range []struct {
@@ -174,7 +174,7 @@ func TestStreamCookieAttributes(t *testing.T) {
 // cannot open the stream.
 func TestStreamCrossSite(t *testing.T) {
 	t.Parallel()
-	_, ts := newTestServer(t, Options{})
+	_, ts := newTestServer(t, &Options{})
 	link, cookie := streamAccess(t, ts.URL, createRoom(t, ts.URL))
 	const site, origin = "Sec-Fetch-Site", "Origin"
 	for _, c := range []struct {

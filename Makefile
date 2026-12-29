@@ -14,7 +14,7 @@ GOVULNCHECK := $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION
 # Минимальное покрытие тестами, %: уровень на момент SAN-10, поэтому снижение роняет
 # `make test`. У game запас в полпроцента: в её тестах есть случайные игры.
 # Покрытие выросло — подними порог; ниже 80 для game и siq нельзя.
-COVERAGE_MIN := total=87.80 svoyak/game=93.20 svoyak/siq=89.20
+COVERAGE_MIN := total=89.50 svoyak/game=94.40 svoyak/siq=90.00
 
 # Системы, под которые проект обязан собираться.
 BUILD_OS := linux darwin windows

@@ -61,7 +61,7 @@ func uploadFiles(t *testing.T, s *Server) []string {
 
 func TestUploadBelongsToOneRoom(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{})
+	s, ts := newTestServer(t, &Options{})
 	code, info := uploadPack(t, ts.URL, testPackBytes(t))
 	if code != http.StatusOK {
 		t.Fatalf("upload: %d", code)
@@ -91,7 +91,7 @@ func TestUploadBelongsToOneRoom(t *testing.T) {
 
 func TestClosedRoomFreesUpload(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{RoomIdleTTL: time.Nanosecond})
+	s, ts := newTestServer(t, &Options{RoomIdleTTL: time.Nanosecond})
 	_, info := uploadPack(t, ts.URL, testPackBytes(t))
 	if code := createWith(t, ts.URL, info.ID); code != http.StatusOK {
 		t.Fatalf("create: %d", code)
@@ -127,7 +127,7 @@ func libraryPackID(t *testing.T, base string) string {
 
 func TestUnusedUploadExpires(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{UploadTTL: time.Minute})
+	s, ts := newTestServer(t, &Options{UploadTTL: time.Minute})
 	_, info := uploadPack(t, ts.URL, testPackBytes(t))
 
 	s.sweep(time.Now()) // too early
@@ -147,7 +147,7 @@ func TestUploadLimits(t *testing.T) {
 	t.Parallel()
 	pack := testPackBytes(t)
 
-	_, ts := newTestServer(t, Options{MaxUploads: 1})
+	_, ts := newTestServer(t, &Options{MaxUploads: 1})
 	if code, _ := uploadPack(t, ts.URL, pack); code != http.StatusOK {
 		t.Fatalf("first upload: %d", code)
 	}
@@ -155,7 +155,7 @@ func TestUploadLimits(t *testing.T) {
 		t.Fatalf("upload over MaxUploads: %d, want 429", code)
 	}
 
-	s2, ts2 := newTestServer(t, Options{MaxUpload: int64(len(pack))}) // multipart overhead pushes it over
+	s2, ts2 := newTestServer(t, &Options{MaxUpload: int64(len(pack))}) // multipart overhead pushes it over
 	if code, _ := uploadPack(t, ts2.URL, pack); code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("upload over MaxUpload: %d, want 413", code)
 	}
@@ -164,23 +164,31 @@ func TestUploadLimits(t *testing.T) {
 	}
 }
 
+// TestStartupRemovesOldUploads: only files that the server itself has named
+// are its to delete, the folder may hold others.
 func TestStartupRemovesOldUploads(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	old := filepath.Join(dir, "u-0123.siq")
-	keep := filepath.Join(dir, "notes.txt")
-	for _, f := range []string{old, keep} {
-		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+	id := strings.Repeat("0123456789abcdef", 2)
+	files := map[string]bool{ // name → stays
+		"u-" + id + ".siq":                            false,
+		"u-" + id + ".siq.bak":                        true,
+		"u-" + id[1:] + ".siq":                        true,
+		"u-" + id + "0.siq":                           true,
+		"u-" + strings.Repeat("ABCDEF01", 4) + ".siq": true, // not id: disks may ignore case
+		"u-0123.siq":                                  true,
+		"u-backup.siq":                                true,
+		"notes.txt":                                   true,
+	}
+	for name := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := NewPackStore(t.TempDir(), dir, 1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Errorf("old upload kept: %v", err)
-	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Errorf("unrelated file removed: %v", err)
+	newTestServer(t, &Options{PacksDir: t.TempDir(), UploadDir: dir})
+	for name, want := range files {
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != want {
+			t.Errorf("%s: stays = %v, want %v", name, err == nil, want)
+		}
 	}
 }

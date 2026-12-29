@@ -3,6 +3,8 @@ package siq
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -84,6 +86,17 @@ func (a *Archive) Close() error {
 		return a.close()
 	}
 	return nil
+}
+
+// Fingerprint tells this pack from any other, also from an edited one. It
+// reads only the zip directory, which has a checksum of every file.
+func (a *Archive) Fingerprint() string {
+	var list []byte
+	for _, f := range a.zr.File {
+		list = fmt.Appendf(list, "%q %d %d\n", f.Name, f.CRC32, f.UncompressedSize64)
+	}
+	sum := sha256.Sum256(list)
+	return hex.EncodeToString(sum[:])
 }
 
 func newArchive(zr *zip.Reader, lim Limits) (*Archive, error) {
