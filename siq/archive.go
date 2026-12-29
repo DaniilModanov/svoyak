@@ -10,6 +10,19 @@ import (
 	"strings"
 )
 
+// Limits bound what an archive may unpack to. Sizes are the ones declared
+// in the zip directory; archive/zip refuses to read past a declared size, so
+// a zip bomb cannot lie its way around them.
+type Limits struct {
+	ContentXML uint64 // content.xml
+	File       uint64 // any single media file
+	Total      uint64 // all files together
+}
+
+// DefaultLimits fit real packs: content.xml is rarely over a megabyte, and
+// the biggest packs with video are a few hundred megabytes unpacked.
+var DefaultLimits = Limits{ContentXML: 16 << 20, File: 256 << 20, Total: 1 << 30}
+
 // Archive is an opened .siq file: parsed content plus access to media.
 type Archive struct {
 	Package *Package
@@ -25,7 +38,7 @@ func Open(path string) (*Archive, error) {
 	if err != nil {
 		return nil, fmt.Errorf("siq: open %s: %w", path, err)
 	}
-	a, err := newArchive(&rc.Reader)
+	a, err := newArchive(&rc.Reader, DefaultLimits)
 	if err != nil {
 		rc.Close()
 		return nil, err
@@ -40,7 +53,7 @@ func Read(r io.ReaderAt, size int64) (*Archive, error) {
 	if err != nil {
 		return nil, fmt.Errorf("siq: %w", err)
 	}
-	return newArchive(zr)
+	return newArchive(zr, DefaultLimits)
 }
 
 func (a *Archive) Close() error {
@@ -50,12 +63,20 @@ func (a *Archive) Close() error {
 	return nil
 }
 
-func newArchive(zr *zip.Reader) (*Archive, error) {
+func newArchive(zr *zip.Reader, lim Limits) (*Archive, error) {
 	a := &Archive{zr: zr, media: make(map[string]*zip.File, len(zr.File))}
 	var content *zip.File
+	var total uint64
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
+		}
+		size := f.UncompressedSize64
+		if size > lim.File {
+			return nil, fmt.Errorf("siq: %s: %d bytes unpacked, limit %d", f.Name, size, lim.File)
+		}
+		if total += size; total > lim.Total {
+			return nil, fmt.Errorf("siq: archive unpacks to over %d bytes", lim.Total)
 		}
 		if f.Name == "content.xml" {
 			content = f
@@ -69,6 +90,9 @@ func newArchive(zr *zip.Reader) (*Archive, error) {
 	}
 	if content == nil {
 		return nil, fmt.Errorf("siq: content.xml not found")
+	}
+	if content.UncompressedSize64 > lim.ContentXML {
+		return nil, fmt.Errorf("siq: content.xml: %d bytes, limit %d", content.UncompressedSize64, lim.ContentXML)
 	}
 	rc, err := content.Open()
 	if err != nil {

@@ -25,6 +25,8 @@ type Options struct {
 	Static      fs.FS         // веб-клиент
 	Game        game.Config   // тайминги
 	MaxUpload   int64         // предел размера загрузки, байт
+	MaxUploads  int           // сколько загруженных пакетов держать на диске
+	UploadTTL   time.Duration // сколько ждать, пока загруженный пакет возьмут в комнату
 	RoomIdleTTL time.Duration // через сколько удалять пустую комнату
 	Timeouts    Timeouts      // таймауты HTTP; нулевые поля — из DefaultTimeouts
 }
@@ -40,13 +42,19 @@ type Server struct {
 
 func New(opt Options) (*Server, error) {
 	if opt.MaxUpload == 0 {
-		opt.MaxUpload = 1 << 30
+		opt.MaxUpload = 256 << 20
+	}
+	if opt.MaxUploads == 0 {
+		opt.MaxUploads = 32
+	}
+	if opt.UploadTTL == 0 {
+		opt.UploadTTL = 15 * time.Minute
 	}
 	if opt.RoomIdleTTL == 0 {
 		opt.RoomIdleTTL = 30 * time.Minute
 	}
 	opt.Timeouts = opt.Timeouts.withDefaults()
-	ps, err := NewPackStore(opt.PacksDir, opt.UploadDir)
+	ps, err := NewPackStore(opt.PacksDir, opt.UploadDir, opt.MaxUploads)
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +117,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		info, err := s.packs.Add(part, name)
+		if errors.Is(err, ErrTooManyUploads) {
+			writeErr(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeErr(w, http.StatusRequestEntityTooLarge,
+				fmt.Sprintf("Пакет больше %d МБ", s.opt.MaxUpload>>20))
+			return
+		}
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -150,7 +168,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	pack, err := s.packs.Get(req.PackID)
+	pack, err := s.packs.Take(req.PackID)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -161,6 +179,8 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	room := game.NewRoom(req.RoomName, req.Password, pack, req.MaxPlayers, s.opt.Game)
 	c, err := room.Join(req.UserName, req.Role, req.Password)
 	if err != nil {
+		room.Close()
+		s.packs.Release(pack)
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -334,19 +354,29 @@ func (s *Server) room(w http.ResponseWriter, r *http.Request) *game.Room {
 	return room
 }
 
-// janitor удаляет комнаты, в которых долго никого нет.
+// janitor раз в минуту убирает пустующие комнаты и невостребованные загрузки.
 func (s *Server) janitor() {
-	for range time.Tick(time.Minute) {
-		s.mu.Lock()
-		for id, room := range s.rooms {
-			if room.Idle(s.opt.RoomIdleTTL) {
-				room.Close()
-				delete(s.rooms, id)
-				log.Printf("комната %s удалена: пустует", id)
-			}
-		}
-		s.mu.Unlock()
+	for now := range time.Tick(time.Minute) {
+		s.sweep(now)
 	}
+}
+
+func (s *Server) sweep(now time.Time) {
+	var gone []*game.Room
+	s.mu.Lock()
+	for id, room := range s.rooms {
+		if room.Idle(s.opt.RoomIdleTTL) {
+			delete(s.rooms, id)
+			gone = append(gone, room)
+		}
+	}
+	s.mu.Unlock()
+	for _, room := range gone {
+		room.Close()
+		s.packs.Release(room.Pack())
+		log.Printf("комната %s удалена: пустует", room.ID)
+	}
+	s.packs.Expire(now, s.opt.UploadTTL)
 }
 
 // ---- статика ----
