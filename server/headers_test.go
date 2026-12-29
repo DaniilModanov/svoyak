@@ -54,9 +54,9 @@ func TestSecurityHeaders(t *testing.T) {
 }
 
 func TestMediaServedSandboxed(t *testing.T) {
-	_, ts := newTestServer(t, Options{})
+	s, ts := newTestServer(t, Options{})
 	room := createRoom(t, ts.URL)
-	resp, err := http.Get(ts.URL + "/api/rooms/" + room.RoomID + "/media?p=Images/pic.png")
+	resp, err := http.Get(ts.URL + memberLogoURL(t, s, room))
 	if err != nil {
 		t.Fatal(err)
 	}
