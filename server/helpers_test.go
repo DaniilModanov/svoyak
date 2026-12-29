@@ -18,7 +18,7 @@ import (
 // testPackXML is a small valid package: one standard round with an image
 // question and a final round.
 const testPackXML = `<?xml version="1.0" encoding="utf-8"?>
-<package name="Тестовый" version="5"><rounds>
+<package name="Тестовый" version="5" logo="@pic.png"><rounds>
   <round name="Первый"><themes><theme name="Тема"><questions>
     <question price="100"><params><param name="question" type="content">
       <item>Что на картинке?</item><item type="image" isRef="True">pic.png</item>
