@@ -10,10 +10,8 @@ import (
 	"io/fs"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"svoyak/game"
 	"svoyak/server"
@@ -47,8 +45,7 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("Свояк запущен: %s (пакеты: %s)", displayURL(ln.Addr()), *packs)
-	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
-	log.Fatal(hs.Serve(ln))
+	log.Fatal(srv.HTTPServer().Serve(ln))
 }
 
 // displayURL turns a listener address into a URL to open in a browser:
