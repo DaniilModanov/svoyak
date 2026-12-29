@@ -73,6 +73,9 @@ func (r *Room) Do(c *Client, a Action) error {
 	if !ok {
 		return errUnknownAction
 	}
+	if r.paused && !worksOnPause(a.Type) {
+		return errPaused
+	}
 	by := actor{client: c, seat: r.seatOf(c), showman: c.ID == r.showmanID}
 	if err := handle(by, a); err != nil {
 		return err
@@ -101,6 +104,9 @@ func (r *Room) actionHandlers() map[ActionType]actionHandler {
 		ActionFreeSeat:     showmanOnly(r.onFreeSeat),
 		ActionNext:         showmanOnly(func(Action) error { return r.next() }),
 		ActionSkip:         showmanOnly(r.onSkip),
+		ActionPause:        showmanOnly(r.onPause),
+		ActionResume:       showmanOnly(r.onResume),
+		ActionAddTime:      showmanOnly(r.onAddTime),
 		ActionNextRound:    showmanOnly(r.onNextRound),
 		ActionOpenButtons:  showmanOnly(r.onOpenButtons),
 		ActionJudge:        showmanOnly(r.onJudge),
@@ -1020,6 +1026,10 @@ func (r *Room) beginAnswer(seat int) {
 	c.buttonsOpen = false
 	c.spoken = ""
 	r.systemf("Отвечает %s", r.seatName(seat))
+	if r.cfg.ManualAnswer {
+		r.setTimer(r.cfg.AnswerTime, nil)
+		return
+	}
 	r.setTimer(r.cfg.AnswerTime, func() {
 		if !r.online(r.showmanID) {
 			// The answer may well have been given; there was nobody to judge it.
@@ -1280,6 +1290,7 @@ func (r *Room) startFinalQuestion() {
 
 func (r *Room) gameOver() {
 	r.stopTimer()
+	r.paused = false
 	r.phase = PhaseGameOver
 	r.cur, r.auc, r.sec, r.wr = nil, nil, nil, nil
 	best := -1

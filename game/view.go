@@ -51,10 +51,7 @@ func (r *Room) View(c *Client) View {
 		Final:     r.finalView(),
 		Feed:      append([]FeedEntry{}, r.feed...),
 	}
-	if !r.deadline.IsZero() {
-		v.Deadline = r.deadline.UnixMilli()
-		v.DeadlineDur = r.deadlineDur.Milliseconds()
-	}
+	r.timerView(&v)
 	return v
 }
 

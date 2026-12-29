@@ -10,8 +10,9 @@ import (
 
 // away is set while a participant has no connection open.
 type away struct {
-	timer *time.Timer
-	until time.Time // when the place is freed
+	timer *time.Timer   // nil — the countdown stands still during a pause
+	until time.Time     // when the place is freed
+	rest  time.Duration // what is left, if the countdown stands still
 	// overdue: the time is up. The place is freed at once, or as soon as
 	// seatHeld allows it.
 	overdue bool
@@ -26,30 +27,62 @@ type left struct {
 }
 
 // setAway starts the countdown for a participant with no open connections.
-func (r *Room) setAway(c *Client) {
-	a := &away{until: time.Now().Add(r.cfg.OfflineTimeout)}
+func (r *Room) setAway(c *Client) { r.countAway(c, r.cfg.OfflineTimeout) }
+
+// countAway replaces the participant's countdown with one of length d.
+func (r *Room) countAway(c *Client, d time.Duration) {
+	c.setBack()
+	a := &away{rest: d}
 	c.away = a
+	if r.awayHeld(c) {
+		return
+	}
+	a.until = time.Now().Add(d)
 	// c.away changes on return, so a timer that has fired but was waiting for
 	// the lock while the participant came back does nothing.
-	a.timer = time.AfterFunc(r.cfg.OfflineTimeout, r.timerFunc(
+	a.timer = time.AfterFunc(d, r.timerFunc(
 		func() bool { return c.away == a },
 		func() { a.overdue = true },
 	))
 }
 
-func (c *Client) setBack() {
-	if c.away != nil {
-		c.away.timer.Stop()
-		c.away = nil
+// awayHeld: a pause also stops the countdown of absent players. People step
+// away during a pause, and freeing a seat would move the game on. The showman's
+// goes on: if they do not return, someone else must be able to resume the game.
+func (r *Room) awayHeld(c *Client) bool { return r.paused && r.seatOf(c) >= 0 }
+
+// syncAway stops and restarts the countdowns after a pause began or ended, or
+// a participant changed places during one.
+func (r *Room) syncAway() {
+	for _, c := range r.clients {
+		a := c.away
+		if a == nil || a.overdue || r.awayHeld(c) == (a.timer == nil) {
+			continue
+		}
+		rest := a.rest
+		if a.timer != nil {
+			rest = max(0, time.Until(a.until))
+		}
+		r.countAway(c, rest)
 	}
+}
+
+func (c *Client) setBack() {
+	if c.away == nil {
+		return
+	}
+	if c.away.timer != nil {
+		c.away.timer.Stop()
+	}
+	c.away = nil
 }
 
 func (c *Client) overdue() bool { return c != nil && c.away != nil && c.away.overdue }
 
 // freesAt is when the participant's place is freed, unix ms. 0 — they are
-// online, or the place is held for them past the timeout.
+// online, the game is paused, or the place is held for them past the timeout.
 func (c *Client) freesAt() int64 {
-	if c.away == nil || c.away.overdue {
+	if c.away == nil || c.away.timer == nil || c.away.overdue {
 		return 0
 	}
 	return c.away.until.UnixMilli()
@@ -59,6 +92,7 @@ func (c *Client) freesAt() int64 {
 // It runs after everything that changes the state: a place held in one phase
 // may be freed in the next.
 func (r *Room) freeOverdue() {
+	r.syncAway()
 	if c := r.clients[r.showmanID]; c.overdue() {
 		r.showmanID = ""
 		c.left = &left{role: RoleShowman}
@@ -76,7 +110,12 @@ func (r *Room) freeOverdue() {
 // seatHeld reports that the game is not waiting for this player, and freeing
 // the seat now would only take away what they have already played for: an
 // answer that is to be judged, or a line in the results.
+//
+// During a pause every seat is held.
 func (r *Room) seatHeld(i int) bool {
+	if r.paused {
+		return true
+	}
 	switch r.phase {
 	case PhaseWritten:
 		return r.isWrittenParticipant(i) && r.seats[i].answerSet

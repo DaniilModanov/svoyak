@@ -336,6 +336,10 @@ h3 {
   transition: background var(--t-fast) var(--ease-out);
 }
 
+.segmented.timers span {
+  padding: 10px var(--s1);
+}
+
 .segmented input:checked + span {
   background: var(--gold);
   color: var(--gold-ink);
@@ -345,6 +349,48 @@ h3 {
 .segmented input:focus-visible + span {
   outline: 3px solid var(--gold);
   outline-offset: -3px;
+}
+
+.timer-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--s2) 0;
+  border: 0;
+}
+
+.timer-fields[hidden] {
+  display: none;
+}
+
+.timer-fields .field {
+  justify-content: flex-end;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.check input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  accent-color: var(--gold);
+}
+
+.check small {
+  display: block;
+}
+
+.segmented input:disabled + span {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .upload-progress {
@@ -499,6 +545,31 @@ h3 {
 
 .timer.low > div {
   background: var(--bad);
+}
+
+.pause-sign {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0 var(--s3);
+  padding: var(--s2) var(--s4);
+  border-radius: var(--r-md);
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+
+.pause-sign b {
+  font-family: var(--font-display);
+  font-size: 24px;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.stage button:disabled {
+  opacity: 0.6;
+  pointer-events: none;
 }
 
 .stage {
@@ -1028,6 +1099,21 @@ button.final-theme:hover {
   display: contents;
 }
 
+/* пауза и «+10 секунд» у ведущего */
+.host-controls {
+  display: flex;
+  gap: var(--s2);
+}
+
+.host-controls:empty {
+  display: none;
+}
+
+.host-controls .btn {
+  min-height: 44px;
+  min-width: 132px;
+}
+
 /* действия */
 .actions {
   grid-area: actions;
@@ -1499,6 +1585,7 @@ button.final-theme:hover {
   }
 
   .inline-form .btn,
+  .host-controls .btn,
   .actions .row .btn {
     flex: 1;
   }
