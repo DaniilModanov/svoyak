@@ -125,21 +125,27 @@ const state = {
 };
 
 /**
+ * Текст ошибки, если сервер (или туннель перед ним) не прислал свой.
+ * @param {number} status
+ */
+const statusText = (status) =>
+  status === 429 ? 'Слишком много запросов. Попробуйте чуть позже' : `Ошибка сервера (${status})`;
+
+/**
  * Запрос к серверу. Тип ответа T задаёт вызывающий по таблице протокола.
  * @template T
  * @param {'GET' | 'POST'} method
  * @param {string} url
- * @param {Action | CreateReq | JoinReq} [body]
+ * @param {{ body?: Action | CreateReq | JoinReq, token?: string }} [params] token — токен участника;
+ *   он идёт только в заголовке: адреса запросов попадают в журналы и историю
  * @returns {Promise<T>}
  */
-async function api(method, url, body) {
-  /** @type {RequestInit} */
-  const options = { method, headers: {} };
-  if (body !== undefined) {
-    options.headers = { 'Content-Type': 'application/json' };
-    options.body = JSON.stringify(body);
-  }
-  const response = await fetch(url, options);
+async function api(method, url, { body, token } = {}) {
+  /** @type {Record<string, string>} */
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (token !== undefined) headers['Authorization'] = `Bearer ${token}`;
+  const response = await fetch(url, { method, headers, body: JSON.stringify(body) });
   /** @type {T & Partial<ErrorResp>} */
   let data;
   try {
@@ -147,7 +153,7 @@ async function api(method, url, body) {
   } catch {
     data = /** @type {T & Partial<ErrorResp>} */ ({});
   }
-  if (!response.ok) throw new Error(data.error || `Ошибка сервера (${response.status})`);
+  if (!response.ok) throw new Error(data.error || statusText(response.status));
   return data;
 }
 
@@ -187,7 +193,7 @@ function upload(file, onProgress) {
         data = /** @type {PackInfo & Partial<ErrorResp>} */ ({});
       }
       if (xhr.status === 200) resolve(data);
-      else reject(new Error(data.error || 'Не удалось загрузить пакет'));
+      else reject(new Error(data.error || (xhr.status === 429 ? statusText(429) : 'Не удалось загрузить пакет')));
     });
     xhr.addEventListener('error', () => reject(new Error('Сеть недоступна')));
     xhr.send(body);
@@ -372,12 +378,14 @@ async function createRoom(form) {
     if (!packId) throw new Error('Выберите или загрузите пакет');
     /** @type {JoinResp} */
     const joined = await api('POST', '/api/rooms', {
-      userName: name,
-      roomName: formText(data, 'roomName'),
-      password: formText(data, 'password'),
-      packId,
-      maxPlayers: Number(formText(data, 'maxPlayers')) || 3,
-      role: formRole(data),
+      body: {
+        userName: name,
+        roomName: formText(data, 'roomName'),
+        password: formText(data, 'password'),
+        packId,
+        maxPlayers: Number(formText(data, 'maxPlayers')) || 3,
+        role: formRole(data),
+      },
     });
     store.setToken(joined.roomId, joined.token);
     location.hash = `#/room/${joined.roomId}`;
@@ -395,7 +403,7 @@ async function createRoom(form) {
 async function joinRoom(id, request) {
   try {
     /** @type {JoinResp} */
-    const joined = await api('POST', `/api/rooms/${id}/join`, request);
+    const joined = await api('POST', `/api/rooms/${id}/join`, { body: request });
     store.setToken(id, joined.token);
     if (location.hash === `#/room/${id}`) route();
     else location.hash = `#/room/${id}`;
@@ -447,9 +455,10 @@ async function renderJoin(id) {
 
 /** @param {string} message */
 function renderGone(message) {
+  const title = message === '' ? 'Комната не найдена' : message;
   app.innerHTML = `
   <div class="card join-card">
-    <h2>${esc(message)}</h2>
+    <h2>${esc(title)}</h2>
     <p class="hint">Возможно, игра закончилась и комната удалена.</p>
     <a class="btn primary" href="#/">На главную</a>
   </div>`;
@@ -457,9 +466,11 @@ function renderGone(message) {
 
 /* ================= игровая комната ================= */
 
-/** @param {string} id */
-async function openRoom(id) {
-  const token = store.token(id);
+/**
+ * @param {string} id
+ * @param {string | null} [token] чьё место занять; по умолчанию — последнего вошедшего из этого браузера
+ */
+async function openRoom(id, token = store.token(id)) {
   if (!token) {
     await renderJoin(id);
     return;
@@ -467,16 +478,16 @@ async function openRoom(id) {
   /** @type {RoomResp} */
   let info;
   try {
-    info = await api('GET', `/api/rooms/${id}?token=${encodeURIComponent(token)}`);
+    info = await api('GET', `/api/rooms/${id}`, { token });
   } catch (error) {
     renderGone(errorText(error));
     return;
   }
-  if (info.member) {
-    connect(id, token);
+  if (info.clientId) {
+    connect(id, token, info.clientId);
     return;
   }
-  store.clearToken(id);
+  if (store.token(id) === token) store.clearToken(id);
   await renderJoin(id);
 }
 
@@ -489,8 +500,9 @@ function closeRoom() {
 /**
  * @param {string} id
  * @param {string} token
+ * @param {string} clientId
  */
-function connect(id, token) {
+function connect(id, token, clientId) {
   app.innerHTML = `
   <div class="game">
     <header class="topbar" id="r-top"></header>
@@ -511,7 +523,9 @@ function connect(id, token) {
     </aside>
   </div>`;
 
-  const events = new EventSource(`/api/rooms/${id}/events?token=${encodeURIComponent(token)}`);
+  // Токен потоку передаёт cookie, которую поставил ответ на запрос комнаты. У каждого
+  // участника она своя, поэтому вкладка и после обрыва связи вернётся за своего игрока.
+  const events = new EventSource(`/api/rooms/${id}/events?client=${encodeURIComponent(clientId)}`);
   state.connection = { id, token, events };
   events.addEventListener('message', (event) => {
     /** @type {View} */
@@ -523,7 +537,7 @@ function connect(id, token) {
   events.addEventListener('error', () => {
     if (events.readyState !== EventSource.CLOSED || state.connection?.events !== events) return;
     closeRoom();
-    openRoom(id);
+    openRoom(id, token);
   });
 }
 
@@ -532,7 +546,7 @@ async function send(action) {
   if (!state.connection) return;
   const { id, token } = state.connection;
   try {
-    await api('POST', `/api/rooms/${id}/action?token=${encodeURIComponent(token)}`, action);
+    await api('POST', `/api/rooms/${id}/action`, { body: action, token });
   } catch (error) {
     toast(errorText(error));
   }

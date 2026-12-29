@@ -69,7 +69,7 @@ export interface JoinResp {
 
 export interface RoomResp {
   room: RoomInfo;
-  member: boolean;
+  clientId?: string;
 }
 
 export interface ErrorResp {

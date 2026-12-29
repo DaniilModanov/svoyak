@@ -8,6 +8,7 @@
   },
   "scripts": {
     "lint": "npm run lint:types && npm run lint:js && npm run lint:css && npm run lint:html && npm run lint:format",
+    "test": "node --test \"web/test/*.test.js\"",
     "lint:types": "tsc -p jsconfig.json",
     "lint:js": "eslint --max-warnings 0 .",
     "lint:css": "stylelint --max-warnings 0 \"web/static/**/*.css\"",

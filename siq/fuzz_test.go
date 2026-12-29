@@ -91,7 +91,7 @@ func buildZip(tb testing.TB, content []byte) []byte {
 // exerciseSeek reads the last bytes of a media file and then the first ones.
 func exerciseSeek(t *testing.T, a *Archive, path string) {
 	t.Helper()
-	r, err := a.MediaReader(t.Context(), path)
+	r, err := a.MediaReader(t.Context(), path, nil)
 	if err != nil {
 		return
 	}

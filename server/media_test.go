@@ -286,6 +286,125 @@ func TestLongVideoNotCutOff(t *testing.T) {
 	}
 }
 
+// TestTricklingClientCutOff: accepting a few bytes now and then does not hold
+// the connection for ever either, and a player gets the rest with Range.
+//
+//nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
+func TestTricklingClientCutOff(t *testing.T) {
+	timeouts := tinyTimeouts()
+	timeouts.MediaTotal = 500 * time.Millisecond
+	data := videoBytes(32 << 20)
+	link := videoServer(t, Options{Timeouts: timeouts}, data)
+	resp, err := getRange(t, link(storedVideo), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBody(t, resp)
+	var got bytes.Buffer
+	for start := time.Now(); time.Since(start) < 2*timeouts.MediaTotal; time.Sleep(20 * time.Millisecond) {
+		if _, err = io.CopyN(&got, resp.Body, 1<<10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = io.Copy(&got, resp.Body); err == nil {
+		t.Fatalf("got all %d bytes, want the connection dropped after %v", got.Len(), timeouts.MediaTotal)
+	}
+	rest, err := getRange(t, link(storedVideo), fmt.Sprintf("bytes=%d-", got.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBody(t, rest)
+	if _, err := io.Copy(&got, rest.Body); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Bytes(), data) {
+		t.Error("the resumed file differs from the original")
+	}
+}
+
+// TestMediaPerAddress: one address cannot take all connections; the others
+// and the same address a moment later are served.
+func TestMediaPerAddress(t *testing.T) {
+	t.Parallel()
+	opt := Options{ClientIPHeader: testIPHeader, Limits: Limits{MediaPerAddr: 2}}
+	link := videoServer(t, opt, make([]byte, 32<<20))(storedVideo)
+	greedy, other := caller{ip: homeA}, caller{ip: homeB}
+
+	open := make([]*http.Response, 2)
+	for i := range open {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, link, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(testIPHeader, greedy.ip)
+		resp, err := http.DefaultClient.Do(req) //nolint:bodyclose // не читаем: сервер ещё отправляет; закрывается ниже
+		if err != nil {
+			t.Fatal(err)
+		}
+		open[i] = resp
+	}
+	small := strings.Replace(link, url.QueryEscape(storedVideo), url.QueryEscape("Images/pic.png"), 1)
+	code, header := request(t, greedy, http.MethodGet, small, nil, nil)
+	wantTooMany(t, code, header)
+	if code := callAs(t, other, http.MethodGet, small, nil, nil); code != http.StatusOK {
+		t.Errorf("another address: %d", code)
+	}
+	for _, resp := range open {
+		closeBody(t, resp)
+	}
+	waitFor(t, func() bool {
+		return callAs(t, greedy, http.MethodGet, small, nil, nil) == http.StatusOK
+	})
+}
+
+// TestFullRoomSeeksOneVideo: a full room asking for the end of one compressed
+// video at once waits its turn to unpack, and everybody gets it.
+func TestFullRoomSeeksOneVideo(t *testing.T) {
+	t.Parallel()
+	data := videoBytes(3 << 20)
+	for name, opt := range map[string]Options{
+		"one home":    {ClientIPHeader: testIPHeader, Limits: Limits{Unpack: 1}},
+		"many homes":  {ClientIPHeader: testIPHeader, Limits: Limits{Unpack: 4}},
+		"no IP known": {Limits: Limits{Unpack: 2}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			link := videoServer(t, opt, data)(deflatedVideo)
+			var wg sync.WaitGroup
+			for i := range 24 {
+				ip := homeA
+				if name == "many homes" {
+					ip = fmt.Sprintf("198.51.100.%d", i+1)
+				}
+				wg.Go(func() { checkTail(t, link, ip, data) })
+			}
+			wg.Wait()
+		})
+	}
+}
+
+// checkTail asks for the last kilobyte of data at link.
+func checkTail(t *testing.T, link, ip string, data []byte) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, link, http.NoBody)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	req.Header.Set(testIPHeader, ip)
+	req.Header.Set("Range", "bytes=-1024")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer closeBody(t, resp)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || !bytes.Equal(body, data[len(data)-1024:]) {
+		t.Errorf("status %d, %d bytes, err %v", resp.StatusCode, len(body), err)
+	}
+}
+
 // TestStalledVideoCutOff: a client that stops reading does not hold the
 // connection for ever.
 //
