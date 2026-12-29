@@ -44,12 +44,16 @@ go run ./cmd/server            # http://localhost:8080
 
 ```sh
 make hooks   # один раз: включить pre-commit hook (.githooks/pre-commit)
-make check   # формат, go mod tidy, go vet, тесты под -race — то же запускает CI
+make check   # формат, go mod tidy, go vet, golangci-lint, govulncheck, тесты под -race — то же запускает CI
+make lint    # только линтеры; make fmt исправляет формат
 make fuzz    # короткий прогон fuzz-тестов парсера и комнаты (FUZZTIME=1m make fuzz — подольше)
 ```
 
-Hook проверяет только то, что попадает в коммит: `gofmt` и `go vet`/`go test` для изменённых пакетов,
-`go mod tidy`, если менялся `go.mod`. GitHub Actions ([ci.yml](.github/workflows/ci.yml)) на каждый push и PR
+Линтеры настроены в [.golangci.yml](.golangci.yml): включены все, у каждого отключённого записана причина.
+Версии golangci-lint и govulncheck закреплены в [Makefile](Makefile), ставить их отдельно не нужно (первый запуск собирает их минуту-две).
+
+Если в коммите есть Go-файлы, hook проверяет формат и golangci-lint по всему проекту, `go vet`/`go test` — для изменённых пакетов;
+`go mod tidy` — если менялся `go.mod`. GitHub Actions ([ci.yml](.github/workflows/ci.yml)) на каждый push и PR
 запускает те же цели `make` и `go build ./...`. Правила для разработчиков и агентов собраны в [AGENTS.md](AGENTS.md).
 
 ## Устройство

@@ -24,6 +24,7 @@ type Config struct {
 	FalseStart     time.Duration // блокировка кнопки за фальстарт
 }
 
+// DefaultConfig — тайминги по умолчанию.
 func DefaultConfig() Config {
 	return Config{
 		IntroTime:      4 * time.Second,
@@ -43,18 +44,23 @@ type Pack struct {
 	Archive *siq.Archive
 }
 
+// Name — название пакета.
 func (p *Pack) Name() string { return p.Archive.Package.Name }
 
+// Role — роль участника комнаты.
 type Role string
 
+// Роли участников.
 const (
 	RoleShowman Role = "showman"
 	RolePlayer  Role = "player"
 	RoleViewer  Role = "viewer"
 )
 
+// Phase — фаза игры, состояние автомата из flow.go.
 type Phase string
 
+// Фазы игры.
 const (
 	PhaseLobby          Phase = "lobby"
 	PhaseRoundIntro     Phase = "roundIntro"
@@ -71,21 +77,59 @@ const (
 	PhaseGameOver       Phase = "gameOver"
 )
 
+// ActionType — вид действия клиента.
+type ActionType string
+
+// Действия клиента.
+const (
+	ActionChat         ActionType = "chat"
+	ActionSeat         ActionType = "seat"
+	ActionStart        ActionType = "start"
+	ActionRestart      ActionType = "restart"
+	ActionPick         ActionType = "pick"
+	ActionTransfer     ActionType = "transfer"
+	ActionSecretPrice  ActionType = "secretPrice"
+	ActionBid          ActionType = "bid"
+	ActionOpenButtons  ActionType = "openButtons"
+	ActionBuzz         ActionType = "buzz"
+	ActionSay          ActionType = "say"
+	ActionJudge        ActionType = "judge"
+	ActionSkip         ActionType = "skip"
+	ActionNext         ActionType = "next"
+	ActionNextRound    ActionType = "nextRound"
+	ActionWriteAnswer  ActionType = "writeAnswer"
+	ActionJudgeWritten ActionType = "judgeWritten"
+	ActionRemoveTheme  ActionType = "removeTheme"
+	ActionStake        ActionType = "stake"
+	ActionSetScore     ActionType = "setScore"
+)
+
+// BidKind — вид ставки в аукционе.
+type BidKind string
+
+// Ставки в аукционе.
+const (
+	BidPass  BidKind = "pass"
+	BidAllIn BidKind = "allin"
+	BidRaise BidKind = "raise"
+)
+
 // Action — команда клиента. Набор полей зависит от Type.
 type Action struct {
-	Type     string `json:"type"`
-	Role     Role   `json:"role,omitempty"`
-	Seat     int    `json:"seat,omitempty"`
-	Theme    int    `json:"theme,omitempty"`
-	Question int    `json:"question,omitempty"`
-	Amount   int    `json:"amount,omitempty"`
-	Kind     string `json:"kind,omitempty"`
-	Text     string `json:"text,omitempty"`
-	Correct  bool   `json:"correct,omitempty"`
+	Type     ActionType `json:"type"`
+	Role     Role       `json:"role,omitempty"`
+	Seat     int        `json:"seat,omitempty"`
+	Theme    int        `json:"theme,omitempty"`
+	Question int        `json:"question,omitempty"`
+	Amount   int        `json:"amount,omitempty"`
+	Kind     BidKind    `json:"kind,omitempty"`
+	Text     string     `json:"text,omitempty"`
+	Correct  bool       `json:"correct,omitempty"`
 }
 
 // ---- Представление для клиента ----
 
+// View — состояние комнаты глазами одного участника.
 type View struct {
 	ServerNow   int64         `json:"serverNow"`
 	Room        RoomInfo      `json:"room"`
@@ -108,6 +152,7 @@ type View struct {
 	Feed        []FeedEntry   `json:"feed"`
 }
 
+// RoomInfo — сведения о комнате для списка на главной.
 type RoomInfo struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -120,6 +165,7 @@ type RoomInfo struct {
 	Online      int    `json:"online"`
 }
 
+// MeView — кто такой сам клиент.
 type MeView struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -128,12 +174,14 @@ type MeView struct {
 	IsHost bool   `json:"isHost"`
 }
 
+// Person — ведущий или зритель.
 type Person struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Online bool   `json:"online"`
 }
 
+// SeatView — место игрока.
 type SeatView struct {
 	Index       int     `json:"index"`
 	Empty       bool    `json:"empty"`
@@ -150,6 +198,7 @@ type SeatView struct {
 	Verdict     int     `json:"verdict"` // 1 верно, -1 неверно, 0 не проверен
 }
 
+// PackView — сведения о пакете.
 type PackView struct {
 	Name    string   `json:"name"`
 	Logo    string   `json:"logo,omitempty"`
@@ -157,6 +206,7 @@ type PackView struct {
 	Rounds  []string `json:"rounds"`
 }
 
+// RoundView — табло текущего раунда.
 type RoundView struct {
 	Index  int         `json:"index"`
 	Name   string      `json:"name"`
@@ -164,17 +214,20 @@ type RoundView struct {
 	Themes []ThemeView `json:"themes"`
 }
 
+// ThemeView — строка табло.
 type ThemeView struct {
 	Name      string     `json:"name"`
 	Removed   bool       `json:"removed,omitempty"`
 	Questions []CellView `json:"questions"`
 }
 
+// CellView — клетка табло.
 type CellView struct {
 	Price  int  `json:"price"`
 	Played bool `json:"played"`
 }
 
+// Content — часть вопроса или ответа: текст или медиа.
 type Content struct {
 	Kind      string `json:"kind"` // text | image | audio | video | html
 	Text      string `json:"text,omitempty"`
@@ -182,6 +235,7 @@ type Content struct {
 	Placement string `json:"placement,omitempty"`
 }
 
+// QuestionView — разыгрываемый вопрос.
 type QuestionView struct {
 	Theme         string    `json:"theme"`
 	Price         int       `json:"price"`
@@ -200,6 +254,7 @@ type QuestionView struct {
 	AnswerContent []Content `json:"answerContent,omitempty"`
 }
 
+// AuctionView — ход аукциона.
 type AuctionView struct {
 	Amount int       `json:"amount"`
 	Leader int       `json:"leader"`
@@ -208,29 +263,34 @@ type AuctionView struct {
 	Bids   []BidView `json:"bids"`
 }
 
+// BidView — последняя ставка игрока в аукционе.
 type BidView struct {
 	Seat   int  `json:"seat"`
 	Amount int  `json:"amount"`
 	Pass   bool `json:"pass"`
 }
 
+// SecretView — передача «кота в мешке».
 type SecretView struct {
 	Candidates []int `json:"candidates"`
 	Options    []int `json:"options,omitempty"`
 	Recipient  int   `json:"recipient"`
 }
 
+// WrittenView — приём письменных ответов.
 type WrittenView struct {
 	Final        bool  `json:"final"`
 	Participants []int `json:"participants"`
 }
 
+// FinalView — выбор темы и ставки в финале.
 type FinalView struct {
 	Participants []int `json:"participants"`
 	Turn         int   `json:"turn"`
 	Theme        int   `json:"theme"`
 }
 
+// FeedEntry — запись в ленте комнаты.
 type FeedEntry struct {
 	Kind   string `json:"kind"` // system | chat
 	Author string `json:"author,omitempty"`

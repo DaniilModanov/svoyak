@@ -23,6 +23,7 @@ func readWith(t *testing.T, data []byte, lim Limits) error {
 }
 
 func TestArchiveLimits(t *testing.T) {
+	t.Parallel()
 	data := buildZip(t, []byte(tinyContent)) // media files are 3–6 bytes
 	n := uint64(len(tinyContent))
 	cases := []struct {
@@ -31,7 +32,7 @@ func TestArchiveLimits(t *testing.T) {
 		want string // "" = accepted
 	}{
 		{"fits", Limits{ContentXML: n, File: n, Total: 1 << 20}, ""},
-		{"content.xml too big", Limits{ContentXML: n - 1, File: n, Total: 1 << 20}, "content.xml"},
+		{"content.xml too big", Limits{ContentXML: n - 1, File: n, Total: 1 << 20}, contentName},
 		{"file too big", Limits{ContentXML: n, File: 5, Total: 1 << 20}, "limit 5"},
 		{"total too big", Limits{ContentXML: n, File: n, Total: n + 5}, "unpacks to over"},
 	}
@@ -50,26 +51,27 @@ func TestArchiveLimits(t *testing.T) {
 // the declared size: a bomb that declares a tiny content.xml cannot make us
 // unpack more.
 func TestArchiveSizeCannotLie(t *testing.T) {
-	real := []byte(tinyContent)
+	t.Parallel()
+	content := []byte(tinyContent)
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	w, err := zw.CreateRaw(&zip.FileHeader{
-		Name:               "content.xml",
+		Name:               contentName,
 		Method:             zip.Store,
-		CRC32:              crc32.ChecksumIEEE(real),
-		CompressedSize64:   uint64(len(real)),
+		CRC32:              crc32.ChecksumIEEE(content),
+		CompressedSize64:   uint64(len(content)),
 		UncompressedSize64: 10, // lie
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Write(real); err != nil {
+	if _, err := w.Write(content); err != nil {
 		t.Fatal(err)
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := readWith(t, buf.Bytes(), DefaultLimits); err == nil {
+	if err := readWith(t, buf.Bytes(), DefaultLimits()); err == nil {
 		t.Fatal("archive with a lying size was accepted")
 	}
 }

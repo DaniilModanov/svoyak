@@ -3,40 +3,38 @@ package server
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 // tinyTimeouts makes every global deadline far shorter than the test runs.
-var tinyTimeouts = Timeouts{
-	ReadHeader:  200 * time.Millisecond,
-	Read:        200 * time.Millisecond,
-	Write:       200 * time.Millisecond,
-	Idle:        200 * time.Millisecond,
-	Upload:      time.Second,
-	Media:       time.Second,
-	StreamWrite: 200 * time.Millisecond,
-	Ping:        50 * time.Millisecond,
+func tinyTimeouts() Timeouts {
+	return Timeouts{
+		ReadHeader:  200 * time.Millisecond,
+		Read:        200 * time.Millisecond,
+		Write:       200 * time.Millisecond,
+		Idle:        200 * time.Millisecond,
+		Upload:      time.Second,
+		Media:       time.Second,
+		StreamWrite: 200 * time.Millisecond,
+		Ping:        50 * time.Millisecond,
+	}
 }
 
-// TestEventsOutliveGlobalTimeouts: the SSE stream must keep going well past
-// ReadTimeout and WriteTimeout, with heartbeats arriving.
-func TestEventsOutliveGlobalTimeouts(t *testing.T) {
-	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts})
-	room := createRoom(t, ts.URL)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", ts.URL+"/api/rooms/"+room.RoomID+"/events?token="+room.Token, nil)
+// openEvents connects a room member to the SSE stream until ctx is done or
+// the test ends.
+func openEvents(ctx context.Context, t *testing.T, base string, room joinResp) io.Reader {
+	t.Helper()
+	url := base + "/api/rooms/" + room.RoomID + "/events?token=" + room.Token
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,15 +42,29 @@ func TestEventsOutliveGlobalTimeouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	t.Cleanup(func() { closeBody(t, resp) })
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
+	return resp.Body
+}
+
+// TestEventsOutliveGlobalTimeouts: the SSE stream must keep going well past
+// ReadTimeout and WriteTimeout, with heartbeats arriving.
+//
+//nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
+func TestEventsOutliveGlobalTimeouts(t *testing.T) {
+	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
+	room := createRoom(t, ts.URL)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stream := openEvents(ctx, t, ts.URL, room)
 
 	const streamFor = 1200 * time.Millisecond // 6× Read/Write timeouts
 	start := time.Now()
 	var events, pings int
-	sc := bufio.NewScanner(resp.Body)
+	sc := bufio.NewScanner(stream)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for time.Since(start) < streamFor && sc.Scan() {
 		line := sc.Text()
@@ -70,17 +82,19 @@ func TestEventsOutliveGlobalTimeouts(t *testing.T) {
 		t.Error("no state event received")
 	}
 	if pings < 5 {
-		t.Errorf("pings = %d, want a heartbeat every %v", pings, tinyTimeouts.Ping)
+		t.Errorf("pings = %d, want a heartbeat every %v", pings, tinyTimeouts().Ping)
 	}
 }
 
 // TestJSONCallsStillWork: ordinary requests are unaffected by the tighter
 // global timeouts, including on a reused keep-alive connection.
+//
+//nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestJSONCallsStillWork(t *testing.T) {
-	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts})
+	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
 	room := createRoom(t, ts.URL)
 	for range 3 {
-		if code := call(t, "GET", ts.URL+"/api/rooms/"+room.RoomID, nil, nil); code != http.StatusOK {
+		if code := call(t, http.MethodGet, ts.URL+"/api/rooms/"+room.RoomID, nil, nil); code != http.StatusOK {
 			t.Fatalf("GET room: %d", code)
 		}
 	}
@@ -88,14 +102,20 @@ func TestJSONCallsStillWork(t *testing.T) {
 
 // TestIdleConnectionClosed: a client that opens a connection and sends
 // nothing is dropped after ReadHeaderTimeout.
+//
+//nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestIdleConnectionClosed(t *testing.T) {
-	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts})
-	conn, err := (&net.Dialer{}).Dial("tcp", ts.Listener.Addr().String())
+	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ts.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	if err = conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -110,6 +130,7 @@ func TestIdleConnectionClosed(t *testing.T) {
 }
 
 func TestTimeoutsWithDefaults(t *testing.T) {
+	t.Parallel()
 	got := Timeouts{Ping: time.Second}.withDefaults()
 	want := DefaultTimeouts()
 	want.Ping = time.Second
@@ -121,8 +142,10 @@ func TestTimeoutsWithDefaults(t *testing.T) {
 // TestEventsDisconnectNoticed: when a client goes away after the stream has
 // outlived ReadTimeout, the server still notices promptly and the participant
 // shows as offline.
+//
+//nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestEventsDisconnectNoticed(t *testing.T) {
-	s, ts := newTestServer(t, Options{Timeouts: tinyTimeouts})
+	s, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
 	room := createRoom(t, ts.URL)
 	online := func() int {
 		s.mu.RLock()
@@ -130,26 +153,19 @@ func TestEventsDisconnectNoticed(t *testing.T) {
 		return s.rooms[room.RoomID].Info().Online
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	req, err := http.NewRequestWithContext(ctx, "GET", ts.URL+"/api/rooms/"+room.RoomID+"/events?token="+room.Token, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(4 * tinyTimeouts.Read) // well past ReadTimeout
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	openEvents(ctx, t, ts.URL, room)
+	time.Sleep(4 * tinyTimeouts().Read) // well past ReadTimeout
 	if n := online(); n != 1 {
 		t.Fatalf("online = %d while streaming, want 1", n)
 	}
 	cancel()
-	resp.Body.Close()
 
-	deadline := time.Now().Add(tinyTimeouts.Ping * 4)
+	deadline := time.Now().Add(tinyTimeouts().Ping * 4)
 	for online() != 0 {
 		if time.Now().After(deadline) {
-			t.Fatalf("participant still online %v after disconnect", tinyTimeouts.Ping*4)
+			t.Fatalf("participant still online %v after disconnect", tinyTimeouts().Ping*4)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -157,46 +173,42 @@ func TestEventsDisconnectNoticed(t *testing.T) {
 
 // TestSlowUploadAllowed: a pack upload may take longer than ReadTimeout
 // (but not longer than Timeouts.Upload).
+//
+//nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestSlowUploadAllowed(t *testing.T) {
-	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts})
-	dir := t.TempDir()
-	writeTestPack(t, dir)
-	pack, err := os.ReadFile(filepath.Join(dir, "test.siq"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
+	pack := testPackBytes(t)
 
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
 	go func() {
-		part, err := mw.CreateFormFile("file", "slow.siq")
-		if err != nil {
-			pw.CloseWithError(err)
-			return
+		if err := pw.CloseWithError(dribble(mw, pack)); err != nil {
+			t.Errorf("close pipe: %v", err)
 		}
-		// Dribble the file in over ~2× ReadTimeout.
-		const chunks = 8
-		step := len(pack)/chunks + 1
-		for i := 0; i < len(pack); i += step {
-			if _, err := part.Write(pack[i:min(i+step, len(pack))]); err != nil {
-				pw.CloseWithError(err)
-				return
-			}
-			time.Sleep(tinyTimeouts.Read / 4)
-		}
-		pw.CloseWithError(mw.Close())
 	}()
 
-	resp, err := http.Post(ts.URL+"/api/packs", mw.FormDataContentType(), pr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
 	var info PackInfo
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-		t.Fatal(err)
+	code := send(t, http.MethodPost, ts.URL+"/api/packs", mw.FormDataContentType(), pr, &info)
+	if code != http.StatusOK || info.ID == "" {
+		t.Fatalf("slow upload: %d %+v", code, info)
 	}
-	if resp.StatusCode != http.StatusOK || info.ID == "" {
-		t.Fatalf("slow upload: %d %+v", resp.StatusCode, info)
+}
+
+// dribble sends the pack as a form file over ~2× ReadTimeout.
+func dribble(mw *multipart.Writer, pack []byte) error {
+	part, err := mw.CreateFormFile("file", "slow.siq")
+	if err != nil {
+		return fmt.Errorf("form file: %w", err)
 	}
+	const chunks = 8
+	for chunk := range slices.Chunk(pack, len(pack)/chunks+1) {
+		if _, err := part.Write(chunk); err != nil {
+			return fmt.Errorf("write chunk: %w", err)
+		}
+		time.Sleep(tinyTimeouts().Read / 4)
+	}
+	if err := mw.Close(); err != nil {
+		return fmt.Errorf("close form: %w", err)
+	}
+	return nil
 }

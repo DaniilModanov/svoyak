@@ -1,0 +1,99 @@
+# golangci-lint v2: включено всё (default: all), выключено только то, что
+# противоречит другим правилам или даёт шум. У каждого отключения — причина.
+# Версия линтера закреплена в Makefile (GOLANGCI_LINT_VERSION).
+version: "2"
+
+run:
+  timeout: 5m
+
+issues:
+  # Показывать все находки: лимиты и «одна на строку» прячут остальные.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false
+
+linters:
+  default: all
+  disable:
+    - exhaustruct # устарел, заменён на exhaustruct_v5
+    - gomodguard # устарел, заменён на gomodguard_v2
+    - wsl # устарел, заменён на wsl_v5
+    - exhaustruct_v5 # нулевое значение поля — обычный приём Go; требует выписывать десятки пустых полей
+    - noinlineerr # запрещает идиому `if err := f(); err != nil`, которая сужает область err и помогает govet/shadow
+    - nlreturn # пустая строка перед каждым return — вкусовщина без пользы для корректности
+    - wsl_v5 # расстановка пустых строк — вкусовщина, форматирование задаёт gofumpt
+    - nonamedreturns # противоречит gocritic/unnamedResult; голые return всё равно ловит nakedret
+    - testpackage # тесты правил проверяют внутреннее состояние комнаты, из внешнего пакета его не видно
+    - varnamelen # короткие имена (r, c, q) в этом коде обычны и понятны, как и в стандартной библиотеке
+
+  settings:
+    cyclop:
+      max-complexity: 15
+    depguard:
+      rules:
+        stdlib-only:
+          list-mode: strict
+          allow:
+            - $gostd
+            - svoyak # свои пакеты; внешние модули добавлять сюда явно
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+    gocognit:
+      min-complexity: 20
+    gocritic:
+      enabled-tags: [diagnostic, style, performance, experimental, opinionated]
+      settings:
+        # Options, Action, Question (до 208 байт) передаются по значению, чтобы
+        # вызываемый код не мог их изменить; копирование здесь ничего не стоит.
+        hugeParam:
+          sizeThreshold: 256
+        rangeValCopy:
+          sizeThreshold: 256
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # поля сгруппированы по смыслу (что защищает mutex, порядок в JSON); экономия байт этого не стоит
+    mnd:
+      # Без assign и operation: `ButtonTime: 5 * time.Second` и `16 << 20` уже
+      # названы полем структуры, отдельная константа только повторит имя.
+      checks: [argument, case, condition, return]
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      enable-all-rules: true
+      rules:
+        - name: add-constant
+          disabled: true # требует константы даже для 0 и 1; числа проверяет mnd, строки — goconst
+        - name: cognitive-complexity
+          disabled: true # порог 7 против нужных 20; проверяет gocognit
+        - name: cyclomatic
+          disabled: true # дублирует cyclop
+        - name: enforce-switch-style
+          # exhaustive уже требует перечислить все значения; обязательный default
+          # рядом с ними нарушал бы identical-switch-branches.
+          arguments: [allowNoDefault]
+        - name: function-length
+          disabled: true # дублирует funlen
+        - name: line-length-limit
+          disabled: true # дублирует lll
+        - name: max-public-structs
+          disabled: true # game/types.go и siq/model.go описывают протокол и формат пакета, это десятки структур
+        - name: unhandled-error
+          disabled: true # дублирует errcheck
+    staticcheck:
+      checks:
+        - all
+        - -ST1005 # тексты ошибок игры показываются пользователю как есть, поэтому начинаются с заглавной
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    # Без точки в имени модуля svoyak выглядит как пакет stdlib.
+    gofumpt:
+      module-path: svoyak
+    goimports:
+      local-prefixes: [svoyak]

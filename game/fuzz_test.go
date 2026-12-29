@@ -3,10 +3,10 @@ package game
 import (
 	"archive/zip"
 	"bytes"
-	"io"
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"svoyak/siq"
 )
@@ -17,115 +17,129 @@ import (
 
 func exampleContentXML(tb testing.TB) [][]byte {
 	tb.Helper()
-	files, _ := filepath.Glob("../game_examples/*.siq")
-	var out [][]byte
+	files, err := filepath.Glob("../game_examples/*.siq")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	out := make([][]byte, 0, len(files))
 	for _, f := range files {
 		zr, err := zip.OpenReader(f)
 		if err != nil {
 			tb.Fatalf("%s: %v", f, err)
 		}
-		for _, zf := range zr.File {
-			if zf.Name != "content.xml" {
-				continue
-			}
-			rc, err := zf.Open()
-			if err != nil {
-				tb.Fatal(err)
-			}
-			data, err := io.ReadAll(rc)
-			rc.Close()
-			if err != nil {
-				tb.Fatal(err)
-			}
-			out = append(out, data)
+		data, err := fs.ReadFile(zr, "content.xml")
+		err = errors.Join(err, zr.Close())
+		if err != nil {
+			tb.Fatalf("%s: %v", f, err)
 		}
-		zr.Close()
+		out = append(out, data)
 	}
 	return out
 }
+
+// seedXML covers a plain, a secret and an auction question, and a final.
+const seedXML = `<package name="p"><rounds><round name="r"><themes><theme name="t"><questions>
+<question price="100"><params><param name="question"><item>?</item></param></params>
+<right><answer>!</answer></right></question>
+<question price="300" type="secret"><params><param name="question"><item>?</item></param>
+<param name="price" type="numberSet"><numberSet minimum="500" maximum="100" step="100"/></param></params>
+<right><answer>!</answer></right></question>
+<question price="200" type="stake"><params><param name="question"><item type="image" isRef="True">x.png</item></param>
+</params><right><answer>!</answer></right></question>
+</questions></theme></themes></round>
+<round name="f" type="final"><themes><theme name="a"><questions>
+<question price="0"><params><param name="question"><item>?</item></param></params>
+<right><answer>!</answer></right></question>
+</questions></theme></themes></round></rounds></package>`
 
 // FuzzRoom builds a room from an arbitrary content.xml that passes
 // validation (as the server would accept it) and plays it up to the first
 // question of every round, rendering views for all participants. A secret
 // question is also transferred and priced, which runs numberOptions.
 func FuzzRoom(f *testing.F) {
-	f.Add([]byte(`<package name="p"><rounds><round name="r"><themes><theme name="t"><questions>
-<question price="100"><params><param name="question"><item>?</item></param></params><right><answer>!</answer></right></question>
-<question price="300" type="secret"><params><param name="question"><item>?</item></param><param name="price" type="numberSet"><numberSet minimum="500" maximum="100" step="100"/></param></params><right><answer>!</answer></right></question>
-<question price="200" type="stake"><params><param name="question"><item type="image" isRef="True">x.png</item></param></params><right><answer>!</answer></right></question>
-</questions></theme></themes></round>
-<round name="f" type="final"><themes><theme name="a"><questions>
-<question price="0"><params><param name="question"><item>?</item></param></params><right><answer>!</answer></right></question>
-</questions></theme></themes></round></rounds></package>`))
+	f.Add([]byte(seedXML))
 	for _, c := range exampleContentXML(f) {
 		f.Add(c)
 	}
-	cfg := DefaultConfig()
-	for _, d := range []*time.Duration{&cfg.IntroTime, &cfg.ButtonTime, &cfg.AnswerTime, &cfg.AnswerShowTime,
-		&cfg.WrittenTime, &cfg.FinalStakeTime, &cfg.FinalTime} {
-		*d = time.Hour // timers must not fire during an iteration; the showman drives the game
-	}
-
 	f.Fuzz(func(t *testing.T, data []byte) {
+		t.Parallel()
 		pkg, err := siq.Parse(bytes.NewReader(data))
 		if err != nil || pkg.Validate() != nil {
 			return
 		}
-		r := NewRoom("fuzz", "", &Pack{ID: "fuzz", Archive: &siq.Archive{Package: pkg}}, 3, cfg)
+		// Timers must not fire during an iteration: the showman drives the game.
+		r := NewRoom("fuzz", "", &Pack{ID: "fuzz", Archive: &siq.Archive{Package: pkg}}, 3, frozenConfig())
 		defer r.Close()
 
-		host, err := r.Join("Ведущий", RoleShowman, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		clients := []*Client{host}
-		for _, name := range []string{"Аня", "Боря"} {
-			c, err := r.Join(name, RolePlayer, "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			clients = append(clients, c)
-		}
-		views := func() {
-			for _, c := range clients {
-				_ = r.View(c)
-			}
-		}
-		if err := r.Do(host, Action{Type: "start"}); err != nil {
+		g := &fuzzGame{t: t, r: r, host: join(t, r, "Ведущий", RoleShowman)}
+		g.clients = []*Client{g.host, join(t, r, "Аня", RolePlayer), join(t, r, "Боря", RolePlayer)}
+		if err := r.Do(g.host, Action{Type: ActionStart}); err != nil {
 			t.Fatalf("start: %v", err)
 		}
-		for round := 0; round < len(pkg.Rounds)+1; round++ {
-			views()
-			_ = r.Do(host, Action{Type: "next"}) // round intro → choose (or final)
-			views()
-			r.mu.Lock()
-			phase, rd := r.phase, r.round()
-			r.mu.Unlock()
-			if phase == PhaseGameOver {
-				return
-			}
-			if phase == PhaseChoose && rd != nil {
-				// Pick a question still on the board, secret ones first so
-				// that transfer and numberOptions get exercised.
-				for _, k := range pickOrder(rd) {
-					if r.Do(host, Action{Type: "pick", Theme: k[0], Question: k[1]}) == nil {
-						break
-					}
-				}
-				views()
-				playSecret(r, host)
-				views()
-			}
-			if err := r.Do(host, Action{Type: "nextRound"}); err != nil {
+		for range len(pkg.Rounds) + 1 {
+			if !g.playRound() {
 				return
 			}
 		}
 	})
 }
 
+// fuzzGame is a room driven by the showman.
+type fuzzGame struct {
+	t       *testing.T
+	r       *Room
+	host    *Client
+	clients []*Client
+}
+
+// views renders the state for everyone; it only must not panic.
+func (g *fuzzGame) views() {
+	for _, c := range g.clients {
+		g.r.View(c)
+	}
+}
+
+// try performs an action the rules may refuse and reports whether they did not.
+func (g *fuzzGame) try(a Action) bool {
+	g.t.Helper()
+	if err := g.r.Do(g.host, a); err != nil {
+		g.t.Logf("%s refused: %v", a.Type, err)
+		return false
+	}
+	return true
+}
+
+// playRound plays one question of the round and moves on to the next round.
+// It reports false when the game is over.
+func (g *fuzzGame) playRound() bool {
+	g.views()
+	g.try(Action{Type: ActionNext}) // round intro → choose (or final)
+	g.views()
+	g.r.mu.Lock()
+	phase, rd := g.r.phase, g.r.round()
+	g.r.mu.Unlock()
+	if phase == PhaseGameOver {
+		return false
+	}
+	if phase == PhaseChoose && rd != nil {
+		// Pick a question still on the board, secret ones first so
+		// that transfer and numberOptions get exercised.
+		for _, k := range pickOrder(rd) {
+			if g.try(Action{Type: ActionPick, Theme: k[0], Question: k[1]}) {
+				break
+			}
+		}
+		g.views()
+		g.playSecret()
+		g.views()
+	}
+	return g.try(Action{Type: ActionNextRound})
+}
+
 // playSecret, if a secret question is on, transfers it to the first candidate
 // and picks the first offered price, as the showman may do.
-func playSecret(r *Room, host *Client) {
+func (g *fuzzGame) playSecret() {
+	r := g.r
 	r.mu.Lock()
 	phase, sec := r.phase, r.sec
 	to := -1
@@ -134,7 +148,7 @@ func playSecret(r *Room, host *Client) {
 	}
 	r.mu.Unlock()
 	if phase == PhaseSecretTransfer && to >= 0 {
-		_ = r.Do(host, Action{Type: "transfer", Seat: to})
+		g.try(Action{Type: ActionTransfer, Seat: to})
 	}
 
 	r.mu.Lock()
@@ -145,7 +159,7 @@ func playSecret(r *Room, host *Client) {
 	}
 	r.mu.Unlock()
 	if phase == PhaseSecretPrice && ok {
-		_ = r.Do(host, Action{Type: "secretPrice", Amount: price})
+		g.try(Action{Type: ActionSecretPrice, Amount: price})
 	}
 }
 

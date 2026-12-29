@@ -1,21 +1,18 @@
 package game
 
 import (
-	"sort"
+	"slices"
+	"strings"
 	"time"
 
 	"svoyak/siq"
 )
 
-var kindLabels = map[string]string{
-	siq.QSecret:            "Кот в мешке",
-	siq.QSecretPublicPrice: "Кот в мешке",
-	siq.QSecretNoQuestion:  "Кот в мешке",
-	siq.QStake:             "Аукцион",
-	siq.QStakeAll:          "Ставка для всех",
-	siq.QNoRisk:            "Без риска",
-	siq.QForAll:            "Вопрос для всех",
-	siq.QForYourself:       "Вопрос для себя",
+// viewer — для кого строится View.
+type viewer struct {
+	client  *Client
+	seat    int // -1 — не игрок
+	showman bool
 }
 
 // View строит персональное представление состояния для клиента:
@@ -25,132 +22,213 @@ func (r *Room) View(c *Client) View {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	showman := c.ID == r.showmanID
-	me := r.seatOf(c)
-	reveal := r.phase == PhaseWrittenJudge || r.phase == PhaseAnswer || r.phase == PhaseGameOver
-
+	who := viewer{client: c, seat: r.seatOf(c), showman: c.ID == r.showmanID}
 	v := View{
 		ServerNow: time.Now().UnixMilli(),
 		Room:      r.infoLocked(),
-		Me:        MeView{ID: c.ID, Name: c.Name, Role: r.roleOf(c), Seat: me, IsHost: c.ID == r.hostID},
+		Me:        MeView{ID: c.ID, Name: c.Name, Role: r.roleOf(c), Seat: who.seat, IsHost: c.ID == r.hostID},
 		Phase:     r.phase,
 		HostID:    r.hostID,
+		Showman:   r.showmanView(),
+		Seats:     r.seatViews(who),
+		Viewers:   r.viewerViews(),
+		Pack:      r.packView(),
+		Round:     r.roundView(),
 		Chooser:   r.chooser,
+		Question:  r.questionView(who),
+		Auction:   r.auctionView(),
+		Secret:    r.secretView(),
+		Written:   r.writtenView(),
+		Final:     r.finalView(),
 		Feed:      append([]FeedEntry(nil), r.feed...),
 	}
 	if !r.deadline.IsZero() {
 		v.Deadline = r.deadline.UnixMilli()
 		v.DeadlineDur = r.deadlineDur.Milliseconds()
 	}
-	if sm := r.clients[r.showmanID]; sm != nil {
-		v.Showman = &Person{ID: sm.ID, Name: sm.Name, Online: sm.conns > 0}
-	}
+	return v
+}
 
-	var participants []int
-	if r.wr != nil {
-		participants = r.wr.participants
-	} else if r.fin != nil {
-		participants = r.fin.participants
-	}
+func (r *Room) inPhase(phases ...Phase) bool { return slices.Contains(phases, r.phase) }
 
-	for i, s := range r.seats {
-		sv := SeatView{Index: i, Empty: s.clientID == ""}
-		if !sv.Empty {
-			sv.Name = s.name
-			sv.Score = s.score
-			sv.Online = r.online(s.clientID)
-			sv.IsMe = i == me
-			sv.Tried = s.tried
-			sv.Participant = contains(participants, i)
-			sv.StakeSet = s.stakeSet
-			sv.AnswerSet = s.answerSet
-			sv.Verdict = s.verdict
-			if sv.Participant && (showman || sv.IsMe || reveal || (r.wr != nil && !r.wr.final)) {
-				st := s.stake
-				sv.Stake = &st
-			}
-			if sv.Participant && s.answerSet && (showman || sv.IsMe || reveal) {
-				ans := s.answer
-				sv.Answer = &ans
-			}
+func (r *Room) showmanView() *Person {
+	c := r.clients[r.showmanID]
+	if c == nil {
+		return nil
+	}
+	return &Person{ID: c.ID, Name: c.Name, Online: c.conns > 0}
+}
+
+func (r *Room) seatViews(who viewer) []SeatView {
+	out := make([]SeatView, 0, len(r.seats))
+	for i := range r.seats {
+		out = append(out, r.seatView(i, who))
+	}
+	return out
+}
+
+func (r *Room) seatView(i int, who viewer) SeatView {
+	s := r.seats[i]
+	if s.clientID == "" {
+		return SeatView{Index: i, Empty: true}
+	}
+	sv := SeatView{
+		Index:       i,
+		Name:        s.name,
+		Score:       s.score,
+		Online:      r.online(s.clientID),
+		IsMe:        i == who.seat,
+		Tried:       s.tried,
+		Participant: slices.Contains(r.participants(), i),
+		StakeSet:    s.stakeSet,
+		AnswerSet:   s.answerSet,
+		Verdict:     s.verdict,
+	}
+	if !sv.Participant {
+		return sv
+	}
+	visible := who.showman || sv.IsMe || r.inPhase(PhaseWrittenJudge, PhaseAnswer, PhaseGameOver)
+	// Ставка в «вопросе для всех» — цена вопроса, её не скрывают.
+	if visible || (r.wr != nil && !r.wr.final) {
+		sv.Stake = &s.stake
+	}
+	if visible && s.answerSet {
+		sv.Answer = &s.answer
+	}
+	return sv
+}
+
+// participants — места, которые пишут ответы или играют в финале.
+func (r *Room) participants() []int {
+	switch {
+	case r.wr != nil:
+		return r.wr.participants
+	case r.fin != nil:
+		return r.fin.participants
+	default:
+		return nil
+	}
+}
+
+func (r *Room) viewerViews() []Person {
+	var out []Person
+	for _, c := range r.clients {
+		if c.ID != r.showmanID && r.seatOf(c) < 0 {
+			out = append(out, Person{ID: c.ID, Name: c.Name, Online: c.conns > 0})
 		}
-		v.Seats = append(v.Seats, sv)
 	}
+	slices.SortFunc(out, func(a, b Person) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
 
-	for _, cl := range r.clients {
-		if cl.ID != r.showmanID && r.seatOf(cl) < 0 {
-			v.Viewers = append(v.Viewers, Person{ID: cl.ID, Name: cl.Name, Online: cl.conns > 0})
-		}
-	}
-	sort.Slice(v.Viewers, func(i, j int) bool { return v.Viewers[i].Name < v.Viewers[j].Name })
-
+func (r *Room) packView() PackView {
 	pkg := r.pack.Archive.Package
-	v.Pack = PackView{Name: pkg.Name, Authors: pkg.Info.Authors}
+	v := PackView{Name: pkg.Name, Authors: pkg.Info.Authors}
 	if lp := pkg.LogoPath(); lp != "" {
 		if _, ok := r.pack.Archive.Media(lp); ok {
-			v.Pack.Logo = r.mediaURL(lp)
+			v.Logo = r.mediaURL(lp)
 		}
 	}
-	for _, rd := range pkg.Rounds {
-		v.Pack.Rounds = append(v.Pack.Rounds, rd.Name)
-	}
-
-	if rd := r.round(); rd != nil && r.phase != PhaseLobby && r.phase != PhaseGameOver {
-		rv := &RoundView{Index: r.roundIdx, Name: rd.Name, Final: rd.IsFinal()}
-		for ti, t := range rd.Themes {
-			tv := ThemeView{Name: t.Name}
-			if r.fin != nil {
-				tv.Removed = r.fin.removed[ti]
-			}
-			if !rd.IsFinal() {
-				for qi, q := range t.Questions {
-					tv.Questions = append(tv.Questions, CellView{Price: q.Price, Played: r.played[[2]int{ti, qi}]})
-				}
-			}
-			rv.Themes = append(rv.Themes, tv)
-		}
-		v.Round = rv
-	}
-
-	if cq := r.cur; cq != nil {
-		qv := &QuestionView{
-			Theme: cq.themeName, Price: cq.price, Kind: cq.kind, KindLabel: kindLabels[cq.kind],
-			Reading: cq.reading, ButtonsOpen: cq.buttonsOpen, Answerer: cq.answerer, Fixed: cq.fixed,
-			NoRisk: cq.noRisk, Spoken: cq.spoken,
-		}
-		if r.phase == PhaseQuestion || r.phase == PhaseWritten || r.phase == PhaseWrittenJudge || r.phase == PhaseAnswer {
-			qv.Content = cq.content
-		}
-		if showman || r.phase == PhaseAnswer || r.phase == PhaseWrittenJudge {
-			qv.Right = cq.question.Right
-			qv.Comment = cq.question.Info.Comments
-			if showman {
-				qv.Wrong = cq.question.Wrong
-			}
-		}
-		if r.phase == PhaseAnswer {
-			qv.AnswerContent = cq.answerContent
-		}
-		v.Question = qv
-	}
-
-	if a := r.auc; a != nil && r.phase == PhaseAuction {
-		av := &AuctionView{Amount: a.amount, Leader: a.leader, Turn: a.turn, AllIn: a.allIn}
-		for _, i := range r.activeSeats() {
-			if b, ok := a.bids[i]; ok {
-				av.Bids = append(av.Bids, BidView{Seat: i, Amount: max(b, 0), Pass: b == -1})
-			}
-		}
-		v.Auction = av
-	}
-	if s := r.sec; s != nil && (r.phase == PhaseSecretTransfer || r.phase == PhaseSecretPrice) {
-		v.Secret = &SecretView{Candidates: s.candidates, Options: s.options, Recipient: s.recipient}
-	}
-	if r.wr != nil {
-		v.Written = &WrittenView{Final: r.wr.final, Participants: r.wr.participants}
-	}
-	if f := r.fin; f != nil {
-		v.Final = &FinalView{Participants: f.participants, Turn: f.turn, Theme: f.theme}
+	for i := range pkg.Rounds {
+		v.Rounds = append(v.Rounds, pkg.Rounds[i].Name)
 	}
 	return v
+}
+
+func (r *Room) roundView() *RoundView {
+	rd := r.round()
+	if rd == nil || r.inPhase(PhaseLobby, PhaseGameOver) {
+		return nil
+	}
+	v := &RoundView{Index: r.roundIdx, Name: rd.Name, Final: rd.IsFinal()}
+	for ti, t := range rd.Themes {
+		tv := ThemeView{Name: t.Name, Removed: r.fin != nil && r.fin.removed[ti]}
+		if !v.Final {
+			for qi, q := range t.Questions {
+				tv.Questions = append(tv.Questions, CellView{Price: q.Price, Played: r.played[[2]int{ti, qi}]})
+			}
+		}
+		v.Themes = append(v.Themes, tv)
+	}
+	return v
+}
+
+func (r *Room) questionView(who viewer) *QuestionView {
+	cq := r.cur
+	if cq == nil {
+		return nil
+	}
+	v := &QuestionView{
+		Theme: cq.themeName, Price: cq.price, Kind: cq.kind, KindLabel: kindLabel(cq.kind),
+		Reading: cq.reading, ButtonsOpen: cq.buttonsOpen, Answerer: cq.answerer, Fixed: cq.fixed,
+		NoRisk: cq.noRisk, Spoken: cq.spoken,
+	}
+	if r.inPhase(PhaseQuestion, PhaseWritten, PhaseWrittenJudge, PhaseAnswer) {
+		v.Content = cq.content
+	}
+	if who.showman || r.inPhase(PhaseWrittenJudge, PhaseAnswer) {
+		v.Right = cq.question.Right
+		v.Comment = cq.question.Info.Comments
+	}
+	if who.showman {
+		v.Wrong = cq.question.Wrong
+	}
+	if r.phase == PhaseAnswer {
+		v.AnswerContent = cq.answerContent
+	}
+	return v
+}
+
+func (r *Room) auctionView() *AuctionView {
+	a := r.auc
+	if a == nil || r.phase != PhaseAuction {
+		return nil
+	}
+	v := &AuctionView{Amount: a.amount, Leader: a.leader, Turn: a.turn, AllIn: a.allIn}
+	for _, i := range r.activeSeats() {
+		if b, ok := a.bids[i]; ok {
+			v.Bids = append(v.Bids, BidView{Seat: i, Amount: max(b, 0), Pass: b == -1})
+		}
+	}
+	return v
+}
+
+func (r *Room) secretView() *SecretView {
+	if r.sec == nil || !r.inPhase(PhaseSecretTransfer, PhaseSecretPrice) {
+		return nil
+	}
+	return &SecretView{Candidates: r.sec.candidates, Options: r.sec.options, Recipient: r.sec.recipient}
+}
+
+func (r *Room) writtenView() *WrittenView {
+	if r.wr == nil {
+		return nil
+	}
+	return &WrittenView{Final: r.wr.final, Participants: r.wr.participants}
+}
+
+func (r *Room) finalView() *FinalView {
+	if r.fin == nil {
+		return nil
+	}
+	return &FinalView{Participants: r.fin.participants, Turn: r.fin.turn, Theme: r.fin.theme}
+}
+
+func kindLabel(kind string) string {
+	switch kind {
+	case siq.QSecret, siq.QSecretPublicPrice, siq.QSecretNoQuestion:
+		return "Кот в мешке"
+	case siq.QStake:
+		return "Аукцион"
+	case siq.QStakeAll:
+		return "Ставка для всех"
+	case siq.QNoRisk:
+		return "Без риска"
+	case siq.QForAll:
+		return "Вопрос для всех"
+	case siq.QForYourself:
+		return "Вопрос для себя"
+	default:
+		return ""
+	}
 }

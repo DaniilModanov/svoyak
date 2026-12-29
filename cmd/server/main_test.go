@@ -3,13 +3,15 @@ package main
 import "testing"
 
 func TestDisplayURL(t *testing.T) {
+	t.Parallel()
+	const local = "http://localhost:8080"
 	tests := []struct {
 		addr string
 		want string
 	}{
-		{":8080", "http://localhost:8080"},
-		{"0.0.0.0:8080", "http://localhost:8080"},
-		{"[::]:8080", "http://localhost:8080"},
+		{":8080", local},
+		{"0.0.0.0:8080", local},
+		{"[::]:8080", local},
 		{"127.0.0.1:18089", "http://127.0.0.1:18089"},
 		{"192.168.1.5:9000", "http://192.168.1.5:9000"},
 		{"[::1]:9000", "http://[::1]:9000"},
@@ -24,5 +26,5 @@ func TestDisplayURL(t *testing.T) {
 
 type fakeAddr string
 
-func (a fakeAddr) Network() string { return "tcp" }
-func (a fakeAddr) String() string  { return string(a) }
+func (fakeAddr) Network() string  { return "tcp" }
+func (a fakeAddr) String() string { return string(a) }

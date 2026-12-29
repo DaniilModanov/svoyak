@@ -22,20 +22,25 @@ func validPackage() *Package {
 }
 
 func TestValidate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		mutate  func(p *Package)
 		wantErr string // "" — пакет корректен
 	}{
-		{"valid", func(p *Package) {}, ""},
+		{"valid", func(*Package) {}, ""},
 		{"round type standart (SIGame spelling)", func(p *Package) { p.Rounds[0].Type = "standart" }, ""},
 		{"round type standard (English spelling)", func(p *Package) { p.Rounds[0].Type = "standard" }, ""},
 		{"no rounds", func(p *Package) { p.Rounds = nil }, "нет раундов"},
 		{"round without themes", func(p *Package) { p.Rounds[0].Themes = nil }, "раунд 1 «Первый»: нет тем"},
 		{"final without themes", func(p *Package) { p.Rounds[1].Themes = nil }, "в финальном раунде нет тем"},
-		{"theme without questions", func(p *Package) { p.Rounds[1].Themes[0].Questions = nil }, "тема «Реки»: нет вопросов"},
+		{"theme without questions", func(p *Package) {
+			p.Rounds[1].Themes[0].Questions = nil
+		}, "тема «Реки»: нет вопросов"},
 		{"unknown round type", func(p *Package) { p.Rounds[0].Type = "blitz" }, `неизвестный тип раунда "blitz"`},
-		{"unknown question type", func(p *Package) { p.Rounds[0].Themes[0].Questions[0].Type = "cat" }, `неизвестный тип вопроса "cat"`},
+		{"unknown question type", func(p *Package) {
+			p.Rounds[0].Themes[0].Questions[0].Type = "cat"
+		}, `неизвестный тип вопроса "cat"`},
 		{"no body", func(p *Package) { p.Rounds[0].Themes[0].Questions[0].Params = nil }, "вопрос 1: нет текста вопроса"},
 		{"no right answer", func(p *Package) { p.Rounds[0].Themes[0].Questions[0].Right = nil }, "нет правильного ответа"},
 		{"secretNoQuestion needs no body", func(p *Package) {
@@ -45,11 +50,15 @@ func TestValidate(t *testing.T) {
 		{"inverted numberSet is tolerated", func(p *Package) {
 			q := &p.Rounds[0].Themes[0].Questions[0]
 			q.Type = QSecret
-			q.Params = append(q.Params, Param{Name: "price", Type: "numberSet", NumberSet: &NumberSet{Minimum: 300, Maximum: 100, Step: -1}})
+			q.Params = append(q.Params, Param{
+				Name: "price", Type: "numberSet",
+				NumberSet: &NumberSet{Minimum: 300, Maximum: 100, Step: -1},
+			})
 		}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			p := validPackage()
 			tt.mutate(p)
 			err := p.Validate()
@@ -66,8 +75,9 @@ func TestValidate(t *testing.T) {
 }
 
 func TestValidateCapsProblems(t *testing.T) {
+	t.Parallel()
 	p := validPackage()
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		p.Rounds = append(p.Rounds, Round{Name: "пустой"})
 	}
 	err := p.Validate()
@@ -77,8 +87,8 @@ func TestValidateCapsProblems(t *testing.T) {
 }
 
 func TestValidateExamplePackages(t *testing.T) {
-	files, _ := filepath.Glob("../game_examples/*.siq")
-	for _, f := range files {
+	t.Parallel()
+	for _, f := range examplePacks(t) {
 		a, err := Open(f)
 		if err != nil {
 			t.Fatalf("%s: %v", f, err)
@@ -86,12 +96,15 @@ func TestValidateExamplePackages(t *testing.T) {
 		if err := a.Package.Validate(); err != nil {
 			t.Errorf("%s: %v", filepath.Base(f), err)
 		}
-		a.Close()
+		if err := a.Close(); err != nil {
+			t.Errorf("%s: %v", filepath.Base(f), err)
+		}
 	}
 }
 
 // TestValidateStandartFromXML parses round types as SIGame writes them.
 func TestValidateStandartFromXML(t *testing.T) {
+	t.Parallel()
 	const xml = `<?xml version="1.0" encoding="utf-8"?>
 <package name="p" version="5"><rounds>
   <round name="Первый" type="standart"><themes><theme name="t"><questions>

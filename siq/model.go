@@ -13,32 +13,32 @@ import (
 
 // Package is the root <package> element.
 type Package struct {
-	Name        string   `xml:"name,attr" json:"name"`
-	Version     string   `xml:"version,attr" json:"version"`
-	ID          string   `xml:"id,attr" json:"id"`
-	Date        string   `xml:"date,attr" json:"date,omitempty"`
-	Difficulty  int      `xml:"difficulty,attr" json:"difficulty,omitempty"`
-	Logo        string   `xml:"logo,attr" json:"logo,omitempty"` // "@file.jpg" → Images/file.jpg
-	Language    string   `xml:"language,attr" json:"language,omitempty"`
-	Publisher   string   `xml:"publisher,attr" json:"publisher,omitempty"`
-	Restriction string   `xml:"restriction,attr" json:"restriction,omitempty"`
-	Tags        []string `xml:"tags>tag" json:"tags,omitempty"`
-	Files       []File   `xml:"files>file" json:"files,omitempty"`
-	Info        Info     `xml:"info" json:"info"`
-	Rounds      []Round  `xml:"rounds>round" json:"rounds"`
+	Name        string   `json:"name"                  xml:"name,attr"`
+	Version     string   `json:"version"               xml:"version,attr"`
+	ID          string   `json:"id"                    xml:"id,attr"`
+	Date        string   `json:"date,omitempty"        xml:"date,attr"`
+	Difficulty  int      `json:"difficulty,omitempty"  xml:"difficulty,attr"`
+	Logo        string   `json:"logo,omitempty"        xml:"logo,attr"` // "@file.jpg" → Images/file.jpg
+	Language    string   `json:"language,omitempty"    xml:"language,attr"`
+	Publisher   string   `json:"publisher,omitempty"   xml:"publisher,attr"`
+	Restriction string   `json:"restriction,omitempty" xml:"restriction,attr"`
+	Tags        []string `json:"tags,omitempty"        xml:"tags>tag"`
+	Files       []File   `json:"files,omitempty"       xml:"files>file"`
+	Info        Info     `json:"info"                  xml:"info"`
+	Rounds      []Round  `json:"rounds"                xml:"rounds>round"`
 }
 
 // File is a declared media file with its SHA-256 hash.
 type File struct {
-	Name string `xml:"name,attr" json:"name"`
-	Hash string `xml:"hash,attr" json:"hash"`
+	Name string `json:"name" xml:"name,attr"`
+	Hash string `json:"hash" xml:"hash,attr"`
 }
 
 // Info is shared metadata on package/round/theme/question.
 type Info struct {
-	Authors  []string `xml:"authors>author" json:"authors,omitempty"`
-	Sources  []string `xml:"sources>source" json:"sources,omitempty"`
-	Comments string   `xml:"comments" json:"comments,omitempty"`
+	Authors  []string `json:"authors,omitempty"  xml:"authors>author"`
+	Sources  []string `json:"sources,omitempty"  xml:"sources>source"`
+	Comments string   `json:"comments,omitempty" xml:"comments"`
 }
 
 // Round types. SIGame spells the standard round "standart"; the correct
@@ -49,19 +49,22 @@ const (
 	RoundFinal           = "final"
 )
 
+// Round is a <round>: themes played one after another.
 type Round struct {
-	Name   string  `xml:"name,attr" json:"name"`
-	Type   string  `xml:"type,attr" json:"type,omitempty"` // "" == standard
-	Info   Info    `xml:"info" json:"info"`
-	Themes []Theme `xml:"themes>theme" json:"themes"`
+	Name   string  `json:"name"           xml:"name,attr"`
+	Type   string  `json:"type,omitempty" xml:"type,attr"` // "" == standard
+	Info   Info    `json:"info"           xml:"info"`
+	Themes []Theme `json:"themes"         xml:"themes>theme"`
 }
 
+// IsFinal reports whether this is the final round.
 func (r Round) IsFinal() bool { return r.Type == RoundFinal }
 
+// Theme is a <theme>: a row of questions.
 type Theme struct {
-	Name      string     `xml:"name,attr" json:"name"`
-	Info      Info       `xml:"info" json:"info"`
-	Questions []Question `xml:"questions>question" json:"questions"`
+	Name      string     `json:"name"      xml:"name,attr"`
+	Info      Info       `json:"info"      xml:"info"`
+	Questions []Question `json:"questions" xml:"questions>question"`
 }
 
 // Question types (attribute "type"; empty means a simple question).
@@ -77,13 +80,14 @@ const (
 	QForYourself       = "forYourself"
 )
 
+// Question is a <question> with its content, right and wrong answers.
 type Question struct {
-	Price  int      `xml:"price,attr" json:"price"`
-	Type   string   `xml:"type,attr" json:"type,omitempty"`
-	Info   Info     `xml:"info" json:"info"`
-	Params []Param  `xml:"params>param" json:"params"`
-	Right  []string `xml:"right>answer" json:"right"`
-	Wrong  []string `xml:"wrong>answer" json:"wrong,omitempty"`
+	Price  int      `json:"price"           xml:"price,attr"`
+	Type   string   `json:"type,omitempty"  xml:"type,attr"`
+	Info   Info     `json:"info"            xml:"info"`
+	Params []Param  `json:"params"          xml:"params>param"`
+	Right  []string `json:"right"           xml:"right>answer"`
+	Wrong  []string `json:"wrong,omitempty" xml:"wrong>answer"`
 }
 
 // Kind returns the question type, defaulting to "simple".
@@ -123,17 +127,18 @@ func (q Question) AnswerContent() []Item {
 // Param is <param>. Depending on Type it carries content items, a number set
 // or a plain text value (e.g. selectionMode).
 type Param struct {
-	Name      string     `xml:"name,attr" json:"name"`
-	Type      string     `xml:"type,attr" json:"type,omitempty"` // content | numberSet | group | "" (simple)
-	Items     []Item     `xml:"item" json:"items,omitempty"`
-	NumberSet *NumberSet `xml:"numberSet" json:"numberSet,omitempty"`
-	Value     string     `xml:",chardata" json:"value,omitempty"`
+	Name      string     `json:"name"                xml:"name,attr"`
+	Type      string     `json:"type,omitempty"      xml:"type,attr"` // content | numberSet | group | "" (simple)
+	Items     []Item     `json:"items,omitempty"     xml:"item"`
+	NumberSet *NumberSet `json:"numberSet,omitempty" xml:"numberSet"`
+	Value     string     `json:"value,omitempty"     xml:",chardata"`
 }
 
+// NumberSet is a range of prices to choose from.
 type NumberSet struct {
-	Minimum int `xml:"minimum,attr" json:"minimum"`
-	Maximum int `xml:"maximum,attr" json:"maximum"`
-	Step    int `xml:"step,attr" json:"step"`
+	Minimum int `json:"minimum" xml:"minimum,attr"`
+	Maximum int `json:"maximum" xml:"maximum,attr"`
+	Step    int `json:"step"    xml:"step,attr"`
 }
 
 // normalize swaps an inverted range and drops a negative step.
@@ -157,14 +162,15 @@ const (
 
 // Item is a single piece of question/answer content.
 type Item struct {
-	Type          string `xml:"type,attr" json:"type,omitempty"` // "" == text
-	IsRef         bool   `xml:"isRef,attr" json:"isRef,omitempty"`
-	Placement     string `xml:"placement,attr" json:"placement,omitempty"` // screen | replic | background
-	Duration      string `xml:"duration,attr" json:"duration,omitempty"`   // hh:mm:ss
-	WaitForFinish *bool  `xml:"waitForFinish,attr" json:"waitForFinish,omitempty"`
-	Value         string `xml:",chardata" json:"value"`
+	Type          string `json:"type,omitempty"          xml:"type,attr"` // "" == text
+	IsRef         bool   `json:"isRef,omitempty"         xml:"isRef,attr"`
+	Placement     string `json:"placement,omitempty"     xml:"placement,attr"` // screen | replic | background
+	Duration      string `json:"duration,omitempty"      xml:"duration,attr"`  // hh:mm:ss
+	WaitForFinish *bool  `json:"waitForFinish,omitempty" xml:"waitForFinish,attr"`
+	Value         string `json:"value"                   xml:",chardata"`
 }
 
+// Kind returns the content type, defaulting to text.
 func (it Item) Kind() string {
 	if it.Type == "" {
 		return ItemText

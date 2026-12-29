@@ -3,13 +3,20 @@
 
 GO ?= go
 
-.PHONY: check lint test fmt fmt-check tidy-check vet fuzz hooks
+# Инструменты закреплены по версии и запускаются через `go run`: ставить их
+# отдельно не нужно, в go.mod они не попадают, локально и в CI версия одна.
+GOLANGCI_LINT_VERSION := v2.16.0
+GOVULNCHECK_VERSION := v1.11.0
+GOLANGCI_LINT := $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+GOVULNCHECK := $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+
+.PHONY: check lint test fmt fmt-check tidy-check vet golangci-lint vuln fuzz hooks
 
 ## check: всё, что должно быть зелёным перед коммитом и в CI
-check: lint test
+check: lint vuln test
 
-## lint: формат, go.mod и go vet (сюда же подключатся golangci-lint и npm run lint)
-lint: fmt-check tidy-check vet
+## lint: формат, go.mod, go vet и golangci-lint (сюда же подключится npm run lint)
+lint: fmt-check tidy-check vet golangci-lint
 
 ## test: все тесты под race-детектором, в случайном порядке, без кэша
 test:
@@ -17,17 +24,26 @@ test:
 
 ## fmt: отформатировать код
 fmt:
-	gofmt -w .
+	$(GOLANGCI_LINT) fmt
 
+## fmt-check: gofumpt и goimports; пустой diff — всё отформатировано (иначе make fmt)
 fmt-check:
-	@files="$$(gofmt -l .)"; if [ -n "$$files" ]; then \
-		echo "gofmt: не отформатированы (make fmt):"; echo "$$files"; exit 1; fi
+	$(GOLANGCI_LINT) fmt --diff
 
 tidy-check:
 	$(GO) mod tidy -diff
 
 vet:
 	$(GO) vet ./...
+
+## golangci-lint: все линтеры из .golangci.yml
+golangci-lint:
+	$(GOLANGCI_LINT) config verify
+	$(GOLANGCI_LINT) run ./...
+
+## vuln: известные уязвимости в вызываемом коде (база обновляется, нужен интернет)
+vuln:
+	$(GOVULNCHECK) ./...
 
 ## fuzz: короткий прогон fuzz-тестов (FUZZTIME=1m make fuzz — подольше)
 FUZZTIME ?= 10s

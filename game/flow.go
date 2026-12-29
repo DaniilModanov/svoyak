@@ -2,8 +2,9 @@ package game
 
 import (
 	"errors"
+	"fmt"
 	"math/rand/v2"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -11,250 +12,316 @@ import (
 	"svoyak/siq"
 )
 
+// Тексты ошибок показываются игроку как есть.
 var (
-	errNotShowman  = errors.New("Это может сделать только ведущий")
-	errNotYourTurn = errors.New("Сейчас не ваш ход")
-	errWrongPhase  = errors.New("Сейчас это действие недоступно")
+	errNotShowman    = errors.New("Это может сделать только ведущий")
+	errNotYourTurn   = errors.New("Сейчас не ваш ход")
+	errWrongPhase    = errors.New("Сейчас это действие недоступно")
+	errUnknownAction = errors.New("Неизвестное действие")
+
+	errStartRights   = errors.New("Начать игру может создатель комнаты или ведущий")
+	errNeedShowman   = errors.New("Нужен ведущий — займите место ведущего")
+	errNeedPlayer    = errors.New("Нужен хотя бы один игрок")
+	errNoSuchPlayer  = errors.New("Нет такого игрока")
+	errSeatInGame    = errors.New("Во время игры можно только занять свободное место из зрителей")
+	errShowmanTaken  = errors.New("Место ведущего занято")
+	errSeatTaken     = errors.New("Место занято")
+	errUnknownRole   = errors.New("Неизвестная роль")
+	errNoSuchCell    = errors.New("Нет такого вопроса")
+	errPlayed        = errors.New("Этот вопрос уже сыгран")
+	errTransfer      = errors.New("Этому игроку передать нельзя")
+	errPriceOption   = errors.New("Выберите одну из предложенных цен")
+	errFirstBidPass  = errors.New("Первую ставку пропустить нельзя")
+	errAllInTooSmall = errors.New("Недостаточно очков для ва-банка")
+	errBelowNominal  = errors.New("Очков меньше номинала — ставьте номинал")
+	errRaiseAllIn    = errors.New("После ва-банка можно только пойти ва-банк или спасовать")
+	errBidTooLow     = errors.New("Ставка должна быть не меньше")
+	errBidTooHigh    = errors.New("Ставка больше вашего счёта")
+	errUnknownBid    = errors.New("Неизвестная ставка")
+	errAlreadyTried  = errors.New("Вы уже отвечали на этот вопрос")
+	errFalseStart    = errors.New("Фальстарт! Кнопка заблокирована на секунду")
+	errRemoveTheme   = errors.New("Эту тему убрать нельзя")
+	errStakeRange    = errors.New("Ставка должна быть от 1 до вашего счёта")
 )
+
+const (
+	maxChatLen   = 500 // символов в сообщении чата
+	maxAnswerLen = 200 // символов в ответе игрока
+	minBidStep   = 100 // на сколько минимум повышают ставку в аукционе
+
+	minReading = 3 * time.Second // границы времени на чтение вопроса
+	maxReading = 90 * time.Second
+)
+
+// actor — кто выполняет действие.
+type actor struct {
+	client  *Client
+	seat    int // -1 — не игрок
+	showman bool
+}
+
+type actionHandler func(by actor, a Action) error
 
 // Do выполняет действие клиента.
 func (r *Room) Do(c *Client, a Action) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lastActive = time.Now()
-	if err := r.do(c, a); err != nil {
+	handle, ok := r.actionHandlers()[a.Type]
+	if !ok {
+		return errUnknownAction
+	}
+	by := actor{client: c, seat: r.seatOf(c), showman: c.ID == r.showmanID}
+	if err := handle(by, a); err != nil {
 		return err
 	}
 	r.notify()
 	return nil
 }
 
-func (r *Room) do(c *Client, a Action) error {
-	showman := c.ID == r.showmanID
-	me := r.seatOf(c)
+func (r *Room) actionHandlers() map[ActionType]actionHandler {
+	return map[ActionType]actionHandler{
+		ActionChat:         r.onChat,
+		ActionSeat:         r.onSeat,
+		ActionStart:        r.onStart,
+		ActionRestart:      r.onRestart,
+		ActionPick:         r.onPick,
+		ActionTransfer:     r.onTransfer,
+		ActionSecretPrice:  r.onSecretPrice,
+		ActionBid:          r.onBid,
+		ActionBuzz:         r.onBuzz,
+		ActionSay:          r.onSay,
+		ActionWriteAnswer:  r.onWriteAnswer,
+		ActionRemoveTheme:  r.onRemoveTheme,
+		ActionStake:        r.onStake,
+		ActionSetScore:     showmanOnly(r.onSetScore),
+		ActionNext:         showmanOnly(func(Action) error { return r.next() }),
+		ActionSkip:         showmanOnly(r.onSkip),
+		ActionNextRound:    showmanOnly(r.onNextRound),
+		ActionOpenButtons:  showmanOnly(r.onOpenButtons),
+		ActionJudge:        showmanOnly(r.onJudge),
+		ActionJudgeWritten: showmanOnly(r.onJudgeWritten),
+	}
+}
 
-	switch a.Type {
-	case "chat":
-		text := clip(strings.TrimSpace(a.Text), 500)
-		if text == "" {
-			return nil
+func showmanOnly(handle func(a Action) error) actionHandler {
+	return func(by actor, a Action) error {
+		if !by.showman {
+			return errNotShowman
 		}
-		r.pushFeed(FeedEntry{Kind: "chat", Author: c.Name, Text: text})
-		return nil
+		return handle(a)
+	}
+}
 
-	case "seat":
-		return r.changeSeat(c, a.Role, a.Seat)
+// ---- действия участников ----
 
-	case "start":
-		if r.phase != PhaseLobby {
-			return errWrongPhase
-		}
-		if c.ID != r.hostID && !showman {
-			return errors.New("Начать игру может создатель комнаты или ведущий")
-		}
-		if r.showmanID == "" {
-			return errors.New("Нужен ведущий — займите место ведущего")
-		}
-		if len(r.activeSeats()) == 0 {
-			return errors.New("Нужен хотя бы один игрок")
-		}
+func (r *Room) onChat(by actor, a Action) error {
+	if text := clip(strings.TrimSpace(a.Text), maxChatLen); text != "" {
+		r.pushFeed(FeedEntry{Kind: "chat", Author: by.client.Name, Text: text})
+	}
+	return nil
+}
+
+func (r *Room) onSeat(by actor, a Action) error { return r.changeSeat(by.client, a.Role, a.Seat) }
+
+func (r *Room) onStart(by actor, _ Action) error {
+	switch {
+	case r.phase != PhaseLobby:
+		return errWrongPhase
+	case by.client.ID != r.hostID && !by.showman:
+		return errStartRights
+	case r.showmanID == "":
+		return errNeedShowman
+	case len(r.activeSeats()) == 0:
+		return errNeedPlayer
+	default:
 		r.startGame()
 		return nil
+	}
+}
 
-	case "restart":
-		if r.phase != PhaseGameOver {
-			return errWrongPhase
-		}
-		if c.ID != r.hostID && !showman {
-			return errNotShowman
-		}
-		r.stopTimer()
-		r.phase = PhaseLobby
-		r.cur, r.auc, r.sec, r.fin, r.wr = nil, nil, nil, nil, nil
-		r.roundIdx = -1
-		r.chooser = -1
-		for i := range r.seats {
-			r.seats[i].score = 0
-		}
-		r.system("Новая игра — ждём старта")
-		return nil
+func (r *Room) onRestart(by actor, _ Action) error {
+	if r.phase != PhaseGameOver {
+		return errWrongPhase
+	}
+	if by.client.ID != r.hostID && !by.showman {
+		return errNotShowman
+	}
+	r.stopTimer()
+	r.phase = PhaseLobby
+	r.cur, r.auc, r.sec, r.fin, r.wr = nil, nil, nil, nil, nil
+	r.roundIdx = -1
+	r.chooser = -1
+	for i := range r.seats {
+		r.seats[i].score = 0
+	}
+	r.systemf("Новая игра — ждём старта")
+	return nil
+}
 
-	case "setScore":
-		if !showman {
-			return errNotShowman
-		}
-		if !r.validSeat(a.Seat) {
-			return errors.New("Нет такого игрока")
-		}
-		r.seats[a.Seat].score = a.Amount
-		r.system("Ведущий установил счёт игрока %s: %d", r.seats[a.Seat].name, a.Amount)
-		return nil
+func (r *Room) onPick(by actor, a Action) error {
+	if r.phase != PhaseChoose {
+		return errWrongPhase
+	}
+	if !by.showman && (by.seat < 0 || by.seat != r.chooser) {
+		return errNotYourTurn
+	}
+	return r.pick(a.Theme, a.Question)
+}
 
-	case "next":
-		if !showman {
-			return errNotShowman
-		}
-		return r.next()
+func (r *Room) onTransfer(by actor, a Action) error {
+	if r.phase != PhaseSecretTransfer {
+		return errWrongPhase
+	}
+	if !by.showman && by.seat != r.chooser {
+		return errNotYourTurn
+	}
+	return r.transfer(a.Seat)
+}
 
-	case "skip":
-		if !showman {
-			return errNotShowman
-		}
-		if r.phase != PhaseQuestion {
-			return errWrongPhase
-		}
-		r.system("Ведущий показывает ответ")
-		r.toAnswer()
-		return nil
+func (r *Room) onSecretPrice(by actor, a Action) error {
+	if r.phase != PhaseSecretPrice {
+		return errWrongPhase
+	}
+	if !by.showman && by.seat != r.sec.recipient {
+		return errNotYourTurn
+	}
+	return r.setSecretPrice(a.Amount)
+}
 
-	case "nextRound":
-		if !showman {
-			return errNotShowman
-		}
-		if r.phase == PhaseLobby || r.phase == PhaseGameOver {
-			return errWrongPhase
-		}
-		r.system("Ведущий переходит к следующему раунду")
-		r.startRound(r.roundIdx + 1)
-		return nil
+func (r *Room) onBid(by actor, a Action) error {
+	if r.phase != PhaseAuction {
+		return errWrongPhase
+	}
+	if !by.showman && by.seat != r.auc.turn {
+		return errNotYourTurn
+	}
+	return r.bid(r.auc.turn, a.Kind, a.Amount)
+}
 
-	case "pick":
-		if r.phase != PhaseChoose {
-			return errWrongPhase
-		}
-		if !showman && (me < 0 || me != r.chooser) {
-			return errNotYourTurn
-		}
-		return r.pick(a.Theme, a.Question)
-
-	case "transfer":
-		if r.phase != PhaseSecretTransfer {
-			return errWrongPhase
-		}
-		if !showman && me != r.chooser {
-			return errNotYourTurn
-		}
-		return r.transfer(a.Seat)
-
-	case "secretPrice":
-		if r.phase != PhaseSecretPrice {
-			return errWrongPhase
-		}
-		if !showman && me != r.sec.recipient {
-			return errNotYourTurn
-		}
-		return r.setSecretPrice(a.Amount)
-
-	case "bid":
-		if r.phase != PhaseAuction {
-			return errWrongPhase
-		}
-		if !showman && me != r.auc.turn {
-			return errNotYourTurn
-		}
-		return r.bid(r.auc.turn, a.Kind, a.Amount)
-
-	case "openButtons":
-		if !showman {
-			return errNotShowman
-		}
-		if r.phase != PhaseQuestion || !r.cur.reading {
-			return errWrongPhase
-		}
-		r.readingDone()
-		return nil
-
-	case "buzz":
-		if me < 0 || r.phase != PhaseQuestion {
-			return nil
-		}
-		return r.buzz(me)
-
-	case "say":
-		if r.phase != PhaseQuestion || me < 0 || r.cur.answerer != me {
-			return errWrongPhase
-		}
-		r.cur.spoken = clip(strings.TrimSpace(a.Text), 200)
-		return nil
-
-	case "judge":
-		if !showman {
-			return errNotShowman
-		}
-		if r.phase != PhaseQuestion || r.cur.answerer < 0 {
-			return errWrongPhase
-		}
-		r.applyVerdict(a.Correct)
-		return nil
-
-	case "writeAnswer":
-		if r.phase != PhaseWritten || !r.isWrittenParticipant(me) {
-			return errWrongPhase
-		}
-		s := &r.seats[me]
-		s.answer = clip(strings.TrimSpace(a.Text), 200)
-		s.answerSet = true
-		if r.allWrittenAnswered() {
-			r.endWritten()
-		}
-		return nil
-
-	case "judgeWritten":
-		if !showman {
-			return errNotShowman
-		}
-		if r.phase != PhaseWrittenJudge || !r.isWrittenParticipant(a.Seat) {
-			return errWrongPhase
-		}
-		r.judgeWritten(a.Seat, a.Correct)
-		return nil
-
-	case "removeTheme":
-		if r.phase != PhaseFinalRemove {
-			return errWrongPhase
-		}
-		if !showman && me != r.fin.turn {
-			return errNotYourTurn
-		}
-		return r.removeTheme(a.Theme)
-
-	case "stake":
-		if r.phase != PhaseFinalStake || !contains(r.fin.participants, me) {
-			return errWrongPhase
-		}
-		s := &r.seats[me]
-		if a.Amount < 1 || a.Amount > s.score {
-			return errors.New("Ставка должна быть от 1 до вашего счёта")
-		}
-		s.stake = a.Amount
-		s.stakeSet = true
-		if r.allStakesSet() {
-			r.startFinalQuestion()
-		}
+func (r *Room) onBuzz(by actor, _ Action) error {
+	if by.seat < 0 || r.phase != PhaseQuestion {
 		return nil
 	}
-	return errors.New("Неизвестное действие")
+	return r.buzz(by.seat)
+}
+
+func (r *Room) onSay(by actor, a Action) error {
+	if r.phase != PhaseQuestion || by.seat < 0 || r.cur.answerer != by.seat {
+		return errWrongPhase
+	}
+	r.cur.spoken = clip(strings.TrimSpace(a.Text), maxAnswerLen)
+	return nil
+}
+
+func (r *Room) onWriteAnswer(by actor, a Action) error {
+	if r.phase != PhaseWritten || !r.isWrittenParticipant(by.seat) {
+		return errWrongPhase
+	}
+	s := &r.seats[by.seat]
+	s.answer = clip(strings.TrimSpace(a.Text), maxAnswerLen)
+	s.answerSet = true
+	if r.allWrittenAnswered() {
+		r.endWritten()
+	}
+	return nil
+}
+
+func (r *Room) onRemoveTheme(by actor, a Action) error {
+	if r.phase != PhaseFinalRemove {
+		return errWrongPhase
+	}
+	if !by.showman && by.seat != r.fin.turn {
+		return errNotYourTurn
+	}
+	return r.removeTheme(a.Theme)
+}
+
+func (r *Room) onStake(by actor, a Action) error {
+	if r.phase != PhaseFinalStake || !slices.Contains(r.fin.participants, by.seat) {
+		return errWrongPhase
+	}
+	s := &r.seats[by.seat]
+	if a.Amount < 1 || a.Amount > s.score {
+		return errStakeRange
+	}
+	s.stake = a.Amount
+	s.stakeSet = true
+	if r.allStakesSet() {
+		r.startFinalQuestion()
+	}
+	return nil
+}
+
+// ---- действия ведущего ----
+
+func (r *Room) onSetScore(a Action) error {
+	if !r.validSeat(a.Seat) {
+		return errNoSuchPlayer
+	}
+	r.seats[a.Seat].score = a.Amount
+	r.systemf("Ведущий установил счёт игрока %s: %d", r.seats[a.Seat].name, a.Amount)
+	return nil
+}
+
+func (r *Room) onSkip(Action) error {
+	if r.phase != PhaseQuestion {
+		return errWrongPhase
+	}
+	r.systemf("Ведущий показывает ответ")
+	r.toAnswer()
+	return nil
+}
+
+func (r *Room) onNextRound(Action) error {
+	if r.phase == PhaseLobby || r.phase == PhaseGameOver {
+		return errWrongPhase
+	}
+	r.systemf("Ведущий переходит к следующему раунду")
+	r.startRound(r.roundIdx + 1)
+	return nil
+}
+
+func (r *Room) onOpenButtons(Action) error {
+	if r.phase != PhaseQuestion || !r.cur.reading {
+		return errWrongPhase
+	}
+	r.readingDone()
+	return nil
+}
+
+func (r *Room) onJudge(a Action) error {
+	if r.phase != PhaseQuestion || r.cur.answerer < 0 {
+		return errWrongPhase
+	}
+	if a.Correct {
+		r.acceptAnswer()
+	} else {
+		r.rejectAnswer()
+	}
+	return nil
+}
+
+func (r *Room) onJudgeWritten(a Action) error {
+	if r.phase != PhaseWrittenJudge || !r.isWrittenParticipant(a.Seat) {
+		return errWrongPhase
+	}
+	v := verdictWrong
+	if a.Correct {
+		v = verdictRight
+	}
+	r.judgeWritten(a.Seat, v)
+	return nil
 }
 
 // ---- места ----
 
 func (r *Room) changeSeat(c *Client, role Role, idx int) error {
-	cur := r.roleOf(c)
-	if r.phase != PhaseLobby && cur != RoleViewer {
-		return errors.New("Во время игры можно только занять свободное место из зрителей")
+	if r.phase != PhaseLobby && r.roleOf(c) != RoleViewer {
+		return errSeatInGame
 	}
-	switch role {
-	case RoleShowman:
-		if r.showmanID != "" && r.showmanID != c.ID {
-			return errors.New("Место ведущего занято")
-		}
-	case RolePlayer:
-		if idx < 0 || idx >= len(r.seats) || (r.seats[idx].clientID != "" && r.seats[idx].clientID != c.ID) {
-			return errors.New("Место занято")
-		}
-	case RoleViewer:
-	default:
-		return errors.New("Неизвестная роль")
+	if err := r.checkSeatFree(c, role, idx); err != nil {
+		return err
 	}
 	// освобождаем прежнее место
 	if r.showmanID == c.ID {
@@ -263,13 +330,31 @@ func (r *Room) changeSeat(c *Client, role Role, idx int) error {
 	if i := r.seatOf(c); i >= 0 {
 		r.seats[i] = seat{}
 	}
-	switch role {
-	case RoleShowman:
+	if role == RoleShowman {
 		r.showmanID = c.ID
-	case RolePlayer:
+	}
+	if role == RolePlayer {
 		r.seats[idx] = seat{clientID: c.ID, name: c.Name}
 	}
-	r.system("%s теперь %s", c.Name, r.roleLabel(c))
+	r.systemf("%s теперь %s", c.Name, r.roleLabel(c))
+	return nil
+}
+
+// checkSeatFree проверяет, что клиент может занять место с этой ролью.
+func (r *Room) checkSeatFree(c *Client, role Role, idx int) error {
+	switch role {
+	case RoleShowman:
+		if r.showmanID != "" && r.showmanID != c.ID {
+			return errShowmanTaken
+		}
+	case RolePlayer:
+		if idx < 0 || idx >= len(r.seats) || (r.seats[idx].clientID != "" && r.seats[idx].clientID != c.ID) {
+			return errSeatTaken
+		}
+	case RoleViewer:
+	default:
+		return errUnknownRole
+	}
 	return nil
 }
 
@@ -300,7 +385,7 @@ func (r *Room) startGame() {
 		r.seats[i].score = 0
 	}
 	r.chooser = -1
-	r.system("Игра началась! Пакет «%s»", r.pack.Name())
+	r.systemf("Игра началась! Пакет «%s»", r.pack.Name())
 	r.startRound(0)
 }
 
@@ -335,7 +420,7 @@ func (r *Room) startRound(idx int) {
 		}
 	}
 	r.phase = PhaseRoundIntro
-	r.system("Раунд «%s»", rd.Name)
+	r.systemf("Раунд «%s»", rd.Name)
 	r.setTimer(r.cfg.IntroTime, r.afterIntro)
 }
 
@@ -348,7 +433,7 @@ func (r *Room) afterIntro() {
 	r.ensureChooser()
 	r.phase = PhaseChoose
 	if r.chooser >= 0 {
-		r.system("Вопрос выбирает %s", r.seatName(r.chooser))
+		r.systemf("Вопрос выбирает %s", r.seatName(r.chooser))
 	}
 }
 
@@ -361,7 +446,7 @@ func (r *Room) ensureChooser() {
 		r.chooser = -1
 		return
 	}
-	r.chooser = act[rand.IntN(len(act))]
+	r.chooser = act[rand.IntN(len(act))] //nolint:gosec // G404: жребий первого хода — не секрет, стойкость не нужна
 }
 
 func (r *Room) lowestScore(list []int) int {
@@ -391,11 +476,10 @@ func (r *Room) next() error {
 	case PhaseRoundIntro:
 		r.afterIntro()
 	case PhaseQuestion:
-		if r.cur.reading {
-			r.readingDone()
-		} else {
+		if !r.cur.reading {
 			return errWrongPhase
 		}
+		r.readingDone()
 	case PhaseWritten:
 		r.endWritten()
 	case PhaseAnswer:
@@ -403,7 +487,8 @@ func (r *Room) next() error {
 	case PhaseFinalStake:
 		r.fillMissingStakes()
 		r.startFinalQuestion()
-	default:
+	case PhaseLobby, PhaseChoose, PhaseSecretTransfer, PhaseSecretPrice, PhaseAuction,
+		PhaseWrittenJudge, PhaseFinalRemove, PhaseGameOver:
 		return errWrongPhase
 	}
 	return nil
@@ -414,11 +499,11 @@ func (r *Room) next() error {
 func (r *Room) pick(ti, qi int) error {
 	rd := r.round()
 	if ti < 0 || ti >= len(rd.Themes) || qi < 0 || qi >= len(rd.Themes[ti].Questions) {
-		return errors.New("Нет такого вопроса")
+		return errNoSuchCell
 	}
 	key := [2]int{ti, qi}
 	if r.played[key] {
-		return errors.New("Этот вопрос уже сыгран")
+		return errPlayed
 	}
 	r.played[key] = true
 	q := &rd.Themes[ti].Questions[qi]
@@ -431,13 +516,13 @@ func (r *Room) pick(ti, qi int) error {
 		r.seats[i].tried = false
 		r.seats[i].blockedUntil = time.Time{}
 	}
-	r.system("%s: «%s» за %d", r.seatName(r.chooser), r.cur.themeName, q.Price)
+	r.systemf("%s: «%s» за %d", r.seatName(r.chooser), r.cur.themeName, q.Price)
 
 	switch r.cur.kind {
 	case siq.QSecret, siq.QSecretPublicPrice, siq.QSecretNoQuestion:
 		r.sec = &secret{candidates: r.secretCandidates(), recipient: -1}
 		r.phase = PhaseSecretTransfer
-		r.system("Кот в мешке! %s передаёт вопрос другому игроку", r.seatName(r.chooser))
+		r.systemf("Кот в мешке! %s передаёт вопрос другому игроку", r.seatName(r.chooser))
 		if len(r.sec.candidates) == 1 {
 			return r.transfer(r.sec.candidates[0])
 		}
@@ -447,14 +532,14 @@ func (r *Room) pick(ti, qi int) error {
 		r.cur.price *= 2
 		r.cur.noRisk = true
 		r.cur.fixed = r.chooser
-		r.system("Вопрос без риска: цена удвоена, за ошибку очки не снимаются")
+		r.systemf("Вопрос без риска: цена удвоена, за ошибку очки не снимаются")
 		r.startQuestion()
 	case siq.QForAll:
-		r.system("Вопрос для всех — отвечают все игроки письменно")
-		r.startWritten(false, r.activeSeats())
+		r.systemf("Вопрос для всех — отвечают все игроки письменно")
+		r.startWrittenForAll()
 	case siq.QForYourself:
 		r.cur.fixed = r.chooser
-		r.system("Вопрос для себя — отвечает только %s", r.seatName(r.chooser))
+		r.systemf("Вопрос для себя — отвечает только %s", r.seatName(r.chooser))
 		r.startQuestion()
 	default:
 		r.startQuestion()
@@ -481,12 +566,12 @@ func (r *Room) secretCandidates() []int {
 }
 
 func (r *Room) transfer(to int) error {
-	if !contains(r.sec.candidates, to) {
-		return errors.New("Этому игроку передать нельзя")
+	if !slices.Contains(r.sec.candidates, to) {
+		return errTransfer
 	}
 	r.sec.recipient = to
 	r.cur.fixed = to
-	r.system("Кот достаётся игроку %s", r.seatName(to))
+	r.systemf("Кот достаётся игроку %s", r.seatName(to))
 
 	price := r.cur.price
 	if p := r.cur.question.Param("price"); p != nil && p.NumberSet != nil {
@@ -508,38 +593,38 @@ func (r *Room) transfer(to int) error {
 const maxNumberOptions = 50
 
 // numberOptions lists the prices a secret-question recipient may choose from:
-// min, then every step below max, then max, at most maxNumberOptions in all.
+// lo, then every step below hi, then hi, at most maxNumberOptions in all.
 // It never returns an empty slice, even for a malformed numberSet from an
-// uploaded package (min > max, step <= 0).
-func numberOptions(min, max, step int) []int {
-	if min > max {
-		min, max = max, min
+// uploaded package (lo > hi, step <= 0).
+func numberOptions(lo, hi, step int) []int {
+	if lo > hi {
+		lo, hi = hi, lo
 	}
-	if min == max {
-		return []int{min}
+	if lo == hi {
+		return []int{lo}
 	}
 	if step <= 0 {
-		return []int{min, max}
+		return []int{lo, hi}
 	}
-	out := []int{min}
-	for v := min + step; v < max && v > min && len(out) < maxNumberOptions-1; v += step {
+	out := []int{lo}
+	for v := lo + step; v < hi && v > lo && len(out) < maxNumberOptions-1; v += step {
 		out = append(out, v)
 	}
-	return append(out, max)
+	return append(out, hi)
 }
 
 func (r *Room) setSecretPrice(price int) error {
-	if r.phase == PhaseSecretPrice && !contains(r.sec.options, price) {
-		return errors.New("Выберите одну из предложенных цен")
+	if r.phase == PhaseSecretPrice && !slices.Contains(r.sec.options, price) {
+		return errPriceOption
 	}
 	r.cur.price = price
 	if r.cur.kind == siq.QSecretNoQuestion {
 		r.seats[r.sec.recipient].score += price
-		r.system("%s получает %d без вопроса", r.seatName(r.sec.recipient), price)
+		r.systemf("%s получает %d без вопроса", r.seatName(r.sec.recipient), price)
 		r.toAnswer()
 		return nil
 	}
-	r.system("Цена вопроса — %d", price)
+	r.systemf("Цена вопроса — %d", price)
 	r.startQuestion()
 	return nil
 }
@@ -549,59 +634,78 @@ func (r *Room) setSecretPrice(price int) error {
 func (r *Room) startAuction() {
 	r.phase = PhaseAuction
 	r.auc = &auction{bids: map[int]int{}, leader: -1, amount: r.cur.price, turn: r.chooser}
-	r.system("Аукцион! Первую ставку делает %s", r.seatName(r.chooser))
+	r.systemf("Аукцион! Первую ставку делает %s", r.seatName(r.chooser))
 	if r.chooser < 0 {
 		r.finishAuction()
 	}
 }
 
-func (r *Room) bid(seat int, kind string, amount int) error {
-	a := r.auc
-	s := &r.seats[seat]
+func (r *Room) bid(seat int, kind BidKind, amount int) error {
+	var err error
 	switch kind {
-	case "pass":
-		if a.leader < 0 && seat == r.chooser {
-			return errors.New("Первую ставку пропустить нельзя")
-		}
-		a.bids[seat] = -1
-		r.system("%s: пас", s.name)
-	case "allin":
-		if a.leader >= 0 && s.score <= a.amount {
-			return errors.New("Недостаточно очков для ва-банка")
-		}
-		if a.leader < 0 && s.score < a.amount {
-			return errors.New("Очков меньше номинала — ставьте номинал")
-		}
-		a.amount, a.leader, a.allIn = s.score, seat, true
-		a.bids[seat] = s.score
-		a.order = append(a.order, seat)
-		r.system("%s идёт ва-банк: %d", s.name, s.score)
-	case "raise":
-		if a.allIn {
-			return errors.New("После ва-банка можно только пойти ва-банк или спасовать")
-		}
-		nominal := a.leader < 0 && amount == a.amount
-		if !nominal {
-			min := a.amount
-			if a.leader >= 0 {
-				min = a.amount + 100
-			}
-			if amount < min {
-				return errors.New("Ставка должна быть не меньше " + strconv.Itoa(min))
-			}
-			if amount > s.score {
-				return errors.New("Ставка больше вашего счёта")
-			}
-		}
-		a.amount, a.leader = amount, seat
-		a.allIn = !nominal && amount == s.score
-		a.bids[seat] = amount
-		a.order = append(a.order, seat)
-		r.system("%s ставит %d", s.name, amount)
+	case BidPass:
+		err = r.bidPass(seat)
+	case BidAllIn:
+		err = r.bidAllIn(seat)
+	case BidRaise:
+		err = r.bidRaise(seat, amount)
 	default:
-		return errors.New("Неизвестная ставка")
+		err = errUnknownBid
+	}
+	if err != nil {
+		return err
 	}
 	r.advanceAuction(seat)
+	return nil
+}
+
+func (r *Room) bidPass(seat int) error {
+	if r.auc.leader < 0 && seat == r.chooser {
+		return errFirstBidPass
+	}
+	r.auc.bids[seat] = -1
+	r.systemf("%s: пас", r.seats[seat].name)
+	return nil
+}
+
+func (r *Room) bidAllIn(seat int) error {
+	a, s := r.auc, &r.seats[seat]
+	if a.leader >= 0 && s.score <= a.amount {
+		return errAllInTooSmall
+	}
+	if a.leader < 0 && s.score < a.amount {
+		return errBelowNominal
+	}
+	a.amount, a.leader, a.allIn = s.score, seat, true
+	a.bids[seat] = s.score
+	a.order = append(a.order, seat)
+	r.systemf("%s идёт ва-банк: %d", s.name, s.score)
+	return nil
+}
+
+func (r *Room) bidRaise(seat, amount int) error {
+	a, s := r.auc, &r.seats[seat]
+	if a.allIn {
+		return errRaiseAllIn
+	}
+	nominal := a.leader < 0 && amount == a.amount
+	if !nominal {
+		lowest := a.amount
+		if a.leader >= 0 {
+			lowest += minBidStep
+		}
+		if amount < lowest {
+			return fmt.Errorf("%w %d", errBidTooLow, lowest)
+		}
+		if amount > s.score {
+			return errBidTooHigh
+		}
+	}
+	a.amount, a.leader = amount, seat
+	a.allIn = !nominal && amount == s.score
+	a.bids[seat] = amount
+	a.order = append(a.order, seat)
+	r.systemf("%s ставит %d", s.name, amount)
 	return nil
 }
 
@@ -634,7 +738,7 @@ func (r *Room) finishAuction() {
 	}
 	r.cur.price = a.amount
 	r.cur.fixed = winner
-	r.system("Аукцион выиграл %s со ставкой %d", r.seatName(winner), a.amount)
+	r.systemf("Аукцион выиграл %s со ставкой %d", r.seatName(winner), a.amount)
 	r.startQuestion()
 }
 
@@ -662,7 +766,7 @@ func readingTime(items []siq.Item) time.Duration {
 			d += 5 * time.Second
 		}
 	}
-	return max(3*time.Second, min(d, 90*time.Second))
+	return max(minReading, min(d, maxReading))
 }
 
 func (r *Room) startQuestion() {
@@ -696,7 +800,7 @@ func (r *Room) openButtons() {
 	}
 	r.cur.buttonsOpen = true
 	r.setTimer(r.cfg.ButtonTime, func() {
-		r.system("Никто не ответил")
+		r.systemf("Никто не ответил")
 		r.toAnswer()
 	})
 }
@@ -718,7 +822,7 @@ func (r *Room) buzz(seat int) error {
 		return nil
 	}
 	if s.tried {
-		return errors.New("Вы уже отвечали на этот вопрос")
+		return errAlreadyTried
 	}
 	now := time.Now()
 	if now.Before(s.blockedUntil) {
@@ -726,7 +830,7 @@ func (r *Room) buzz(seat int) error {
 	}
 	if !c.buttonsOpen {
 		s.blockedUntil = now.Add(r.cfg.FalseStart)
-		return errors.New("Фальстарт! Кнопка заблокирована на секунду")
+		return errFalseStart
 	}
 	r.beginAnswer(seat)
 	return nil
@@ -737,29 +841,32 @@ func (r *Room) beginAnswer(seat int) {
 	c.answerer = seat
 	c.buttonsOpen = false
 	c.spoken = ""
-	r.system("Отвечает %s", r.seatName(seat))
+	r.systemf("Отвечает %s", r.seatName(seat))
 	r.setTimer(r.cfg.AnswerTime, func() {
-		r.system("%s не успевает ответить", r.seatName(seat))
-		r.applyVerdict(false)
+		r.systemf("%s не успевает ответить", r.seatName(seat))
+		r.rejectAnswer()
 	})
 }
 
-func (r *Room) applyVerdict(correct bool) {
+// acceptAnswer засчитывает устный ответ: очки и право выбирать следующий вопрос.
+func (r *Room) acceptAnswer() {
 	c := r.cur
-	seat := c.answerer
-	s := &r.seats[seat]
-	if correct {
-		s.score += c.price
-		r.chooser = seat
-		r.system("%s отвечает верно: +%d", s.name, c.price)
-		r.toAnswer()
-		return
-	}
+	s := &r.seats[c.answerer]
+	s.score += c.price
+	r.chooser = c.answerer
+	r.systemf("%s отвечает верно: +%d", s.name, c.price)
+	r.toAnswer()
+}
+
+// rejectAnswer снимает очки за неверный ответ и открывает кнопки остальным.
+func (r *Room) rejectAnswer() {
+	c := r.cur
+	s := &r.seats[c.answerer]
 	if c.noRisk {
-		r.system("%s ошибается — вопрос без риска, очки не снимаются", s.name)
+		r.systemf("%s ошибается — вопрос без риска, очки не снимаются", s.name)
 	} else {
 		s.score -= c.price
-		r.system("%s ошибается: −%d", s.name, c.price)
+		r.systemf("%s ошибается: −%d", s.name, c.price)
 	}
 	s.tried = true
 	c.answerer = -1
@@ -800,36 +907,38 @@ func (r *Room) afterAnswer() {
 	r.ensureChooser()
 	r.phase = PhaseChoose
 	if r.chooser >= 0 {
-		r.system("Вопрос выбирает %s", r.seatName(r.chooser))
+		r.systemf("Вопрос выбирает %s", r.seatName(r.chooser))
 	}
 }
 
 // ---- письменные ответы (вопрос для всех и финал) ----
 
-func (r *Room) startWritten(isFinal bool, participants []int) {
-	r.phase = PhaseWritten
-	r.wr = &written{participants: participants, final: isFinal}
+// startWrittenForAll — «вопрос для всех»: каждый игрок рискует ценой вопроса.
+func (r *Room) startWrittenForAll() {
+	participants := r.activeSeats()
 	for _, i := range participants {
+		r.seats[i].stake = r.cur.price
+	}
+	r.startWritten(&written{participants: participants}, r.cfg.WrittenTime)
+}
+
+func (r *Room) startWritten(w *written, answerTime time.Duration) {
+	r.phase = PhaseWritten
+	r.wr = w
+	for _, i := range w.participants {
 		s := &r.seats[i]
-		s.answer, s.answerSet, s.verdict = "", false, 0
-		if !isFinal {
-			s.stake = r.cur.price
-		}
+		s.answer, s.answerSet, s.verdict = "", false, verdictNone
 	}
 	body := r.cur.question.Body()
 	r.cur.content = r.buildContent(body)
-	d := r.cfg.WrittenTime
-	if isFinal {
-		d = r.cfg.FinalTime
-	}
-	r.setTimer(readingTime(body)+d, r.endWritten)
-	if len(participants) == 0 {
+	r.setTimer(readingTime(body)+answerTime, r.endWritten)
+	if len(w.participants) == 0 {
 		r.toAnswer()
 	}
 }
 
 func (r *Room) isWrittenParticipant(i int) bool {
-	return r.wr != nil && contains(r.wr.participants, i)
+	return r.wr != nil && slices.Contains(r.wr.participants, i)
 }
 
 func (r *Room) allWrittenAnswered() bool {
@@ -844,28 +953,24 @@ func (r *Room) allWrittenAnswered() bool {
 func (r *Room) endWritten() {
 	r.stopTimer()
 	r.phase = PhaseWrittenJudge
-	r.system("Приём ответов окончен — ведущий проверяет")
+	r.systemf("Приём ответов окончен — ведущий проверяет")
 }
 
-func (r *Room) judgeWritten(seat int, correct bool) {
-	v := -1
-	if correct {
-		v = 1
-	}
+func (r *Room) judgeWritten(seat, v int) {
 	r.seats[seat].verdict = v
 	for _, i := range r.wr.participants {
-		if r.seats[i].verdict == 0 {
+		if r.seats[i].verdict == verdictNone {
 			return
 		}
 	}
 	for _, i := range r.wr.participants {
 		s := &r.seats[i]
-		if s.verdict == 1 {
+		if s.verdict == verdictRight {
 			s.score += s.stake
-			r.system("%s: верно, +%d", s.name, s.stake)
+			r.systemf("%s: верно, +%d", s.name, s.stake)
 		} else {
 			s.score -= s.stake
-			r.system("%s: неверно, −%d", s.name, s.stake)
+			r.systemf("%s: неверно, −%d", s.name, s.stake)
 		}
 	}
 	r.toAnswer()
@@ -882,7 +987,7 @@ func (r *Room) startFinal() {
 		}
 	}
 	if len(parts) == 0 {
-		r.system("Ни у кого нет положительного счёта — финал не разыгрывается")
+		r.systemf("Ни у кого нет положительного счёта — финал не разыгрывается")
 		r.gameOver()
 		return
 	}
@@ -898,7 +1003,7 @@ func (r *Room) startFinal() {
 		return
 	}
 	r.phase = PhaseFinalRemove
-	r.system("Финал! Игроки по очереди убирают темы. Начинает %s", r.seatName(r.fin.turn))
+	r.systemf("Финал! Игроки по очереди убирают темы. Начинает %s", r.seatName(r.fin.turn))
 }
 
 func (r *Room) remainingThemes() int {
@@ -914,10 +1019,10 @@ func (r *Room) remainingThemes() int {
 func (r *Room) removeTheme(ti int) error {
 	themes := r.round().Themes
 	if ti < 0 || ti >= len(themes) || r.fin.removed[ti] {
-		return errors.New("Эту тему убрать нельзя")
+		return errRemoveTheme
 	}
 	r.fin.removed[ti] = true
-	r.system("%s убирает тему «%s»", r.seatName(r.fin.turn), themes[ti].Name)
+	r.systemf("%s убирает тему «%s»", r.seatName(r.fin.turn), themes[ti].Name)
 	if r.remainingThemes() <= 1 {
 		r.toFinalStake()
 		return nil
@@ -943,7 +1048,7 @@ func (r *Room) toFinalStake() {
 		r.seats[i].stake, r.seats[i].stakeSet = 0, false
 	}
 	r.phase = PhaseFinalStake
-	r.system("Финальная тема — «%s». Делайте ставки", r.round().Themes[r.fin.theme].Name)
+	r.systemf("Финальная тема — «%s». Делайте ставки", r.round().Themes[r.fin.theme].Name)
 	r.setTimer(r.cfg.FinalStakeTime, func() {
 		r.fillMissingStakes()
 		r.startFinalQuestion()
@@ -970,7 +1075,7 @@ func (r *Room) allStakesSet() bool {
 func (r *Room) startFinalQuestion() {
 	themes := r.round().Themes
 	if r.fin.theme < 0 || r.fin.theme >= len(themes) || len(themes[r.fin.theme].Questions) == 0 {
-		r.system("В финальной теме нет вопроса — финал не разыгрывается")
+		r.systemf("В финальной теме нет вопроса — финал не разыгрывается")
 		r.gameOver()
 		return
 	}
@@ -980,8 +1085,8 @@ func (r *Room) startFinalQuestion() {
 		theme: r.fin.theme, q: 0, question: q, themeName: t.Name,
 		kind: q.Kind(), price: 0, answerer: -1, fixed: -1,
 	}
-	r.system("Финальный вопрос. Пишите ответы")
-	r.startWritten(true, r.fin.participants)
+	r.systemf("Финальный вопрос. Пишите ответы")
+	r.startWritten(&written{participants: r.fin.participants, final: true}, r.cfg.FinalTime)
 }
 
 func (r *Room) gameOver() {
@@ -995,9 +1100,9 @@ func (r *Room) gameOver() {
 		}
 	}
 	if best >= 0 {
-		r.system("Игра окончена! Победитель — %s (%d)", r.seats[best].name, r.seats[best].score)
+		r.systemf("Игра окончена! Победитель — %s (%d)", r.seats[best].name, r.seats[best].score)
 	} else {
-		r.system("Игра окончена")
+		r.systemf("Игра окончена")
 	}
 }
 
@@ -1005,13 +1110,4 @@ func (r *Room) gameOver() {
 
 func (r *Room) validSeat(i int) bool {
 	return i >= 0 && i < len(r.seats) && r.seats[i].clientID != ""
-}
-
-func contains(list []int, v int) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }

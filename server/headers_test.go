@@ -24,11 +24,12 @@ func newHeadersServer(t *testing.T) *Server {
 func get(t *testing.T, s *Server, target string) http.Header {
 	t.Helper()
 	w := httptest.NewRecorder()
-	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+	s.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody))
 	return w.Result().Header
 }
 
 func TestSecurityHeaders(t *testing.T) {
+	t.Parallel()
 	s := newHeadersServer(t)
 	cases := []struct {
 		target, csp string
@@ -54,25 +55,23 @@ func TestSecurityHeaders(t *testing.T) {
 }
 
 func TestMediaServedSandboxed(t *testing.T) {
+	t.Parallel()
 	s, ts := newTestServer(t, Options{})
 	room := createRoom(t, ts.URL)
-	resp, err := http.Get(ts.URL + memberLogoURL(t, s, room))
-	if err != nil {
-		t.Fatal(err)
+	code, header := fetch(t, ts.URL+memberLogoURL(t, s, room))
+	if code != http.StatusOK {
+		t.Fatalf("status %d", code)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	if got := resp.Header.Get("Content-Security-Policy"); got != mediaCSP {
+	if got := header.Get("Content-Security-Policy"); got != mediaCSP {
 		t.Fatalf("Content-Security-Policy = %q, want %q", got, mediaCSP)
 	}
-	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+	if got := header.Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("X-Content-Type-Options = %q", got)
 	}
 }
 
 func TestMediaCSPSandboxesScripts(t *testing.T) {
+	t.Parallel()
 	// The sandbox must not grant allow-same-origin: that would let a pack's
 	// HTML read the client's localStorage.
 	// frame-ancestors is left out: against a sandboxed (opaque-origin) document

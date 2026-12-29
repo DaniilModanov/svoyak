@@ -4,14 +4,16 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +21,12 @@ import (
 	"svoyak/game"
 )
 
+const (
+	bytesPerMB  = 1 << 20
+	maxJSONBody = 1 << 20 // тело любого JSON-запроса
+)
+
+// Options — настройки сервера. Нулевые поля получают значения по умолчанию.
 type Options struct {
 	PacksDir    string        // папка с .siq (по умолчанию game_examples)
 	UploadDir   string        // куда сохранять загруженные пакеты
@@ -31,6 +39,7 @@ type Options struct {
 	Timeouts    Timeouts      // таймауты HTTP; нулевые поля — из DefaultTimeouts
 }
 
+// Server обслуживает HTTP API, поток состояния и веб-клиент.
 type Server struct {
 	opt   Options
 	packs *PackStore
@@ -42,6 +51,7 @@ type Server struct {
 	rooms map[string]*game.Room
 }
 
+// New создаёт сервер и запускает фоновую уборку комнат и загрузок.
 func New(opt Options) (*Server, error) {
 	if opt.MaxUpload == 0 {
 		opt.MaxUpload = 256 << 20
@@ -84,7 +94,7 @@ func (s *Server) routes() {
 
 // ---- пакеты ----
 
-func (s *Server) handlePacks(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePacks(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.packs.List())
 }
 
@@ -127,7 +137,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			writeErr(w, http.StatusRequestEntityTooLarge,
-				fmt.Sprintf("Пакет больше %d МБ", s.opt.MaxUpload>>20))
+				fmt.Sprintf("Пакет больше %d МБ", s.opt.MaxUpload/bytesPerMB))
 			return
 		}
 		if err != nil {
@@ -141,14 +151,14 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 // ---- комнаты ----
 
-func (s *Server) handleRooms(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleRooms(w http.ResponseWriter, _ *http.Request) {
 	s.mu.RLock()
 	list := make([]game.RoomInfo, 0, len(s.rooms))
 	for _, room := range s.rooms {
 		list = append(list, room.Info())
 	}
 	s.mu.RUnlock()
-	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	slices.SortFunc(list, func(a, b game.RoomInfo) int { return strings.Compare(a.Name, b.Name) })
 	writeJSON(w, http.StatusOK, list)
 }
 
@@ -252,53 +262,68 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no")
 
-	// The stream outlives WriteTimeout: keep the write deadline one heartbeat
-	// plus StreamWrite ahead. A healthy client gets a ping before it expires,
-	// a stalled one is cut off. (An expired ReadTimeout does not end the
-	// stream; a disconnect is noticed at the next write at the latest.)
-	t := s.opt.Timeouts
-	extend := func() bool {
-		if err := setWriteDeadline(w, time.Now().Add(t.Ping+t.StreamWrite)); err != nil {
-			log.Printf("events: write deadline: %v", err)
-			return false
-		}
-		return true
-	}
-	send := func(format string, args ...any) bool {
-		if !extend() {
-			return false
-		}
-		if _, err := fmt.Fprintf(w, format, args...); err != nil {
-			return false // client gone or too slow
-		}
-		flusher.Flush()
-		return true
-	}
-	if !extend() {
+	st := &stream{w: w, flusher: flusher, timeouts: s.opt.Timeouts}
+	if !st.extend() {
 		return
 	}
-
-	ch, unsubscribe := room.Subscribe(c)
+	updates, unsubscribe := room.Subscribe(c)
 	defer unsubscribe()
-	ping := time.NewTicker(t.Ping)
+	st.run(r.Context(), updates, func() game.View { return room.View(c) })
+}
+
+// stream is one client's SSE connection.
+type stream struct {
+	w        http.ResponseWriter
+	flusher  http.Flusher
+	timeouts Timeouts
+}
+
+// extend moves the write deadline for the next event. The stream outlives
+// WriteTimeout: the deadline is kept one heartbeat plus StreamWrite ahead. A
+// healthy client gets a ping before it expires, a stalled one is cut off. (An
+// expired ReadTimeout does not end the stream; a disconnect is noticed at the
+// next write at the latest.)
+func (st *stream) extend() bool {
+	if err := setWriteDeadline(st.w, time.Now().Add(st.timeouts.Ping+st.timeouts.StreamWrite)); err != nil {
+		log.Printf("events: write deadline: %v", err)
+		return false
+	}
+	return true
+}
+
+// send writes one event. It reports false when the client is gone or too slow.
+func (st *stream) send(event string) bool {
+	if !st.extend() {
+		return false
+	}
+	if _, err := io.WriteString(st.w, event); err != nil {
+		return false
+	}
+	st.flusher.Flush()
+	return true
+}
+
+// run sends the view after every update, and heartbeats in between, until the
+// client disconnects.
+func (st *stream) run(ctx context.Context, updates <-chan struct{}, view func() game.View) {
+	ping := time.NewTicker(st.timeouts.Ping)
 	defer ping.Stop()
 	for {
+		event := ": ping\n\n"
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case <-ping.C:
-			if !send(": ping\n\n") {
-				return
-			}
-		case <-ch:
-			data, err := json.Marshal(room.View(c))
+		case <-updates:
+			data, err := json.Marshal(view())
 			if err != nil {
 				log.Printf("view: %v", err)
 				return
 			}
-			if !send("data: %s\n\n", data) {
-				return
-			}
+			event = "data: " + string(data) + "\n\n"
+		}
+		if !st.send(event) {
+			return
 		}
 	}
 }
@@ -403,7 +428,7 @@ func spa(static fs.FS) http.Handler {
 // ---- JSON ----
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		writeErr(w, http.StatusBadRequest, "Некорректный запрос")
 		return false
@@ -416,7 +441,9 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.WriteHeader(code)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(v)
+	if err := enc.Encode(v); err != nil {
+		log.Printf("json: ответ не отправлен: %v", err) // обычно клиент уже отключился
+	}
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
