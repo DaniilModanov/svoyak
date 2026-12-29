@@ -1,6 +1,7 @@
 package game
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -92,6 +93,9 @@ type Room struct {
 	ID       string
 	Name     string
 	password string
+	// mediaKey guards /media: it is only in the views sent to members, so
+	// knowing the room ID is not enough to download the pack. Never changes.
+	mediaKey string
 	cfg      Config
 	pack     *Pack
 
@@ -130,8 +134,9 @@ func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg Config) *Roo
 		name = "Своя игра"
 	}
 	return &Room{
-		ID:         randhex.String(4),
+		ID:         randhex.String(16),
 		Name:       name,
+		mediaKey:   randhex.String(16),
 		password:   password,
 		cfg:        cfg,
 		pack:       pack,
@@ -249,6 +254,11 @@ func (r *Room) infoLocked() RoomInfo {
 		Phase:       r.phase,
 		Online:      online,
 	}
+}
+
+// MediaKeyOK reports whether k is the room's media key.
+func (r *Room) MediaKeyOK(k string) bool {
+	return subtle.ConstantTimeCompare([]byte(k), []byte(r.mediaKey)) == 1
 }
 
 // Media читает медиафайл пакета по логическому пути (например, "Images/a.png").
@@ -420,7 +430,7 @@ func (r *Room) seatName(i int) string {
 }
 
 func (r *Room) mediaURL(p string) string {
-	return "/api/rooms/" + r.ID + "/media?p=" + url.QueryEscape(p)
+	return "/api/rooms/" + r.ID + "/media?p=" + url.QueryEscape(p) + "&k=" + r.mediaKey
 }
 
 func (r *Room) buildContent(items []siq.Item) []Content {

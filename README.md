@@ -82,7 +82,7 @@ game_examples/   пакеты для списка на главной
 | `POST /api/rooms/{id}/join`          | войти `{userName, password, role}` → `{roomId, token}`       |
 | `GET  /api/rooms/{id}/events?token=` | поток состояния (SSE, JSON `game.View`)                      |
 | `POST /api/rooms/{id}/action?token=` | действие `game.Action`                                       |
-| `GET  /api/rooms/{id}/media?p=`      | медиафайл из пакета (`Images/…`, `Audio/…`, `Video/…`)       |
+| `GET  /api/rooms/{id}/media?p=&k=`   | медиафайл из пакета (`Images/…`, `Audio/…`, `Video/…`); `k` — ключ комнаты, готовые ссылки приходят участникам в состоянии |
 
 Действия (`type`): `chat`, `seat`, `start`, `restart`, `pick`, `transfer`, `secretPrice`, `bid`, `openButtons`,
 `buzz`, `say`, `judge`, `skip`, `next`, `nextRound`, `writeAnswer`, `judgeWritten`, `removeTheme`, `stake`, `setScore`.
