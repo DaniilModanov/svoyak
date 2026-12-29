@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -18,7 +17,7 @@ func testPackBytes(t *testing.T) []byte {
 	t.Helper()
 	dir := t.TempDir()
 	writeTestPack(t, dir)
-	b, err := os.ReadFile(filepath.Join(dir, "test.siq"))
+	b, err := os.ReadFile(filepath.Join(dir, "test.siq")) //nolint:gosec // G304: путь во временной папке самого теста
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +25,7 @@ func testPackBytes(t *testing.T) []byte {
 }
 
 // uploadPack posts data as a .siq file and returns the status and response.
-func uploadPack(t *testing.T, base string, data []byte) (int, PackInfo) {
+func uploadPack(t *testing.T, base string, data []byte) (code int, info PackInfo) {
 	t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
@@ -34,31 +33,21 @@ func uploadPack(t *testing.T, base string, data []byte) (int, PackInfo) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fw.Write(data); err != nil {
+	if _, err = fw.Write(data); err != nil {
 		t.Fatal(err)
 	}
-	if err := mw.Close(); err != nil {
+	if err = mw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.Post(base+"/api/packs", mw.FormDataContentType(), &body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var info PackInfo
-	if resp.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return resp.StatusCode, info
+	code = send(t, http.MethodPost, base+"/api/packs", mw.FormDataContentType(), &body, &info)
+	return code, info
 }
 
-func createWith(t *testing.T, base, packID string) (int, joinResp) {
+// createWith tries to create a room on the pack and returns the status.
+func createWith(t *testing.T, base, packID string) int {
 	t.Helper()
-	var res joinResp
-	code := call(t, "POST", base+"/api/rooms", createReq{UserName: "Ведущий", PackID: packID, Role: game.RoleShowman}, &res)
-	return code, res
+	req := createReq{UserName: "Ведущий", PackID: packID, Role: game.RoleShowman}
+	return call(t, http.MethodPost, base+"/api/rooms", req, nil)
 }
 
 func uploadFiles(t *testing.T, s *Server) []string {
@@ -71,6 +60,7 @@ func uploadFiles(t *testing.T, s *Server) []string {
 }
 
 func TestUploadBelongsToOneRoom(t *testing.T) {
+	t.Parallel()
 	s, ts := newTestServer(t, Options{})
 	code, info := uploadPack(t, ts.URL, testPackBytes(t))
 	if code != http.StatusOK {
@@ -81,17 +71,17 @@ func TestUploadBelongsToOneRoom(t *testing.T) {
 	}
 
 	var list []PackInfo
-	call(t, "GET", ts.URL+"/api/packs", nil, &list)
+	call(t, http.MethodGet, ts.URL+"/api/packs", nil, &list)
 	for _, p := range list {
 		if p.ID == info.ID || p.Uploaded {
 			t.Fatalf("uploaded pack is in the shared list: %+v", list)
 		}
 	}
 
-	if code, _ := createWith(t, ts.URL, info.ID); code != http.StatusOK {
+	if code := createWith(t, ts.URL, info.ID); code != http.StatusOK {
 		t.Fatalf("create room with upload: %d", code)
 	}
-	if code, _ := createWith(t, ts.URL, info.ID); code != http.StatusBadRequest {
+	if code := createWith(t, ts.URL, info.ID); code != http.StatusBadRequest {
 		t.Fatalf("second room on the same upload: %d, want 400", code)
 	}
 	if n := len(uploadFiles(t, s)); n != 1 {
@@ -100,9 +90,10 @@ func TestUploadBelongsToOneRoom(t *testing.T) {
 }
 
 func TestClosedRoomFreesUpload(t *testing.T) {
+	t.Parallel()
 	s, ts := newTestServer(t, Options{RoomIdleTTL: time.Nanosecond})
 	_, info := uploadPack(t, ts.URL, testPackBytes(t))
-	if code, _ := createWith(t, ts.URL, info.ID); code != http.StatusOK {
+	if code := createWith(t, ts.URL, info.ID); code != http.StatusOK {
 		t.Fatalf("create: %d", code)
 	}
 	createRoom(t, ts.URL) // a room on a shared library pack
@@ -119,7 +110,7 @@ func TestClosedRoomFreesUpload(t *testing.T) {
 		t.Fatalf("%d rooms left after sweep", n)
 	}
 	// The library pack stays usable for new rooms.
-	if code, _ := createWith(t, ts.URL, libraryPackID(t, ts.URL)); code != http.StatusOK {
+	if code := createWith(t, ts.URL, libraryPackID(t, ts.URL)); code != http.StatusOK {
 		t.Fatalf("library pack broken after its room closed: %d", code)
 	}
 }
@@ -127,7 +118,7 @@ func TestClosedRoomFreesUpload(t *testing.T) {
 func libraryPackID(t *testing.T, base string) string {
 	t.Helper()
 	var list []PackInfo
-	call(t, "GET", base+"/api/packs", nil, &list)
+	call(t, http.MethodGet, base+"/api/packs", nil, &list)
 	if len(list) == 0 {
 		t.Fatal("no library packs")
 	}
@@ -135,6 +126,7 @@ func libraryPackID(t *testing.T, base string) string {
 }
 
 func TestUnusedUploadExpires(t *testing.T) {
+	t.Parallel()
 	s, ts := newTestServer(t, Options{UploadTTL: time.Minute})
 	_, info := uploadPack(t, ts.URL, testPackBytes(t))
 
@@ -146,12 +138,13 @@ func TestUnusedUploadExpires(t *testing.T) {
 	if files := uploadFiles(t, s); len(files) != 0 {
 		t.Fatalf("expired upload not deleted: %v", files)
 	}
-	if code, _ := createWith(t, ts.URL, info.ID); code != http.StatusBadRequest {
+	if code := createWith(t, ts.URL, info.ID); code != http.StatusBadRequest {
 		t.Fatalf("room on an expired upload: %d, want 400", code)
 	}
 }
 
 func TestUploadLimits(t *testing.T) {
+	t.Parallel()
 	pack := testPackBytes(t)
 
 	_, ts := newTestServer(t, Options{MaxUploads: 1})
@@ -172,11 +165,12 @@ func TestUploadLimits(t *testing.T) {
 }
 
 func TestStartupRemovesOldUploads(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	old := filepath.Join(dir, "u-0123.siq")
 	keep := filepath.Join(dir, "notes.txt")
 	for _, f := range []string{old, keep} {
-		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -4,11 +4,32 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"strings"
 )
+
+// contentName is the archive entry that describes the package.
+const contentName = "content.xml"
+
+var (
+	errNoContent = errors.New("siq: content.xml not found")
+	errNotMedia  = errors.New("siq: item is not a media reference")
+)
+
+// LimitError reports an archive that unpacks to more than Limits allow.
+type LimitError string
+
+func (e LimitError) Error() string { return string(e) }
+
+// MediaNotFoundError is the path of a media file missing from the archive.
+type MediaNotFoundError string
+
+func (e MediaNotFoundError) Error() string {
+	return fmt.Sprintf("siq: media %q not found in archive", string(e))
+}
 
 // Limits bound what an archive may unpack to. Sizes are the ones declared
 // in the zip directory; archive/zip refuses to read past a declared size, so
@@ -21,7 +42,9 @@ type Limits struct {
 
 // DefaultLimits fit real packs: content.xml is rarely over a megabyte, and
 // the biggest packs with video are a few hundred megabytes unpacked.
-var DefaultLimits = Limits{ContentXML: 16 << 20, File: 256 << 20, Total: 1 << 30}
+func DefaultLimits() Limits {
+	return Limits{ContentXML: 16 << 20, File: 256 << 20, Total: 1 << 30}
+}
 
 // Archive is an opened .siq file: parsed content plus access to media.
 type Archive struct {
@@ -38,10 +61,9 @@ func Open(path string) (*Archive, error) {
 	if err != nil {
 		return nil, fmt.Errorf("siq: open %s: %w", path, err)
 	}
-	a, err := newArchive(&rc.Reader, DefaultLimits)
+	a, err := newArchive(&rc.Reader, DefaultLimits())
 	if err != nil {
-		rc.Close()
-		return nil, err
+		return nil, errors.Join(err, rc.Close())
 	}
 	a.close = rc.Close
 	return a, nil
@@ -53,9 +75,10 @@ func Read(r io.ReaderAt, size int64) (*Archive, error) {
 	if err != nil {
 		return nil, fmt.Errorf("siq: %w", err)
 	}
-	return newArchive(zr, DefaultLimits)
+	return newArchive(zr, DefaultLimits())
 }
 
+// Close closes the underlying file, if Open opened one.
 func (a *Archive) Close() error {
 	if a.close != nil {
 		return a.close()
@@ -73,12 +96,12 @@ func newArchive(zr *zip.Reader, lim Limits) (*Archive, error) {
 		}
 		size := f.UncompressedSize64
 		if size > lim.File {
-			return nil, fmt.Errorf("siq: %s: %d bytes unpacked, limit %d", f.Name, size, lim.File)
+			return nil, LimitError(fmt.Sprintf("siq: %s: %d bytes unpacked, limit %d", f.Name, size, lim.File))
 		}
 		if total += size; total > lim.Total {
-			return nil, fmt.Errorf("siq: archive unpacks to over %d bytes", lim.Total)
+			return nil, LimitError(fmt.Sprintf("siq: archive unpacks to over %d bytes", lim.Total))
 		}
-		if f.Name == "content.xml" {
+		if f.Name == contentName {
 			content = f
 			continue
 		}
@@ -89,22 +112,31 @@ func newArchive(zr *zip.Reader, lim Limits) (*Archive, error) {
 		a.media[name] = f
 	}
 	if content == nil {
-		return nil, fmt.Errorf("siq: content.xml not found")
+		return nil, errNoContent
 	}
 	if content.UncompressedSize64 > lim.ContentXML {
-		return nil, fmt.Errorf("siq: content.xml: %d bytes, limit %d", content.UncompressedSize64, lim.ContentXML)
+		return nil, LimitError(fmt.Sprintf("siq: content.xml: %d bytes, limit %d",
+			content.UncompressedSize64, lim.ContentXML))
 	}
-	rc, err := content.Open()
-	if err != nil {
-		return nil, fmt.Errorf("siq: content.xml: %w", err)
-	}
-	defer rc.Close()
-	pkg, err := Parse(rc)
+	pkg, err := parseEntry(content)
 	if err != nil {
 		return nil, err
 	}
 	a.Package = pkg
 	return a, nil
+}
+
+func parseEntry(content *zip.File) (*Package, error) {
+	rc, err := content.Open()
+	if err != nil {
+		return nil, fmt.Errorf("siq: content.xml: %w", err)
+	}
+	pkg, err := Parse(rc)
+	err = errors.Join(err, rc.Close())
+	if err != nil {
+		return nil, err
+	}
+	return pkg, nil
 }
 
 // Parse decodes content.xml.
@@ -156,13 +188,17 @@ func (a *Archive) Media(path string) (*zip.File, bool) {
 func (a *Archive) OpenMedia(it Item) (io.ReadCloser, error) {
 	p := it.MediaPath()
 	if p == "" {
-		return nil, fmt.Errorf("siq: item is not a media reference")
+		return nil, errNotMedia
 	}
 	f, ok := a.media[p]
 	if !ok {
-		return nil, fmt.Errorf("siq: media %q not found in archive", p)
+		return nil, MediaNotFoundError(p)
 	}
-	return f.Open()
+	rc, err := f.Open()
+	if err != nil {
+		return nil, fmt.Errorf("siq: open media %q: %w", p, err)
+	}
+	return rc, nil
 }
 
 // MissingMedia lists media references (and logo) absent from the archive.
@@ -176,7 +212,7 @@ func (a *Archive) MissingMedia() []string {
 		}
 	}
 	check(a.Package.LogoPath())
-	a.Package.Walk(func(r *Round, t *Theme, q *Question, it *Item) {
+	a.Package.Walk(func(_ *Round, _ *Theme, _ *Question, it *Item) {
 		check(it.MediaPath())
 	})
 	return missing

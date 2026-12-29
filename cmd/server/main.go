@@ -6,8 +6,8 @@
 package main
 
 import (
+	"context"
 	"flag"
-	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -25,7 +25,7 @@ func main() {
 	uploads := flag.String("uploads", filepath.Join(os.TempDir(), "svoyak-uploads"), "папка для загруженных пакетов")
 	flag.Parse()
 
-	var static fs.FS = web.Static()
+	static := web.Static()
 	if *webDir != "" {
 		static = os.DirFS(*webDir)
 	}
@@ -40,7 +40,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	ln, err := net.Listen("tcp", *addr)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", *addr)
 	if err != nil {
 		log.Fatal(err)
 	}

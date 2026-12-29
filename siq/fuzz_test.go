@@ -3,7 +3,9 @@ package siq
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"testing"
 )
@@ -26,38 +28,39 @@ const minimalXML = `<?xml version="1.0" encoding="utf-8"?>
 </params><right><answer>нет</answer></right></question>
 </questions></theme></themes></round>
 <round name="Финал" type="final"><themes><theme name="f"><questions>
-<question price="0"><params><param name="question"><item>?</item></param></params><right><answer>!</answer></right></question>
+<question price="0"><params><param name="question"><item>?</item></param></params>
+<right><answer>!</answer></right></question>
 </questions></theme></themes></round>
 </rounds></package>`
 
 // exampleContent returns content.xml of every package in game_examples.
 func exampleContent(tb testing.TB) [][]byte {
 	tb.Helper()
-	files, _ := filepath.Glob("../game_examples/*.siq")
-	var out [][]byte
+	files := examplePacks(tb)
+	out := make([][]byte, 0, len(files))
 	for _, f := range files {
 		zr, err := zip.OpenReader(f)
 		if err != nil {
 			tb.Fatalf("%s: %v", f, err)
 		}
-		for _, zf := range zr.File {
-			if zf.Name != "content.xml" {
-				continue
-			}
-			rc, err := zf.Open()
-			if err != nil {
-				tb.Fatal(err)
-			}
-			data, err := io.ReadAll(rc)
-			rc.Close()
-			if err != nil {
-				tb.Fatal(err)
-			}
-			out = append(out, data)
+		data, err := fs.ReadFile(zr, contentName)
+		err = errors.Join(err, zr.Close())
+		if err != nil {
+			tb.Fatalf("%s: %v", f, err)
 		}
-		zr.Close()
+		out = append(out, data)
 	}
 	return out
+}
+
+// examplePacks lists the packages in game_examples (none on a fresh clone).
+func examplePacks(tb testing.TB) []string {
+	tb.Helper()
+	files, err := filepath.Glob("../game_examples/*.siq")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return files
 }
 
 // buildZip packs content.xml and a couple of media files into a .siq.
@@ -66,7 +69,7 @@ func buildZip(tb testing.TB, content []byte) []byte {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for name, data := range map[string][]byte{
-		"content.xml":                   content,
+		contentName:                     content,
 		"Images/a.png":                  []byte("\x89PNG"),
 		"Audio/b.mp3":                   []byte("ID3"),
 		"Images/%D0%BA%D0%BE%D1%82.png": []byte("кот"),
@@ -75,7 +78,9 @@ func buildZip(tb testing.TB, content []byte) []byte {
 		if err != nil {
 			tb.Fatal(err)
 		}
-		w.Write(data)
+		if _, err := w.Write(data); err != nil {
+			tb.Fatal(err)
+		}
 	}
 	if err := zw.Close(); err != nil {
 		tb.Fatal(err)
@@ -84,8 +89,11 @@ func buildZip(tb testing.TB, content []byte) []byte {
 }
 
 // exercise calls every accessor that game and server use on a parsed package.
-func exercise(p *Package) {
-	_ = p.Validate()
+func exercise(t *testing.T, p *Package) {
+	t.Helper()
+	if err := p.Validate(); err != nil && err.Error() == "" {
+		t.Error("validation error without a message")
+	}
 	_ = p.LogoPath()
 	for ri := range p.Rounds {
 		rd := &p.Rounds[ri]
@@ -117,11 +125,12 @@ func FuzzParse(f *testing.F) {
 		f.Add(c)
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
+		t.Parallel()
 		p, err := Parse(bytes.NewReader(data))
 		if err != nil {
 			return
 		}
-		exercise(p)
+		exercise(t, p)
 	})
 }
 
@@ -133,20 +142,28 @@ func FuzzRead(f *testing.F) {
 		f.Add(buildZip(f, c))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
+		t.Parallel()
 		a, err := Read(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
 			return
 		}
-		defer a.Close()
-		exercise(a.Package)
+		exercise(t, a.Package)
 		_ = a.MissingMedia()
 		a.Package.Walk(func(_ *Round, _ *Theme, _ *Question, it *Item) {
 			rc, err := a.OpenMedia(*it)
 			if err != nil {
 				return
 			}
-			io.Copy(io.Discard, io.LimitReader(rc, 1<<20))
-			rc.Close()
+			// A corrupt entry fails to read; it just must not panic.
+			if _, err := io.Copy(io.Discard, io.LimitReader(rc, 1<<20)); err != nil {
+				t.Logf("read media: %v", err)
+			}
+			if err := rc.Close(); err != nil {
+				t.Logf("close media: %v", err)
+			}
 		})
+		if err := a.Close(); err != nil {
+			t.Fatal(err)
+		}
 	})
 }

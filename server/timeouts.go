@@ -40,8 +40,14 @@ func DefaultTimeouts() Timeouts {
 func (t Timeouts) withDefaults() Timeouts {
 	d := DefaultTimeouts()
 	for _, f := range []struct{ v, def *time.Duration }{
-		{&t.ReadHeader, &d.ReadHeader}, {&t.Read, &d.Read}, {&t.Write, &d.Write}, {&t.Idle, &d.Idle},
-		{&t.Upload, &d.Upload}, {&t.Media, &d.Media}, {&t.StreamWrite, &d.StreamWrite}, {&t.Ping, &d.Ping},
+		{&t.ReadHeader, &d.ReadHeader},
+		{&t.Read, &d.Read},
+		{&t.Write, &d.Write},
+		{&t.Idle, &d.Idle},
+		{&t.Upload, &d.Upload},
+		{&t.Media, &d.Media},
+		{&t.StreamWrite, &d.StreamWrite},
+		{&t.Ping, &d.Ping},
 	} {
 		if *f.v <= 0 {
 			*f.v = *f.def

@@ -1,7 +1,6 @@
 package siq
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -9,9 +8,19 @@ import (
 // maxProblems caps how many problems Validate reports in one error.
 const maxProblems = 5
 
-var knownQuestionTypes = map[string]bool{
-	QSimple: true, QSecret: true, QSecretPublicPrice: true, QSecretNoQuestion: true,
-	QStake: true, QStakeAll: true, QNoRisk: true, QForAll: true, QForYourself: true,
+// ValidationError lists, in Russian, why a package cannot be played.
+type ValidationError string
+
+func (e ValidationError) Error() string { return "пакет некорректен:\n" + string(e) }
+
+func knownQuestionType(kind string) bool {
+	switch kind {
+	case QSimple, QSecret, QSecretPublicPrice, QSecretNoQuestion,
+		QStake, QStakeAll, QNoRisk, QForAll, QForYourself:
+		return true
+	default:
+		return false
+	}
 }
 
 // Validate checks that the package can be played: it has rounds, every round
@@ -63,12 +72,12 @@ func (p *Package) Validate() error {
 		more = fmt.Sprintf("\n…и ещё %d", len(problems)-maxProblems)
 		problems = problems[:maxProblems]
 	}
-	return errors.New("пакет некорректен:\n" + strings.Join(problems, "\n") + more)
+	return ValidationError(strings.Join(problems, "\n") + more)
 }
 
 func validateQuestion(q *Question, name string, add func(string, ...any)) {
 	kind := q.Kind()
-	if !knownQuestionTypes[kind] {
+	if !knownQuestionType(kind) {
 		add("%s: неизвестный тип вопроса %q", name, q.Type)
 		return
 	}

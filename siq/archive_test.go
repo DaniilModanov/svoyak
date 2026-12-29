@@ -6,6 +6,7 @@ import (
 )
 
 func TestParseNormalizesNumberSet(t *testing.T) {
+	t.Parallel()
 	const xml = `<?xml version="1.0" encoding="utf-8"?>
 <package name="p" version="5">
   <rounds><round name="r"><themes><theme name="t"><questions>

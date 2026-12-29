@@ -1,5 +1,6 @@
 # Те же проверки, что и локально: `make check` (формат, go mod tidy, go vet,
-# тесты под -race) и сборка всех пакетов.
+# golangci-lint, govulncheck, тесты под -race) и сборка всех пакетов.
+# Версии линтеров закреплены в Makefile.
 name: CI
 
 on:
@@ -21,11 +22,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # go.sum нет: у проекта нет внешних модулей.
-          cache-dependency-path: go.mod
+          # go.sum нет: у проекта нет внешних модулей. Makefile задаёт версии
+          # линтеров, их сборка тоже попадает в кэш.
+          cache-dependency-path: |
+            go.mod
+            Makefile
       - name: Build
         run: go build ./...
-      - name: Lint (gofmt, go mod tidy, go vet)
+      - name: Lint (gofumpt, go mod tidy, go vet, golangci-lint)
         run: make lint
+      - name: Vulnerabilities (govulncheck)
+        run: make vuln
       - name: Test (-race)
         run: make test

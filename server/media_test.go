@@ -25,6 +25,7 @@ func memberLogoURL(t *testing.T, s *Server, room joinResp) string {
 }
 
 func TestMediaNeedsRoomKey(t *testing.T) {
+	t.Parallel()
 	s, ts := newTestServer(t, Options{})
 	room := createRoom(t, ts.URL)
 	if len(room.RoomID) != 32 {
@@ -48,13 +49,8 @@ func TestMediaNeedsRoomKey(t *testing.T) {
 		{noKey, http.StatusForbidden},
 		{wrongKey, http.StatusForbidden},
 	} {
-		resp, err := http.Get(ts.URL + c.target)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != c.want {
-			t.Errorf("GET %s: status %d, want %d", c.target, resp.StatusCode, c.want)
+		if code, _ := fetch(t, ts.URL+c.target); code != c.want {
+			t.Errorf("GET %s: status %d, want %d", c.target, code, c.want)
 		}
 	}
 }

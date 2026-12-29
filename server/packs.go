@@ -1,7 +1,7 @@
 package server
 
 import (
-	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -9,7 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +48,19 @@ type upload struct {
 // uploaded packs.
 var ErrTooManyUploads = errors.New("Сервер перегружен загрузками, попробуйте позже")
 
+// Тексты ошибок показываются пользователю как есть.
+var (
+	errPackNotFound = errors.New("Пакет не найден")
+	errPackBroken   = errors.New("Пакет не открывается")
+	errPackInvalid  = errors.New("Не удалось прочитать пакет")
+)
+
+const (
+	uploadDirPerm = 0o750
+	uploadIDBytes = 16 // 128 бит: по ID загрузку можно взять в комнату
+	hashIDBytes   = 5
+)
+
 // PackStore хранит пакеты из папки (game_examples) и загруженные пользователями.
 type PackStore struct {
 	dir       string
@@ -65,8 +78,8 @@ type PackStore struct {
 // NewPackStore opens the store. Uploads left over from a previous run are
 // deleted: no room can own them any more.
 func NewPackStore(dir, uploadDir string, maxLive int) (*PackStore, error) {
-	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
-		return nil, err
+	if err := os.MkdirAll(uploadDir, uploadDirPerm); err != nil {
+		return nil, fmt.Errorf("папка загрузок: %w", err)
 	}
 	if old, err := filepath.Glob(filepath.Join(uploadDir, "u-*.siq")); err == nil {
 		for _, f := range old {
@@ -102,7 +115,7 @@ func (ps *PackStore) List() []PackInfo {
 	for _, e := range ps.byID {
 		out = append(out, e.info)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	slices.SortFunc(out, func(a, b PackInfo) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
@@ -125,10 +138,10 @@ func (ps *PackStore) Take(id string) (*game.Pack, error) {
 		ps.mu.Unlock()
 	}
 	if !ok {
-		return nil, errors.New("Пакет не найден")
+		return nil, errPackNotFound
 	}
 	if e.pack == nil {
-		return nil, fmt.Errorf("Пакет не открывается: %s", e.info.Error)
+		return nil, fmt.Errorf("%w: %s", errPackBroken, e.info.Error)
 	}
 	return e.pack, nil
 }
@@ -165,9 +178,7 @@ func discard(p *game.Pack, path string) {
 	if err := p.Archive.Close(); err != nil {
 		log.Printf("пакеты: закрытие %s: %v", path, err)
 	}
-	if err := os.Remove(path); err != nil {
-		log.Printf("пакеты: удаление %s: %v", path, err)
-	}
+	removeFile(path)
 }
 
 // Add сохраняет загруженный .siq во временную папку и открывает его.
@@ -184,22 +195,15 @@ func (ps *PackStore) Add(r io.Reader, filename string) (PackInfo, error) {
 		ps.writing--
 		ps.mu.Unlock()
 	}()
-	id := "u-" + randhex.String(16)
+	id := "u-" + randhex.String(uploadIDBytes)
 	path := filepath.Join(ps.uploadDir, id+".siq")
-	f, err := os.Create(path)
-	if err != nil {
+	if err := saveFile(path, r); err != nil {
 		return PackInfo{}, err
 	}
-	if _, err := io.Copy(f, r); err != nil {
-		f.Close()
-		os.Remove(path)
-		return PackInfo{}, err
-	}
-	f.Close()
 	e := openEntry(id, path, filepath.Base(filename), true)
 	if e.pack == nil {
-		os.Remove(path)
-		return PackInfo{}, fmt.Errorf("Не удалось прочитать пакет: %s", e.info.Error)
+		removeFile(path)
+		return PackInfo{}, fmt.Errorf("%w: %s", errPackInvalid, e.info.Error)
 	}
 	ps.mu.Lock()
 	ps.pending[id] = &upload{entry: e, path: path, created: time.Now()}
@@ -207,8 +211,30 @@ func (ps *PackStore) Add(r io.Reader, filename string) (PackInfo, error) {
 	return e.info, nil
 }
 
+// saveFile writes r to a new file and leaves nothing behind on failure.
+func saveFile(path string, r io.Reader) error {
+	f, err := os.Create(path) //nolint:gosec // G304: путь собран сервером из папки загрузок и случайного ID
+	if err != nil {
+		return fmt.Errorf("создать файл: %w", err)
+	}
+	_, err = io.Copy(f, r)
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		removeFile(path)
+		return fmt.Errorf("сохранить файл: %w", err)
+	}
+	return nil
+}
+
+func removeFile(path string) {
+	if err := os.Remove(path); err != nil {
+		log.Printf("пакеты: удаление %s: %v", path, err)
+	}
+}
+
 func openEntry(id, path, file string, uploaded bool) *packEntry {
-	e := &packEntry{info: PackInfo{ID: id, File: file, Name: strings.TrimSuffix(file, filepath.Ext(file)), Uploaded: uploaded}}
+	name := strings.TrimSuffix(file, filepath.Ext(file))
+	e := &packEntry{info: PackInfo{ID: id, File: file, Name: name, Uploaded: uploaded}}
 	a, err := siq.Open(path)
 	if err != nil {
 		e.info.Error = err.Error()
@@ -216,8 +242,7 @@ func openEntry(id, path, file string, uploaded bool) *packEntry {
 	}
 	p := a.Package
 	if err := p.Validate(); err != nil {
-		a.Close()
-		e.info.Error = err.Error()
+		e.info.Error = errors.Join(err, a.Close()).Error()
 		return e
 	}
 	if strings.TrimSpace(p.Name) != "" {
@@ -233,10 +258,10 @@ func openEntry(id, path, file string, uploaded bool) *packEntry {
 	return e
 }
 
-// shortHash derives a stable pack ID from a file name. SHA-1 is fine here:
+// shortHash derives a stable pack ID from a file name. A few bytes are enough:
 // the ID only has to be stable and unlikely to collide by accident, it is not
 // a security boundary (anyone can see pack IDs in the list).
 func shortHash(s string) string {
-	h := sha1.Sum([]byte(s))
-	return hex.EncodeToString(h[:5])
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:hashIDBytes])
 }

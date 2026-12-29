@@ -17,10 +17,35 @@ import (
 	"svoyak/siq"
 )
 
+// Ошибки входа в комнату. Тексты показываются пользователю как есть.
 var (
 	ErrPassword = errors.New("Неверный пароль")
 	ErrName     = errors.New("Введите имя")
 )
+
+const (
+	maxRoomPlayers = 12
+	maxRoomNameLen = 60  // символов
+	maxUserNameLen = 32  // символов
+	maxFeedLen     = 200 // записей ленты, более старые отбрасываются
+
+	secretBytes   = 16 // 128 бит: ID комнаты, ключ медиа, токен участника
+	clientIDBytes = 8  // ID участника виден всем, секретом не служит
+)
+
+// Проверка письменного ответа (seat.verdict, SeatView.Verdict).
+const (
+	verdictWrong = -1
+	verdictNone  = 0
+	verdictRight = 1
+)
+
+// mediaNotFoundError — путь файла, которого нет в пакете.
+type mediaNotFoundError string
+
+func (e mediaNotFoundError) Error() string {
+	return fmt.Sprintf("файл %q не найден в пакете", string(e))
+}
 
 // Client — участник комнаты (ведущий, игрок или зритель).
 type Client struct {
@@ -122,21 +147,17 @@ type Room struct {
 	lastActive  time.Time
 }
 
+// NewRoom создаёт комнату в лобби. Число мест приводится к допустимому.
 func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg Config) *Room {
-	if maxPlayers < 1 {
-		maxPlayers = 1
-	}
-	if maxPlayers > 12 {
-		maxPlayers = 12
-	}
-	name = clip(strings.TrimSpace(name), 60)
+	maxPlayers = min(max(maxPlayers, 1), maxRoomPlayers)
+	name = clip(strings.TrimSpace(name), maxRoomNameLen)
 	if name == "" {
 		name = "Своя игра"
 	}
 	return &Room{
-		ID:         randhex.String(16),
+		ID:         randhex.String(secretBytes),
 		Name:       name,
-		mediaKey:   randhex.String(16),
+		mediaKey:   randhex.String(secretBytes),
 		password:   password,
 		cfg:        cfg,
 		pack:       pack,
@@ -157,12 +178,17 @@ func (r *Room) Join(name string, role Role, password string) (*Client, error) {
 	if r.password != "" && password != r.password {
 		return nil, ErrPassword
 	}
-	name = clip(strings.Join(strings.Fields(name), " "), 32)
+	name = clip(strings.Join(strings.Fields(name), " "), maxUserNameLen)
 	if name == "" {
 		return nil, ErrName
 	}
 	name = r.uniqueName(name)
-	c := &Client{ID: randhex.String(8), Token: randhex.String(16), Name: name, subs: map[chan struct{}]struct{}{}}
+	c := &Client{
+		ID:    randhex.String(clientIDBytes),
+		Token: randhex.String(secretBytes),
+		Name:  name,
+		subs:  map[chan struct{}]struct{}{},
+	}
 	r.clients[c.ID] = c
 	r.byToken[c.Token] = c
 	if r.hostID == "" {
@@ -177,13 +203,15 @@ func (r *Room) Join(name string, role Role, password string) (*Client, error) {
 		if i := r.freeSeat(); i >= 0 {
 			r.seats[i] = seat{clientID: c.ID, name: c.Name}
 		}
+	case RoleViewer: // неизвестная роль — тоже зритель
 	}
-	r.system("%s входит в комнату как %s", c.Name, r.roleLabel(c))
+	r.systemf("%s входит в комнату как %s", c.Name, r.roleLabel(c))
 	r.lastActive = time.Now()
 	r.notify()
 	return c, nil
 }
 
+// ClientByToken возвращает участника с этим токеном или nil.
 func (r *Room) ClientByToken(token string) *Client {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -191,7 +219,7 @@ func (r *Room) ClientByToken(token string) *Client {
 }
 
 // Subscribe подписывает соединение клиента на изменения состояния.
-func (r *Room) Subscribe(c *Client) (<-chan struct{}, func()) {
+func (r *Room) Subscribe(c *Client) (updates <-chan struct{}, unsubscribe func()) {
 	ch := make(chan struct{}, 1)
 	r.mu.Lock()
 	c.subs[ch] = struct{}{}
@@ -231,13 +259,40 @@ func (r *Room) Close() {
 	r.mu.Unlock()
 }
 
+// CheckPassword сообщает, подходит ли пароль к комнате.
 func (r *Room) CheckPassword(p string) bool { return r.password == "" || r.password == p }
 
+// Info возвращает сведения для списка комнат.
 func (r *Room) Info() RoomInfo {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.infoLocked()
 }
+
+// MediaKeyOK reports whether k is the room's media key.
+func (r *Room) MediaKeyOK(k string) bool {
+	return subtle.ConstantTimeCompare([]byte(k), []byte(r.mediaKey)) == 1
+}
+
+// Media читает медиафайл пакета по логическому пути (например, "Images/a.png").
+func (r *Room) Media(p string) ([]byte, error) {
+	f, ok := r.pack.Archive.Media(p)
+	if !ok {
+		return nil, mediaNotFoundError(p)
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil, fmt.Errorf("файл %q: %w", p, err)
+	}
+	data, err := io.ReadAll(rc)
+	err = errors.Join(err, rc.Close())
+	if err != nil {
+		return nil, fmt.Errorf("файл %q: %w", p, err)
+	}
+	return data, nil
+}
+
+// ---- вспомогательное ----
 
 func (r *Room) infoLocked() RoomInfo {
 	online := 0
@@ -259,27 +314,6 @@ func (r *Room) infoLocked() RoomInfo {
 	}
 }
 
-// MediaKeyOK reports whether k is the room's media key.
-func (r *Room) MediaKeyOK(k string) bool {
-	return subtle.ConstantTimeCompare([]byte(k), []byte(r.mediaKey)) == 1
-}
-
-// Media читает медиафайл пакета по логическому пути (например, "Images/a.png").
-func (r *Room) Media(p string) ([]byte, error) {
-	f, ok := r.pack.Archive.Media(p)
-	if !ok {
-		return nil, fmt.Errorf("файл %q не найден в пакете", p)
-	}
-	rc, err := f.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close()
-	return io.ReadAll(rc)
-}
-
-// ---- вспомогательное ----
-
 func (r *Room) notify() {
 	for _, c := range r.clients {
 		for ch := range c.subs {
@@ -291,15 +325,15 @@ func (r *Room) notify() {
 	}
 }
 
-func (r *Room) system(format string, args ...any) {
+func (r *Room) systemf(format string, args ...any) {
 	r.pushFeed(FeedEntry{Kind: "system", Text: fmt.Sprintf(format, args...)})
 }
 
 func (r *Room) pushFeed(e FeedEntry) {
 	e.Time = time.Now().UnixMilli()
 	r.feed = append(r.feed, e)
-	if len(r.feed) > 200 {
-		r.feed = r.feed[len(r.feed)-200:]
+	if len(r.feed) > maxFeedLen {
+		r.feed = r.feed[len(r.feed)-maxFeedLen:]
 	}
 }
 
@@ -312,7 +346,11 @@ func (r *Room) setTimer(d time.Duration, fn func()) {
 	r.timer = time.AfterFunc(d, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		defer r.recoverPanic()
+		defer func() {
+			if v := recover(); v != nil {
+				r.timerPanicked(v)
+			}
+		}()
 		if r.gen != gen {
 			return
 		}
@@ -323,21 +361,18 @@ func (r *Room) setTimer(d time.Duration, fn func()) {
 	})
 }
 
-// recoverPanic stops a panic in a timer goroutine from killing the whole
-// server: the error is logged with a stack, the room is ended and players are
-// notified. It must be deferred while r.mu is held.
-func (r *Room) recoverPanic() {
-	v := recover()
-	if v == nil {
-		return
-	}
+// timerPanicked handles a panic recovered in a timer goroutine, which would
+// otherwise kill the whole server: the error is logged with a stack, the room
+// is ended and players are notified. It must be called while r.mu is held,
+// from the deferred function, so that the stack still shows the panic.
+func (r *Room) timerPanicked(v any) {
 	log.Printf("комната %s: паника в таймере: %v\n%s", r.ID, v, debug.Stack())
 	defer func() {
 		if v := recover(); v != nil {
 			log.Printf("комната %s: паника при остановке игры: %v", r.ID, v)
 		}
 	}()
-	r.system("Внутренняя ошибка сервера — игра остановлена")
+	r.systemf("Внутренняя ошибка сервера — игра остановлена")
 	r.gameOver()
 	r.notify()
 }
@@ -416,6 +451,7 @@ func (r *Room) roleLabel(c *Client) string {
 		return "ведущий"
 	case RolePlayer:
 		return "игрок"
+	case RoleViewer:
 	}
 	return "зритель"
 }
@@ -437,7 +473,7 @@ func (r *Room) mediaURL(p string) string {
 }
 
 func (r *Room) buildContent(items []siq.Item) []Content {
-	var out []Content
+	out := make([]Content, 0, len(items))
 	for _, it := range items {
 		c := Content{Kind: it.Kind(), Placement: it.Placement}
 		v := strings.TrimSpace(it.Value)

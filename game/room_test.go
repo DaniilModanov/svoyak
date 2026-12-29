@@ -8,11 +8,12 @@ import (
 )
 
 func testRoom(rounds ...siq.Round) *Room {
-	pack := &Pack{ID: "test", Archive: &siq.Archive{Package: &siq.Package{Name: "test", Rounds: rounds}}}
-	return NewRoom("test", "", pack, 3, DefaultConfig())
+	pkg := &siq.Package{Name: "test", Rounds: rounds}
+	return NewRoom(pkg.Name, "", &Pack{ID: pkg.Name, Archive: &siq.Archive{Package: pkg}}, 3, DefaultConfig())
 }
 
 func TestTimerPanicDoesNotCrash(t *testing.T) {
+	t.Parallel()
 	r := testRoom()
 	fired := make(chan struct{})
 
@@ -42,6 +43,7 @@ func TestTimerPanicDoesNotCrash(t *testing.T) {
 }
 
 func TestStartFinalQuestionWithoutQuestions(t *testing.T) {
+	t.Parallel()
 	r := testRoom(siq.Round{Name: "Финал", Type: siq.RoundFinal, Themes: []siq.Theme{{Name: "пустая"}}})
 	r.mu.Lock()
 	defer r.mu.Unlock()
