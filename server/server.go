@@ -28,6 +28,7 @@ type Options struct {
 	Game        game.Config   // тайминги
 	MaxUpload   int64         // предел размера загрузки, байт
 	RoomIdleTTL time.Duration // через сколько удалять пустую комнату
+	Timeouts    Timeouts      // таймауты HTTP; нулевые поля — из DefaultTimeouts
 }
 
 type Server struct {
@@ -46,6 +47,7 @@ func New(opt Options) (*Server, error) {
 	if opt.RoomIdleTTL == 0 {
 		opt.RoomIdleTTL = 30 * time.Minute
 	}
+	opt.Timeouts = opt.Timeouts.withDefaults()
 	ps, err := NewPackStore(opt.PacksDir, opt.UploadDir)
 	if err != nil {
 		return nil, err
@@ -78,6 +80,16 @@ func (s *Server) handlePacks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	// A pack may be hundreds of megabytes. Both deadlines need widening:
+	// WriteTimeout counts from the end of the headers, so a long body read
+	// would otherwise leave no time to send the response.
+	until := time.Now().Add(s.opt.Timeouts.Upload)
+	if err := setReadDeadline(w, until); err != nil {
+		log.Printf("upload: read deadline: %v", err)
+	}
+	if err := setWriteDeadline(w, until.Add(s.opt.Timeouts.Write)); err != nil {
+		log.Printf("upload: write deadline: %v", err)
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, s.opt.MaxUpload)
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -219,25 +231,53 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no")
 
+	// The stream outlives WriteTimeout: keep the write deadline one heartbeat
+	// plus StreamWrite ahead. A healthy client gets a ping before it expires,
+	// a stalled one is cut off. (An expired ReadTimeout does not end the
+	// stream; a disconnect is noticed at the next write at the latest.)
+	t := s.opt.Timeouts
+	extend := func() bool {
+		if err := setWriteDeadline(w, time.Now().Add(t.Ping+t.StreamWrite)); err != nil {
+			log.Printf("events: write deadline: %v", err)
+			return false
+		}
+		return true
+	}
+	send := func(format string, args ...any) bool {
+		if !extend() {
+			return false
+		}
+		if _, err := fmt.Fprintf(w, format, args...); err != nil {
+			return false // client gone or too slow
+		}
+		flusher.Flush()
+		return true
+	}
+	if !extend() {
+		return
+	}
+
 	ch, unsubscribe := room.Subscribe(c)
 	defer unsubscribe()
-	ping := time.NewTicker(20 * time.Second)
+	ping := time.NewTicker(t.Ping)
 	defer ping.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case <-ping.C:
-			fmt.Fprint(w, ": ping\n\n")
-			flusher.Flush()
+			if !send(": ping\n\n") {
+				return
+			}
 		case <-ch:
 			data, err := json.Marshal(room.View(c))
 			if err != nil {
 				log.Printf("view: %v", err)
 				return
 			}
-			fmt.Fprintf(w, "data: %s\n\n", data)
-			flusher.Flush()
+			if !send("data: %s\n\n", data) {
+				return
+			}
 		}
 	}
 }
@@ -273,6 +313,10 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
+	}
+	// Video over a slow link may take minutes: give it more than WriteTimeout.
+	if err := setWriteDeadline(w, time.Now().Add(s.opt.Timeouts.Media)); err != nil {
+		log.Printf("media: write deadline: %v", err)
 	}
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	http.ServeContent(w, r, path.Base(p), time.Time{}, bytes.NewReader(data))
