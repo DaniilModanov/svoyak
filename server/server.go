@@ -35,6 +35,8 @@ type Server struct {
 	opt   Options
 	packs *PackStore
 	mux   *http.ServeMux
+	// handler is mux wrapped in headers common to all responses.
+	handler http.Handler
 
 	mu    sync.RWMutex
 	rooms map[string]*game.Room
@@ -60,11 +62,12 @@ func New(opt Options) (*Server, error) {
 	}
 	s := &Server{opt: opt, packs: ps, mux: http.NewServeMux(), rooms: map[string]*game.Room{}}
 	s.routes()
+	s.handler = withSecurityHeaders(s.mux)
 	go s.janitor()
 	return s, nil
 }
 
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/packs", s.handlePacks)
@@ -75,8 +78,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/rooms/{id}/join", s.handleJoin)
 	s.mux.HandleFunc("GET /api/rooms/{id}/events", s.handleEvents)
 	s.mux.HandleFunc("POST /api/rooms/{id}/action", s.handleAction)
-	s.mux.HandleFunc("GET /api/rooms/{id}/media", s.handleMedia)
-	s.mux.Handle("/", spa(s.opt.Static))
+	s.mux.Handle("GET /api/rooms/{id}/media", withCSP(mediaCSP, http.HandlerFunc(s.handleMedia)))
+	s.mux.Handle("/", withCSP(appCSP, spa(s.opt.Static)))
 }
 
 // ---- пакеты ----
