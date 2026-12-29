@@ -67,6 +67,13 @@ type Server struct {
 	// in the map, so that simultaneous requests cannot slip past them.
 	creating sync.Mutex
 
+	// stopping is closed when the server begins to shut down: event streams and
+	// the janitor end. See shutdown.go.
+	stopping    chan struct{}
+	stop        func() // closes stopping, once
+	janitorDone chan struct{}
+	requests    *inflight
+
 	mu     sync.RWMutex
 	rooms  map[string]*game.Room
 	owners map[string]clientAddr // room ID → where it was created from
@@ -108,13 +115,22 @@ func New(opt Options) (*Server, error) {
 		rooms:     map[string]*game.Room{},
 		owners:    map[string]clientAddr{},
 	}
+	s.stopping, s.janitorDone, s.requests = make(chan struct{}), make(chan struct{}), newInflight()
+	s.stop = sync.OnceFunc(func() { close(s.stopping) })
 	s.routes()
 	s.handler = withSecurityHeaders(s.mux)
 	go s.janitor()
 	return s, nil
 }
 
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.requests.enter() {
+		writeErr(w, http.StatusServiceUnavailable, "Сервер остановлен")
+		return
+	}
+	defer s.requests.leave()
+	s.handler.ServeHTTP(w, r)
+}
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/packs", s.handlePacks)
@@ -407,7 +423,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no")
 
-	st := &stream{w: w, flusher: flusher, timeouts: s.opt.Timeouts}
+	st := &stream{w: w, flusher: flusher, timeouts: s.opt.Timeouts, stopping: s.stopping}
 	if !st.extend() {
 		return
 	}
@@ -421,7 +437,12 @@ type stream struct {
 	w        http.ResponseWriter
 	flusher  http.Flusher
 	timeouts Timeouts
+	stopping <-chan struct{} // closed when the server shuts down
 }
+
+// stopEvent tells the client that the server has stopped, as opposed to a
+// broken connection. An event without data would not reach the page.
+const stopEvent = "event: stop\ndata: {}\n\n"
 
 // extend moves the write deadline for the next event. The stream outlives
 // WriteTimeout: the deadline is kept one heartbeat plus StreamWrite ahead. A
@@ -449,7 +470,7 @@ func (st *stream) send(event string) bool {
 }
 
 // run sends the view after every update, and heartbeats in between, until the
-// client disconnects.
+// client disconnects or the server stops.
 func (st *stream) run(ctx context.Context, updates <-chan struct{}, view func() game.View) {
 	ping := time.NewTicker(st.timeouts.Ping)
 	defer ping.Stop()
@@ -457,6 +478,9 @@ func (st *stream) run(ctx context.Context, updates <-chan struct{}, view func() 
 		event := ": ping\n\n"
 		select {
 		case <-ctx.Done():
+			return
+		case <-st.stopping:
+			st.send(stopEvent)
 			return
 		case <-ping.C:
 		case <-updates:
@@ -576,8 +600,16 @@ func (s *Server) room(w http.ResponseWriter, r *http.Request) *game.Room {
 
 // janitor раз в минуту убирает пустующие комнаты и невостребованные загрузки.
 func (s *Server) janitor() {
-	for now := range time.Tick(time.Minute) {
-		s.sweep(now)
+	defer close(s.janitorDone)
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-s.stopping:
+			return
+		case now := <-tick.C:
+			s.sweep(now)
+		}
 	}
 }
 

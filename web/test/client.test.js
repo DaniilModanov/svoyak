@@ -134,6 +134,7 @@ const elements = {
   '#r-feed': new FakeElement(),
   '#r-me': new FakeElement(),
   '#r-host': new FakeElement(),
+  '#r-link': new FakeElement(),
   '#r-pause': new FakeElement(),
   '#soundBtn': new FakeElement(),
 };
@@ -205,11 +206,15 @@ async function openRoom() {
   await settle();
 }
 
-async function sendChat() {
+function submitChat() {
   elements['#chatInput'].value = 'привет';
   const form = new FakeForm();
   form.dataset.form = 'chat';
   listeners.submit({ target: form, preventDefault() {} });
+}
+
+async function sendChat() {
+  submitChat();
   await settle();
 }
 
@@ -278,13 +283,149 @@ test('страница пропавшей комнаты всегда объяс
   await openRoom();
   assert.match(elements['#app'].innerHTML, /<h2>Комната не найдена<\/h2>/);
 
-  const { fetch } = globalThis;
-  globalThis.fetch = async () => {
-    throw new Error(''); // eslint-disable-line unicorn/error-message -- проверяем как раз ошибку без текста
-  };
+  // Гость по ссылке, без токена.
+  storage.clear();
   await openRoom();
-  globalThis.fetch = fetch;
   assert.match(elements['#app'].innerHTML, /<h2>Комната не найдена<\/h2>/);
+});
+
+/** Останавливает часы страницы; random — где внутри паузы окажется попытка. */
+function stopClock(t, random = 1) {
+  const realTimeout = setTimeout;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(Math, 'random', () => random);
+  return async (ms = 0) => {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => realTimeout(resolve, 5));
+  };
+}
+
+const banner = () => elements['#r-link'].innerHTML;
+
+function unplug(t) {
+  t.mock.method(globalThis, 'fetch', async () => {
+    server.requests.push({ method: 'GET' });
+    throw new TypeError('Failed to fetch');
+  });
+}
+
+test('об остановке сервера сказано сразу, а после запуска без комнаты — что её нет', async (t) => {
+  await show(gameView({ phase: 'gameOver', results: [] }));
+  const pass = stopClock(t);
+  const [stream] = FakeEventSource.opened;
+  const screen = elements['#app'].innerHTML;
+  server.requests = [];
+
+  stream.dispatchEvent(new Event('stop'));
+  assert.equal(stream.readyState, FakeEventSource.CLOSED); // сам браузер больше не стучится
+  assert.match(banner(), /Сервер остановлен/);
+  assert.equal(elements['#app'].innerHTML, screen); // итоги ещё можно скопировать
+  submitChat();
+  await pass();
+  assert.equal(server.requests.length, 0);
+  assert.equal(elements['#toasts'].children.at(-1).textContent, 'Сервер остановлен');
+
+  server.answers = {}; // туннель без сервера: 404 без объяснения — ещё не «комнаты нет»
+  await pass(3000);
+  assert.equal(server.requests.length, 1);
+  assert.match(banner(), /Сервер остановлен/);
+
+  server.answers = { 'GET /api/rooms/r1': [404, { error: 'Комната не найдена' }] };
+  await pass(6000);
+  assert.match(elements['#app'].innerHTML, /<h2>Комната не найдена<\/h2>[^]*Сервер перезапустили/);
+  await pass(600_000);
+  assert.equal(server.requests.length, 2);
+});
+
+test('пока сервера нет, страница пробует всё реже и не вместе с другими', async (t) => {
+  await show(gameView());
+  const [stream] = FakeEventSource.opened;
+  const pass = stopClock(t, 0);
+  unplug(t);
+  server.requests = [];
+  stream.dispatchEvent(new Event('stop'));
+
+  const pauses = [];
+  for (let attempt = 1, waited = 0; attempt <= 6; waited += 500) {
+    await pass(500);
+    if (server.requests.length < attempt) continue;
+    pauses.push(waited + 500);
+    waited = -500;
+    attempt += 1;
+  }
+  assert.deepEqual(pauses, [1500, 3000, 6000, 12_000, 15_000, 15_000]); // половина от 3, 6, 12, 24, 30, 30 с
+});
+
+test('пропавшая связь видна, а вернувшаяся продолжает ту же игру', async (t) => {
+  await show(gameView());
+  const pass = stopClock(t);
+  const [stream] = FakeEventSource.opened;
+  stream.dispatchEvent(new Event('error')); // первый обрыв браузер чинит сам
+  push(gameView());
+  stream.dispatchEvent(new Event('error'));
+  assert.equal(banner(), '');
+  stream.dispatchEvent(new Event('error'));
+  assert.match(banner(), /Нет связи с сервером/);
+  assert.equal(stream.readyState, FakeEventSource.CLOSED);
+
+  listeners.visibilitychange(); // проснувшийся телефон не пробует вне очереди
+  assert.equal(FakeEventSource.opened.length, 1);
+  elements['#app'].innerHTML = 'экран с введённым текстом';
+  await pass(3000);
+  assert.equal(FakeEventSource.opened.length, 2);
+  assert.match(banner(), /Нет связи/); // пока не пришло состояние
+  push(gameView());
+  assert.equal(banner(), '');
+  assert.equal(elements['#app'].innerHTML, 'экран с введённым текстом');
+});
+
+test('поток, которому сервер отказывает, не открывают по кругу без пауз', async (t) => {
+  await show(gameView());
+  const pass = stopClock(t);
+  const refuse = async () => {
+    const stream = FakeEventSource.opened.at(-1);
+    stream.readyState = FakeEventSource.CLOSED;
+    stream.dispatchEvent(new Event('error'));
+    await pass();
+  };
+  await refuse();
+  assert.equal(FakeEventSource.opened.length, 2); // один раз — сразу
+  await refuse();
+  assert.equal(FakeEventSource.opened.length, 2);
+  await pass(6000);
+  assert.equal(FakeEventSource.opened.length, 3);
+});
+
+test('без сервера комната по ссылке ждёт его, а уход со страницы отменяет ожидание', async (t) => {
+  const { fetch } = globalThis;
+  const pass = stopClock(t);
+  unplug(t);
+  storage.clear();
+  listeners.hashchange();
+  await pass();
+  assert.match(elements['#app'].innerHTML, /<h2>Нет связи с сервером<\/h2>/);
+
+  globalThis.fetch = fetch;
+  server.answers['GET /api/rooms/r1'] = [200, { room: { ...MEMBER.room, players: 0, maxPlayers: 3 } }];
+  await pass(3000);
+  assert.match(elements['#app'].innerHTML, /Войти в комнату/);
+
+  unplug(t);
+  listeners.hashchange();
+  await pass();
+  server.requests = [];
+  location.hash = '#/room/r2'; // ответ и новая попытка для r1 уже не нужны
+  t.after(() => {
+    location.hash = '#/room/r1';
+  });
+  globalThis.fetch = fetch;
+  server.answers['GET /api/rooms/r2'] = [404, { error: 'Комната не найдена' }];
+  listeners.hashchange();
+  await pass(600_000);
+  assert.deepEqual(
+    server.requests.map((r) => r.url),
+    ['/api/rooms/r2'],
+  );
 });
 
 test('отказ 429 показан понятным текстом', async () => {

@@ -1,0 +1,129 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+)
+
+// This file is about how the server ends. Timeouts.Shutdown limits all of it:
+//
+//  1. New connections are refused, event streams say goodbye and end.
+//  2. Running requests get most of the time to finish. Those that do not (a
+//     slow upload or video) are cut off.
+//  3. Nobody uses rooms and packs any more: timers stop, uploads are deleted.
+
+// errStillRunning means that some request did not end even after its
+// connection was closed. Uploads it may be using are left for the next start.
+var errStillRunning = errors.New("запросы не завершились вовремя")
+
+// Serve answers requests from ln until ctx is done and then shuts the server
+// down. It returns nil after a clean stop, also if slow requests had to be cut
+// off. The server cannot be used again.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	hs := s.HTTPServer()
+	hs.RegisterOnShutdown(s.stop) // by then nobody can connect again
+	failed := make(chan error, 1)
+	go func() { failed <- hs.Serve(ln) }()
+
+	var err error
+	select {
+	case err = <-failed:
+		err = fmt.Errorf("приём соединений: %w", err)
+	case <-ctx.Done():
+	}
+	return errors.Join(err, s.shutdown(context.WithoutCancel(ctx), hs))
+}
+
+func (s *Server) shutdown(ctx context.Context, hs *http.Server) error {
+	total := s.opt.Timeouts.Shutdown
+	ctx, cancel := context.WithTimeout(ctx, total)
+	defer cancel()
+	finishRequests(ctx, hs, total*3/4) //nolint:mnd // остаток — на завершение оборванных запросов и уборку
+	s.stop()
+	if err := s.requests.drain(ctx); err != nil {
+		return err
+	}
+	<-s.janitorDone
+
+	s.mu.Lock()
+	rooms := s.rooms
+	s.rooms, s.owners = nil, nil
+	s.mu.Unlock()
+	for _, room := range rooms {
+		room.Close()
+	}
+	s.packs.Close()
+	return nil
+}
+
+// finishRequests lets running requests finish for as long as patience, and
+// then closes their connections.
+func finishRequests(ctx context.Context, hs *http.Server, patience time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	err := hs.Shutdown(ctx)
+	if err == nil {
+		return
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		log.Printf("остановка: за %v завершились не все запросы, обрываем оставшиеся", patience)
+	} else {
+		log.Printf("остановка: %v", err)
+	}
+	if err := hs.Close(); err != nil {
+		log.Printf("остановка: %v", err)
+	}
+}
+
+// inflight counts running requests. Unlike http.Server.Shutdown it also knows
+// when the handlers of closed connections have returned.
+type inflight struct {
+	mu     sync.Mutex
+	n      int
+	closed bool
+	idle   chan struct{} // closed when there are none and will be none
+}
+
+func newInflight() *inflight { return &inflight{idle: make(chan struct{})} }
+
+// enter reports whether a request may run; if so, it must leave.
+func (f *inflight) enter() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return false
+	}
+	f.n++
+	return true
+}
+
+func (f *inflight) leave() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.n--
+	if f.closed && f.n == 0 {
+		close(f.idle)
+	}
+}
+
+// drain lets no more requests in and waits for the running ones. Call it once.
+func (f *inflight) drain(ctx context.Context) error {
+	f.mu.Lock()
+	f.closed = true
+	if f.n == 0 {
+		close(f.idle)
+	}
+	f.mu.Unlock()
+	select {
+	case <-f.idle:
+		return nil
+	case <-ctx.Done():
+		return errStillRunning
+	}
+}

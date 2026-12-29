@@ -32,6 +32,9 @@ func (r *Room) setAway(c *Client) { r.countAway(c, r.cfg.OfflineTimeout) }
 // countAway replaces the participant's countdown with one of length d.
 func (r *Room) countAway(c *Client, d time.Duration) {
 	c.setBack()
+	if r.closed {
+		return
+	}
 	a := &away{rest: d}
 	c.away = a
 	if r.awayHeld(c) {

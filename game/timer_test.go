@@ -576,3 +576,19 @@ func TestConcurrentPause(t *testing.T) {
 		t.Fatal("still paused")
 	}
 }
+
+// A request may still hold a room that has been closed. Nothing it does starts
+// a timer again.
+func TestClosedRoomStartsNoTimers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g, off := onlineGame(t, 2, plain(2), 0)
+		g.pick(0)
+		g.r.Close()
+		off[g.players[0]]()
+		g.ok(g.host, Action{Type: ActionOpenButtons})
+		wait(24 * time.Hour)
+		g.wantPhase(PhaseQuestion)
+		g.wantSeat(g.players[0], 0)
+	})
+}

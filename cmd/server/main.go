@@ -7,14 +7,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"net"
 	"net/netip"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"svoyak/game"
@@ -26,53 +29,84 @@ import (
 // browser itself waits a few seconds before it reconnects.
 const minOfflineTimeout = 10 * time.Second
 
+var errOfflineTimeout = errors.New("offline-timeout: слишком мало")
+
+// flags are the command line of the server.
+type flags struct {
+	addr, packs, webDir, uploads, ipHeader, proxies string
+
+	offlineTimeout time.Duration
+}
+
 func main() {
-	addr := flag.String("addr", ":8080", "адрес HTTP-сервера")
-	packs := flag.String("packs", "game_examples", "папка с пакетами .siq")
-	webDir := flag.String("web", "", "раздавать клиент из этой папки вместо встроенного (для разработки)")
-	uploads := flag.String("uploads", filepath.Join(os.TempDir(), "svoyak-uploads"), "папка для загруженных пакетов")
-	ipHeader := flag.String("client-ip-header", "",
+	var f flags
+	flag.StringVar(&f.addr, "addr", ":8080", "адрес HTTP-сервера")
+	flag.StringVar(&f.packs, "packs", "game_examples", "папка с пакетами .siq")
+	flag.StringVar(&f.webDir, "web", "", "раздавать клиент из этой папки вместо встроенного (для разработки)")
+	flag.StringVar(&f.uploads, "uploads", filepath.Join(os.TempDir(), "svoyak-uploads"), "папка для загруженных пакетов")
+	flag.StringVar(&f.ipHeader, "client-ip-header", "",
 		"заголовок с адресом игрока от прокси или туннеля, например CF-Connecting-IP (по умолчанию заголовкам не верим)")
-	proxies := flag.String("trusted-proxies", "127.0.0.0/8,::1/128",
+	flag.StringVar(&f.proxies, "trusted-proxies", "127.0.0.0/8,::1/128",
 		"адреса и подсети прокси через запятую, от которых принимается -client-ip-header")
-	config := game.DefaultConfig()
-	flag.DurationVar(&config.OfflineTimeout, "offline-timeout", config.OfflineTimeout,
+	flag.DurationVar(&f.offlineTimeout, "offline-timeout", game.DefaultConfig().OfflineTimeout,
 		"сколько ждать отключившегося, прежде чем освободить его место, например 5m или 90s")
 	flag.Parse()
 
-	if config.OfflineTimeout < minOfflineTimeout {
-		log.Fatalf("offline-timeout: %v — слишком мало, нужно не меньше %v: столько занимает перезагрузка страницы",
-			config.OfflineTimeout, minOfflineTimeout)
-	}
-	trusted, err := parseProxies(*proxies)
-	if err != nil {
+	if err := run(f); err != nil {
 		log.Fatal(err)
+	}
+}
+
+// run serves until SIGINT or SIGTERM, and then shuts down. Go delivers both on
+// Windows too: Ctrl+C as SIGINT, closing the console window as SIGTERM.
+func run(f flags) error {
+	config := game.DefaultConfig()
+	config.OfflineTimeout = f.offlineTimeout
+	if config.OfflineTimeout < minOfflineTimeout {
+		return fmt.Errorf("%w: %v, нужно не меньше %v: столько занимает перезагрузка страницы",
+			errOfflineTimeout, config.OfflineTimeout, minOfflineTimeout)
+	}
+	trusted, err := parseProxies(f.proxies)
+	if err != nil {
+		return err
 	}
 
 	static := web.Static()
-	if *webDir != "" {
-		static = os.DirFS(*webDir)
+	if f.webDir != "" {
+		static = os.DirFS(f.webDir)
 	}
 
+	ctx, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer release()
+	forget := context.AfterFunc(ctx, func() {
+		release() // the next signal is not caught and ends the process at once
+		log.Printf("останавливаемся (%v); ещё один сигнал — остановиться без ожидания", context.Cause(ctx))
+	})
+	defer forget() // the last release is not a signal
+
 	srv, err := server.New(server.Options{
-		PacksDir:  *packs,
-		UploadDir: *uploads,
+		PacksDir:  f.packs,
+		UploadDir: f.uploads,
 		Static:    static,
 		Game:      config,
 
-		ClientIPHeader: *ipHeader,
+		ClientIPHeader: f.ipHeader,
 		TrustedProxies: trusted,
 	})
 	if err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("запуск: %w", err)
 	}
 
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", *addr)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", f.addr)
 	if err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("запуск: %w", err)
 	}
-	log.Printf("Свояк запущен: %s (пакеты: %s)", displayURL(ln.Addr()), *packs)
-	log.Fatal(srv.HTTPServer().Serve(ln))
+	log.Printf("Свояк запущен: %s (пакеты: %s)", displayURL(ln.Addr()), f.packs)
+	if err := srv.Serve(ctx, ln); err != nil {
+		return fmt.Errorf("работа сервера: %w", err)
+	}
+	log.Print("Свояк остановлен")
+	return nil
 }
 
 // parseProxies reads a comma-separated list of addresses and subnets.
