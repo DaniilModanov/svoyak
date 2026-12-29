@@ -264,6 +264,44 @@ func TestResultsWrittenAndFinal(t *testing.T) {
 	)
 }
 
+// Running out of time to speak is a wrong answer.
+func TestResultsSpokenAnswerTimesOut(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g, _ := onlineGame(t, 2, plain(1), 0)
+		g.pick(0)
+		g.ok(g.host, Action{Type: ActionOpenButtons})
+		g.ok(g.players[0], Action{Type: ActionBuzz})
+		wait(frozenConfig().AnswerTime)
+		g.wantPhase(PhaseQuestion) // the others may answer now
+		g.wantScores(-100, 0)
+		g.wantResults(
+			ResultView{Place: 1, Name: player2},
+			ResultView{Place: 2, Name: player1, Score: -100, Wrong: 1},
+		)
+	})
+}
+
+// The answer may have been given, but nobody could judge it.
+func TestResultsSpokenAnswerNobodyJudged(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g, off := onlineGame(t, 2, plain(1), 0)
+		g.with(func(r *Room) { r.cfg.OfflineTimeout = 2 * r.cfg.AnswerTime }) // the host keeps the place
+		g.pick(0)
+		g.ok(g.host, Action{Type: ActionOpenButtons})
+		g.ok(g.players[0], Action{Type: ActionBuzz})
+		off[g.host]()
+		wait(frozenConfig().AnswerTime)
+		g.wantPhase(PhaseAnswer)
+		g.wantScores(0, 0)
+		g.wantResults(
+			ResultView{Place: 1, Name: player1},
+			ResultView{Place: 1, Name: player2},
+		)
+	})
+}
+
 // ---- edits by hand ----
 
 func TestResultsEditedScore(t *testing.T) {
