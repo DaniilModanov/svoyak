@@ -72,7 +72,7 @@ func TestTimerPanicDoesNotCrash(t *testing.T) {
 
 func TestStartFinalQuestionWithoutQuestions(t *testing.T) {
 	t.Parallel()
-	r := testRoom(siq.Round{Name: "Финал", Type: siq.RoundFinal, Themes: []siq.Theme{{Name: "пустая"}}})
+	r := testRoom(siq.Round{Name: finalName, Type: siq.RoundFinal, Themes: []siq.Theme{{Name: "пустая"}}})
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.roundIdx = 0

@@ -1273,28 +1273,86 @@ button.final-theme:hover {
   display: flex;
   flex-direction: column;
   gap: var(--s2);
-  width: min(520px, 100%);
+  width: min(760px, 100%);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
 }
 
-.result-row {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--s4);
+.result {
   padding: var(--s3) var(--s4);
   background: var(--surface);
+  border: 1px solid transparent;
   border-radius: var(--r-md);
+}
+
+.result.me {
+  border-color: var(--accent);
+}
+
+.result.first {
+  border-color: var(--gold);
+}
+
+.result-head {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: var(--s2);
+  align-items: baseline;
   font-size: 20px;
+  font-weight: 700;
 }
 
-.result-row:first-child {
-  background: var(--gold);
-  color: var(--gold-ink);
-  font-weight: 800;
+.result .place {
+  color: var(--muted);
 }
 
-/* stylelint-disable-next-line no-descending-specificity -- .result-row не бывает внутри .answer-box: селекторы не пересекаются */
-.result-row b {
-  white-space: nowrap;
+.result.first .place,
+.result.first .result-head > b {
+  color: var(--gold);
+}
+
+.result .who {
+  overflow-wrap: anywhere;
+}
+
+.result .who small {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.result dl {
+  display: grid;
+  grid-template-columns: 64px 72px 1fr 1fr;
+  gap: var(--s2) var(--s5);
+  margin: var(--s2) 0 0 40px;
+}
+
+/* правка ведущего */
+.result dl > :nth-child(5) {
+  grid-column: 1 / -1;
+}
+
+.result dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.result dd {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.export {
+  justify-content: center;
+}
+
+.btn.touch {
+  min-height: 44px;
 }
 
 /* ---------- адаптив ---------- */
@@ -1516,8 +1574,18 @@ button.final-theme:hover {
     flex: 1;
   }
 
-  .result-row {
-    text-align: left;
+  .result {
+    padding: var(--s3);
+  }
+
+  .result dl {
+    grid-template-columns: 1fr 1fr;
+    gap: var(--s2) var(--s3);
+    margin-left: 0;
+  }
+
+  .export .btn {
+    flex: 1 0 100%;
   }
 
   .players {

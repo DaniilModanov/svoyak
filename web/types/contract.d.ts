@@ -155,6 +155,7 @@ export interface View {
   secret?: SecretView;
   written?: WrittenView;
   final?: FinalView;
+  results?: ResultView[];
   paused: boolean;
   deadline: number;
   deadlineDur: number;
@@ -295,6 +296,28 @@ export interface FinalView {
   participants: number[];
   turn: number;
   theme: number;
+}
+
+export interface ResultView {
+  place: number;
+  name: string;
+  isMe: boolean;
+  score: number;
+  right: number;
+  wrong: number;
+  edits: number;
+  bestRound?: BestRoundView;
+  bestQuestion?: BestQuestionView;
+}
+
+export interface BestRoundView {
+  name: string;
+  points: number;
+}
+
+export interface BestQuestionView {
+  theme: string;
+  price: number;
 }
 
 export interface FeedEntry {

@@ -267,7 +267,7 @@ func (r *Room) onSetScore(a Action) error {
 	if !r.validSeat(a.Seat) {
 		return errNoSuchPlayer
 	}
-	r.seats[a.Seat].score = a.Amount
+	r.editScore(a.Seat, a.Amount)
 	r.systemf("Ведущий установил счёт игрока %s: %d", r.seats[a.Seat].name, a.Amount)
 	return nil
 }
@@ -353,6 +353,7 @@ func (r *Room) changeSeat(c *Client, role Role, idx int) error {
 	if role == RoleShowman {
 		r.showmanID = c.ID
 		c.left = nil
+		r.strikeOff(c)
 	}
 	if from >= 0 {
 		r.vacate(from)
@@ -536,6 +537,10 @@ func roundHasQuestions(rd *siq.Round) bool {
 
 func (r *Room) startGame() {
 	r.resetScores()
+	r.records = nil
+	for _, i := range r.activeSeats() {
+		r.enroll(r.clients[r.seats[i].clientID])
+	}
 	r.chooser = -1
 	r.systemf("Игра началась! Пакет «%s»", r.pack.Name())
 	r.startRound(0)
@@ -804,7 +809,7 @@ func (r *Room) setSecretPrice(price int) error {
 func (r *Room) playSecret(price int) {
 	r.cur.price = price
 	if r.cur.kind == siq.QSecretNoQuestion {
-		r.seats[r.sec.recipient].score += price
+		r.award(r.sec.recipient, price)
 		r.systemf("%s получает %d без вопроса", r.seatName(r.sec.recipient), price)
 		r.toAnswer()
 		return
@@ -1045,10 +1050,9 @@ func (r *Room) beginAnswer(seat int) {
 // acceptAnswer засчитывает устный ответ: очки и право выбирать следующий вопрос.
 func (r *Room) acceptAnswer() {
 	c := r.cur
-	s := &r.seats[c.answerer]
-	s.score += c.price
+	r.answered(c.answerer, c.price, verdictRight)
 	r.chooser = c.answerer
-	r.systemf("%s отвечает верно: +%d", s.name, c.price)
+	r.systemf("%s отвечает верно: +%d", r.seatName(c.answerer), c.price)
 	r.toAnswer()
 }
 
@@ -1056,10 +1060,10 @@ func (r *Room) acceptAnswer() {
 func (r *Room) rejectAnswer() {
 	c := r.cur
 	s := &r.seats[c.answerer]
+	r.answered(c.answerer, c.price, verdictWrong)
 	if c.noRisk {
 		r.systemf("%s ошибается — вопрос без риска, очки не снимаются", s.name)
 	} else {
-		s.score -= c.price
 		r.systemf("%s ошибается: −%d", s.name, c.price)
 	}
 	s.tried = true
@@ -1164,11 +1168,10 @@ func (r *Room) settleWritten() {
 	}
 	for _, i := range r.wr.participants {
 		s := &r.seats[i]
+		r.answered(i, s.stake, s.verdict)
 		if s.verdict == verdictRight {
-			s.score += s.stake
 			r.systemf("%s: верно, +%d", s.name, s.stake)
 		} else {
-			s.score -= s.stake
 			r.systemf("%s: неверно, −%d", s.name, s.stake)
 		}
 	}
@@ -1293,16 +1296,21 @@ func (r *Room) gameOver() {
 	r.paused = false
 	r.phase = PhaseGameOver
 	r.cur, r.auc, r.sec, r.wr = nil, nil, nil, nil
-	best := -1
-	for _, i := range r.activeSeats() {
-		if best < 0 || r.seats[i].score > r.seats[best].score {
-			best = i
+	r.closeRecords()
+	list, places := r.standings()
+	var winners []string
+	for i, rec := range list {
+		if places[i] == 1 {
+			winners = append(winners, rec.client.Name)
 		}
 	}
-	if best >= 0 {
-		r.systemf("Игра окончена! Победитель — %s (%d)", r.seats[best].name, r.seats[best].score)
-	} else {
+	switch len(winners) {
+	case 0:
 		r.systemf("Игра окончена")
+	case 1:
+		r.systemf("Игра окончена! Победитель — %s (%d)", winners[0], list[0].score)
+	default:
+		r.systemf("Игра окончена! Победители — %s (%d)", strings.Join(winners, ", "), list[0].score)
 	}
 }
 

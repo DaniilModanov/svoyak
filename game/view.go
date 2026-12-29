@@ -49,6 +49,7 @@ func (r *Room) View(c *Client) View {
 		Secret:    r.secretView(),
 		Written:   r.writtenView(),
 		Final:     r.finalView(),
+		Results:   r.resultViews(who),
 		Feed:      append([]FeedEntry{}, r.feed...),
 	}
 	r.timerView(&v)

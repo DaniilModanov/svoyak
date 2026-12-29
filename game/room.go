@@ -143,6 +143,7 @@ type Room struct {
 	sec        *secret
 	fin        *final
 	wr         *written
+	records    []*record // итоги последней начатой игры, по одному на игрока
 	feed       []FeedEntry
 	timer      *countdown // nil — игру двигают только действия
 	timerID    int
