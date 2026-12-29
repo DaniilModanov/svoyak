@@ -73,6 +73,9 @@ func (r *Room) Do(c *Client, a Action) error {
 	if !ok {
 		return errUnknownAction
 	}
+	if r.suspended && (a.Type == ActionResume || !worksOnPause(a.Type)) {
+		return errStopping
+	}
 	if r.paused && !worksOnPause(a.Type) {
 		return errPaused
 	}

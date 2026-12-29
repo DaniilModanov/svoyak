@@ -317,7 +317,7 @@ func TestSignalStopsServer(t *testing.T) {
 		t.Run(sig.String(), func(t *testing.T) {
 			t.Parallel()
 			p := start(t, bin)
-			p.upload(t) // no room takes it
+			unclaimed := p.upload(t) // no room takes it
 			room, token := p.room(t)
 			events := p.events(t, room, token)
 			finish := p.slowChat(t, room, token)
@@ -338,8 +338,8 @@ func TestSignalStopsServer(t *testing.T) {
 			if code := p.exitCode(t); code != 0 {
 				t.Errorf("exit code %d, want 0", code)
 			}
-			if left := p.files(t); len(left) != 1 { // the pack of the saved room
-				t.Errorf("uploads left: %v, want 1", left)
+			if left := p.files(t); len(left) != 1 || left[0].Name() == unclaimed+".siq" {
+				t.Errorf("uploads left: %v, want only the pack of the saved room", left)
 			}
 		})
 	}

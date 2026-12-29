@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"svoyak/game"
@@ -46,6 +49,7 @@ var (
 	errSavePack    = errors.New("пакет изменился с тех пор")
 	errSaveFormat  = errors.New("файл повреждён")
 	errSaveUnread  = errors.New("файл не прочитан")
+	errSaveStuck   = errors.New("диск не отвечает, последние секунды игр не сохранены")
 )
 
 var roomID = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -66,8 +70,10 @@ type roomFile struct {
 
 // roomSaves is the folder with saved rooms.
 type roomSaves struct {
-	dir   string
-	write func(path string, data []byte) error // writeAtomic, except in tests
+	dir string
+	// write and remove are writeAtomic and removeSave, except in tests.
+	write  func(path string, data []byte) error
+	remove func(path string) error
 
 	quit func() // ends the saving loop, once
 	stop chan struct{}
@@ -88,7 +94,7 @@ func openSaves(dir string) *roomSaves {
 	}
 	stop := make(chan struct{})
 	return &roomSaves{
-		dir: dir, write: writeAtomic, written: map[string]int{},
+		dir: dir, write: writeAtomic, remove: removeSave, written: map[string]int{},
 		stop: stop, quit: sync.OnceFunc(func() { close(stop) }), done: make(chan struct{}),
 	}
 }
@@ -113,7 +119,8 @@ func (s *Server) saveLoop() {
 }
 
 // saveRooms writes the rooms that have changed and deletes the files of those
-// that are gone.
+// that are gone. Only when the file is certainly deleted does the pack go too;
+// until then every round tries again.
 func (s *Server) saveRooms() {
 	sv := s.saves
 	if sv == nil {
@@ -122,7 +129,7 @@ func (s *Server) saveRooms() {
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	s.mu.RLock()
-	rooms, owners := maps.Clone(s.rooms), maps.Clone(s.owners)
+	rooms, owners, closed := maps.Clone(s.rooms), maps.Clone(s.owners), maps.Clone(s.closed)
 	s.mu.RUnlock()
 
 	var failed error
@@ -131,15 +138,16 @@ func (s *Server) saveRooms() {
 			failed = err
 		}
 	}
-	for id := range sv.written {
-		if rooms[id] != nil {
-			continue
-		}
-		if err := os.Remove(sv.path(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	for id, room := range closed {
+		if err := sv.remove(sv.path(id)); err != nil {
 			failed = err
 			continue
 		}
 		delete(sv.written, id)
+		s.mu.Lock()
+		delete(s.closed, id)
+		s.mu.Unlock()
+		s.packs.Release(room.Pack())
 	}
 	switch {
 	case failed != nil && !sv.failing:
@@ -194,6 +202,34 @@ func writeAtomic(path string, data []byte) error {
 	if err != nil {
 		return errors.Join(fmt.Errorf("записать файл: %w", err), os.Remove(temp))
 	}
+	return syncDir(filepath.Dir(path))
+}
+
+// removeSave deletes the file for good. It is not an error if there is none.
+func removeSave(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("удалить файл: %w", err)
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+// syncDir makes new, renamed and deleted names in the folder survive a power
+// cut. Windows and some network disks cannot do it; there it does nothing.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir) //nolint:gosec // G304: папку задаёт владелец сервера
+	if err != nil {
+		return fmt.Errorf("записать папку: %w", err)
+	}
+	err = d.Sync()
+	if errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.EINVAL) {
+		err = nil
+	}
+	if err = errors.Join(err, d.Close()); err != nil {
+		return fmt.Errorf("записать папку: %w", err)
+	}
 	return nil
 }
 
@@ -209,14 +245,25 @@ func (s *Server) suspendRooms() {
 	}
 }
 
-// finishSaving ends the loop and saves everything for the last time.
-func (s *Server) finishSaving() {
+// finishSaving ends the loop and saves everything for the last time. A write
+// cannot be interrupted, so when ctx is done a stuck one is left behind.
+func (s *Server) finishSaving(ctx context.Context) error {
 	if s.saves == nil {
-		return
+		return nil
 	}
 	s.saves.quit()
-	<-s.saves.done
-	s.saveRooms()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		<-s.saves.done
+		s.saveRooms()
+	}()
+	select {
+	case <-finished:
+		return nil
+	case <-ctx.Done():
+		return errSaveStuck
+	}
 }
 
 // ---- restoring ----
@@ -234,19 +281,22 @@ type foundSave struct {
 // skipped.
 func (s *Server) restoreRooms() {
 	if s.opt.SaveDir == "" {
-		s.packs.CleanUploads(nil)
+		s.packs.CleanUploads(nil, 0)
 		return
 	}
 	s.saves = openSaves(s.opt.SaveDir)
 	found, complete := s.saves.load(time.Now())
+	keep := map[string]bool{}
+	for _, f := range found {
+		keep[f.file.Pack] = true
+		// An expired file is about to be deleted, whatever pack it needed.
+		complete = complete && (f.file.Pack != "" || f.expired)
+	}
 	if complete {
-		keep := map[string]bool{}
-		for _, f := range found {
-			keep[f.file.Pack] = true
-		}
-		s.packs.CleanUploads(keep)
+		s.packs.CleanUploads(keep, 0)
 	} else {
-		log.Print("сохранения: прочитаны не все, поэтому старые загрузки пока не удаляем")
+		log.Print("сохранения: не у всех известен пакет, поэтому недавние загрузки пока не удаляем")
+		s.packs.CleanUploads(keep, skippedTTL)
 	}
 	for _, f := range found {
 		if f.err == nil {
@@ -288,15 +338,14 @@ func (s *Server) restoreRoom(id string, f *roomFile) error {
 	return nil
 }
 
-// load reads the folder. complete is false if there may be more saved rooms
-// than found: the folder or a file could not be read.
+// load reads the folder. complete is false if that failed, and there may be
+// more saved rooms than found.
 func (sv *roomSaves) load(now time.Time) (found []foundSave, complete bool) {
 	entries, err := os.ReadDir(sv.dir)
 	if err != nil {
 		log.Printf("сохранения: %v", err)
 		return nil, false
 	}
-	complete = true
 	for _, e := range entries {
 		id, isTemp := strings.CutSuffix(e.Name(), saveExt+saveTempExt)
 		if !isTemp {
@@ -309,19 +358,15 @@ func (sv *roomSaves) load(now time.Time) (found []foundSave, complete bool) {
 			sv.discard(e.Name()) // the server was killed while writing it
 			continue
 		}
-		file, err := readSave(sv.path(id))
-		if errors.Is(err, errSaveUnread) {
-			complete = false
-			log.Printf("сохранения: комната %s пропущена: %v", id, err)
-			continue
-		}
-		f := foundSave{id: id, file: file, err: err}
+		f := foundSave{id: id}
 		if info, err := e.Info(); err == nil {
 			f.expired = now.Sub(info.ModTime()) > skippedTTL
+			sv.protect(e.Name(), info.Mode())
 		}
+		f.file, f.err = readSave(sv.path(id))
 		found = append(found, f)
 	}
-	return found, complete
+	return found, true
 }
 
 // readSave returns what it could make out of the file, at least the header,
@@ -344,6 +389,17 @@ func readSave(path string) (*roomFile, error) {
 		return &f, errSaveFormat
 	}
 	return &full, nil
+}
+
+// protect closes a file that somebody has opened to others, by copying it for
+// example.
+func (sv *roomSaves) protect(name string, mode fs.FileMode) {
+	if !mode.IsRegular() || mode.Perm() == saveFilePerm {
+		return
+	}
+	if err := os.Chmod(filepath.Join(sv.dir, name), saveFilePerm); err != nil {
+		log.Printf("сохранения: %v", err)
+	}
 }
 
 func (sv *roomSaves) discard(name string) {

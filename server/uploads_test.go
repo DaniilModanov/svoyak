@@ -164,21 +164,31 @@ func TestUploadLimits(t *testing.T) {
 	}
 }
 
+// TestStartupRemovesOldUploads: only files that the server itself has named
+// are its to delete, the folder may hold others.
 func TestStartupRemovesOldUploads(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	old := filepath.Join(dir, "u-0123.siq")
-	keep := filepath.Join(dir, "notes.txt")
-	for _, f := range []string{old, keep} {
-		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+	id := strings.Repeat("0123456789abcdef", 2)
+	files := map[string]bool{ // name → stays
+		"u-" + id + ".siq":                            false,
+		"u-" + id + ".siq.bak":                        true,
+		"u-" + id[1:] + ".siq":                        true,
+		"u-" + id + "0.siq":                           true,
+		"u-" + strings.Repeat("ABCDEF01", 4) + ".siq": true, // not id: disks may ignore case
+		"u-0123.siq":                                  true,
+		"u-backup.siq":                                true,
+		"notes.txt":                                   true,
+	}
+	for name := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	newTestServer(t, &Options{PacksDir: t.TempDir(), UploadDir: dir})
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Errorf("old upload kept: %v", err)
-	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Errorf("unrelated file removed: %v", err)
+	for name, want := range files {
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != want {
+			t.Errorf("%s: stays = %v, want %v", name, err == nil, want)
+		}
 	}
 }

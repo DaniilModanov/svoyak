@@ -80,6 +80,9 @@ type Server struct {
 	mu     sync.RWMutex
 	rooms  map[string]*game.Room
 	owners map[string]clientAddr // room ID → where it was created from
+	// closed are rooms that are gone, but their saves are not yet: until then
+	// they hold on to their packs. See saves.go.
+	closed map[string]*game.Room
 }
 
 // New создаёт сервер, возвращает сохранённые комнаты и запускает фоновую уборку
@@ -122,6 +125,7 @@ func New(options *Options) (*Server, error) {
 		media:     newGate(lim.MediaPerAddr, lim.Unpack),
 		rooms:     map[string]*game.Room{},
 		owners:    map[string]clientAddr{},
+		closed:    map[string]*game.Room{},
 	}
 	s.stopping, s.janitorDone, s.requests = make(chan struct{}), make(chan struct{}), newInflight()
 	s.stop = sync.OnceFunc(func() { close(s.stopping) })
@@ -629,17 +633,22 @@ func (s *Server) sweep(now time.Time) {
 		if room.Idle(s.opt.RoomIdleTTL) {
 			delete(s.rooms, id)
 			delete(s.owners, id)
+			if s.saves != nil {
+				s.closed[id] = room
+			}
 			gone = append(gone, room)
 		}
 	}
 	s.mu.Unlock()
-	if len(gone) > 0 {
-		s.saveRooms() // the save goes first: without its pack it would be a broken one
-	}
 	for _, room := range gone {
 		room.Close()
-		s.packs.Release(room.Pack())
+		if s.saves == nil {
+			s.packs.Release(room.Pack())
+		}
 		log.Printf("комната %s удалена: пустует", room.ID)
+	}
+	if len(gone) > 0 {
+		s.saveRooms() // deletes the saves, and then the packs
 	}
 	s.packs.Expire(now, s.opt.UploadTTL)
 }

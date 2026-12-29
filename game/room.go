@@ -152,6 +152,7 @@ type Room struct {
 	pausedAt   time.Time
 	lastActive time.Time
 	revision   int  // растёт с каждым изменением, которое стоит сохранить (save.go)
+	suspended  bool // сервер останавливается: игру больше никто не двигает
 	closed     bool // комнату убрали: новые таймеры не заводятся
 }
 

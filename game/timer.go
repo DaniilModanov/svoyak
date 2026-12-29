@@ -11,6 +11,7 @@ import (
 
 var (
 	errPaused       = errors.New("Игра на паузе")
+	errStopping     = errors.New("Сервер останавливается")
 	errTimerGone    = errors.New("Этот таймер уже закончился")
 	errTimeAddedMax = errors.New("Больше времени к этому таймеру не добавить — поставьте паузу")
 	errTimerPreset  = errors.New("Неизвестный набор таймеров")

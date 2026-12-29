@@ -167,11 +167,12 @@ func (r *Room) Save(since int) (s *Saved, revision int) {
 
 // Suspend stops the clock of a game in progress before the server shuts down:
 // players are losing their connections and must not lose their turns with them.
-// The rest is as after Restore.
+// Nobody can resume it any more; the rest is as after Restore.
 func (r *Room) Suspend() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.hold()
+	r.suspended = true
 	r.revision++
 }
 

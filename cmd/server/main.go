@@ -78,10 +78,20 @@ func run(f flags) error {
 
 	static := web.Static()
 	if f.webDir != "" {
+		// Unlike DirFS, a Root does not follow links out of the folder.
+		root, openErr := os.OpenRoot(f.webDir)
+		if openErr != nil {
+			return fmt.Errorf("web: %w", openErr)
+		}
+		defer func() {
+			if closeErr := root.Close(); closeErr != nil {
+				log.Print(closeErr)
+			}
+		}()
 		if f.saves != "" && inside(f.webDir, f.saves) {
 			return fmt.Errorf("%w: %s", errSavesPublic, f.saves)
 		}
-		static = os.DirFS(f.webDir)
+		static = root.FS()
 	}
 
 	ctx, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -129,15 +139,39 @@ func dataDir(name string) string {
 	return filepath.Join(base, "svoyak", name)
 }
 
-// inside reports that path is dir or something in it.
+// inside reports that path is dir or something in it, whatever links lead there
+// and however the names are spelled. The end of path need not exist yet.
 func inside(dir, path string) bool {
-	dir, dirErr := filepath.Abs(dir)
-	path, pathErr := filepath.Abs(path)
-	if dirErr != nil || pathErr != nil {
+	outer, err := os.Stat(dir)
+	if err != nil {
 		return false
 	}
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && filepath.IsLocal(rel)
+	for p := resolve(path); ; p = filepath.Dir(p) {
+		if info, err := os.Stat(p); err == nil && os.SameFile(outer, info) {
+			return true
+		}
+		if p == filepath.Dir(p) {
+			return false
+		}
+	}
+}
+
+// resolve follows the links in the part of path that exists.
+func resolve(path string) string {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	rest := ""
+	for p := path; ; p = filepath.Dir(p) {
+		if target, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(target, rest)
+		}
+		if p == filepath.Dir(p) {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+	}
 }
 
 // parseProxies reads a comma-separated list of addresses and subnets.

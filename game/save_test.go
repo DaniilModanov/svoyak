@@ -424,13 +424,32 @@ func TestSuspend(t *testing.T) {
 		g.wantPhase(PhaseQuestion)
 		g.wantLeft(rest)
 		g.wantScores(0, 0)
+	})
+}
 
-		lobby := testRoom()
-		lobby.Suspend()
-		if lobby.paused {
+// TestSuspendIsFinal: a request that is still running may write to the chat,
+// but it cannot set the game going again.
+func TestSuspendIsFinal(t *testing.T) {
+	t.Parallel()
+	g := newGame(t, 2, plain(2), 0)
+	g.pause()
+	g.r.Suspend()
+	g.fails(g.host, Action{Type: ActionResume}, "Сервер останавливается")
+	g.fails(g.host, Action{Type: ActionNextRound}, "Сервер останавливается")
+	g.ok(g.host, Action{Type: ActionChat, Text: "пока"})
+	g.restore(g.save())
+	g.resume()
+
+	lobby := newGame(t, 2, plain(2), 0)
+	lobby.end()
+	lobby.ok(lobby.host, Action{Type: ActionRestart})
+	lobby.r.Suspend()
+	lobby.with(func(r *Room) {
+		if r.paused {
 			t.Error("there is no game to pause in the lobby")
 		}
 	})
+	lobby.fails(lobby.host, Action{Type: ActionStart}, "Сервер останавливается")
 }
 
 // ---- damaged data ----

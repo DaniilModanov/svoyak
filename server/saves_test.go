@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -181,6 +182,28 @@ func TestSavesArePrivate(t *testing.T) {
 	}
 }
 
+// TestOpenedSavesAreClosed: a file that others may read is closed to them at
+// startup, even if it is of no use.
+func TestOpenedSavesAreClosed(t *testing.T) {
+	t.Parallel()
+	opt := savingOptions(t)
+	if err := os.Mkdir(opt.SaveDir, saveDirPerm); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(opt.SaveDir, strings.Repeat("a", 32)+saveExt)
+	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil { //nolint:gosec // G306: такой файл и нужен проверке
+		t.Fatal(err)
+	}
+	serveSaving(t, opt)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != saveFilePerm {
+		t.Errorf("%o, want %o", got, saveFilePerm)
+	}
+}
+
 func TestClosedRoomFreesSave(t *testing.T) {
 	t.Parallel()
 	opt := savingOptions(t)
@@ -225,11 +248,11 @@ func TestBadSavesAreSkipped(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		change   func(f *roomFile) []byte
-		keepPack bool // the file still says which pack it needs
+		keepPack bool // the file still needs it, or does not say which one it needs
 	}{
-		"empty":     {func(*roomFile) []byte { return []byte{} }, false},
-		"garbage":   {func(*roomFile) []byte { return []byte("\x00\x01 not JSON") }, false},
-		"cut short": {func(*roomFile) []byte { return []byte(`{"version":1,"pack":"u-`) }, false},
+		"empty":     {func(*roomFile) []byte { return []byte{} }, true},
+		"garbage":   {func(*roomFile) []byte { return []byte("\x00\x01 not JSON") }, true},
+		"cut short": {func(*roomFile) []byte { return []byte(`{"version":1,"pack":"u-`) }, true},
 		"wrong type": {func(f *roomFile) []byte {
 			return fmt.Appendf(nil, `{"version":1,"pack":%q,"room":7}`, f.Pack)
 		}, true},
@@ -335,26 +358,55 @@ func TestOldLeftoversAreRemoved(t *testing.T) {
 	}
 }
 
-// TestUnreadSaveKeepsUploads: if a save cannot be read for the moment, nobody
-// knows which pack it needs, so none is deleted.
-func TestUnreadSaveKeepsUploads(t *testing.T) {
+// age makes the file look like it was written long ago.
+func age(t *testing.T, path string) {
+	t.Helper()
+	at := time.Now().Add(-skippedTTL - time.Hour)
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestUnreadSave: if a save cannot be read, nobody knows which pack it needs,
+// so none is deleted, but not for ever.
+func TestUnreadSave(t *testing.T) {
 	t.Parallel()
-	opt := savingOptions(t)
-	first := serveSaving(t, opt)
-	host, _ := first.uploadedGame(t)
-	first.shut(t)
-	path := filepath.Join(opt.SaveDir, host.RoomID+saveExt)
-	if err := os.Rename(path, path+".bak"); err != nil {
-		t.Fatal(err)
+	for name, c := range map[string]struct {
+		oldSave, oldUpload       bool
+		saveStays, uploadsRemain bool
+	}{
+		"recent":            {false, false, true, true},
+		"old, never needed": {false, true, true, false},
+		"expired":           {true, false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opt := savingOptions(t)
+			first := serveSaving(t, opt)
+			host, _ := first.uploadedGame(t)
+			first.shut(t)
+			path := filepath.Join(opt.SaveDir, host.RoomID+saveExt)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, saveDirPerm); err != nil { // reading it is an error for root too
+				t.Fatal(err)
+			}
+			if c.oldSave {
+				age(t, path)
+			}
+			if c.oldUpload {
+				age(t, uploadFiles(t, first.Server)[0])
+			}
+			second := serveSaving(t, opt)
+			if got := len(saveFiles(t, opt)) == 1; got != c.saveStays {
+				t.Errorf("save stays: %v, want %v", got, c.saveStays)
+			}
+			if got := len(uploadFiles(t, second.Server)) == 1; got != c.uploadsRemain {
+				t.Errorf("upload stays: %v, want %v", got, c.uploadsRemain)
+			}
+		})
 	}
-	if err := os.Mkdir(path, saveDirPerm); err != nil { // reading it is an error for root too
-		t.Fatal(err)
-	}
-	second := serveSaving(t, opt)
-	if n := len(uploadFiles(t, second.Server)); n != 1 {
-		t.Errorf("%d uploads, want 1", n)
-	}
-	second.shut(t)
 }
 
 // ---- bad disk ----
@@ -363,6 +415,12 @@ func (sv *serving) setWrite(write func(path string, data []byte) error) {
 	sv.saves.mu.Lock()
 	defer sv.saves.mu.Unlock()
 	sv.saves.write = write
+}
+
+func (sv *serving) setRemove(remove func(path string) error) {
+	sv.saves.mu.Lock()
+	defer sv.saves.mu.Unlock()
+	sv.saves.remove = remove
 }
 
 // TestSlowDiskDoesNotHoldGame: while the disk is stuck, people join and play.
@@ -458,5 +516,79 @@ func TestFailedWriteKeepsOldFile(t *testing.T) {
 	}
 	if err := writeAtomic(filepath.Join(dir, "none", "a.json"), nil); err == nil {
 		t.Error("written to a folder that is not there")
+	}
+}
+
+func TestSyncDir(t *testing.T) {
+	t.Parallel()
+	if err := syncDir(t.TempDir()); err != nil {
+		t.Error(err)
+	}
+	if err := syncDir(filepath.Join(t.TempDir(), "none")); err == nil && runtime.GOOS != "windows" {
+		t.Error("no error for a folder that is not there")
+	}
+}
+
+// TestSaveThatCannotBeRemoved: the pack of a closed room stays as long as its
+// save does, and both go as soon as the disk allows it.
+func TestSaveThatCannotBeRemoved(t *testing.T) {
+	t.Parallel()
+	opt := savingOptions(t)
+	opt.RoomIdleTTL = time.Nanosecond
+	first := serveSaving(t, opt)
+	refuse := func(string) error { return errDisk }
+	first.setRemove(refuse)
+	host, _ := first.uploadedGame(t)
+	waitFor(t, func() bool { return len(saveFiles(t, opt)) == 1 })
+	first.sweep(time.Now())
+	if code := call(t, http.MethodGet, first.url+"/api/rooms/"+host.RoomID, nil, nil); code != http.StatusNotFound {
+		t.Errorf("closed room: %d", code)
+	}
+	first.shut(t)
+	if saves, packs := len(saveFiles(t, opt)), len(uploadFiles(t, first.Server)); saves != 1 || packs != 1 {
+		t.Fatalf("%d saves and %d packs, want both to stay", saves, packs)
+	}
+
+	second := serveSaving(t, opt) // the save is there, so the room is back, whole
+	second.setRemove(refuse)
+	second.sweep(time.Now())
+	second.setRemove(removeSave)
+	waitFor(t, func() bool { return len(saveFiles(t, opt)) == 0 && len(uploadFiles(t, second.Server)) == 0 })
+	second.shut(t)
+}
+
+// TestStuckDiskDoesNotHoldShutdown: a write that never ends costs the last
+// seconds of the game, not the time limit.
+func TestStuckDiskDoesNotHoldShutdown(t *testing.T) {
+	t.Parallel()
+	const limit = 400 * time.Millisecond
+	opt := savingOptions(t)
+	opt.Timeouts.Shutdown = limit
+	sv := serveSaving(t, opt)
+	host, _ := sv.uploadedGame(t)
+	waitFor(t, func() bool { return len(saveFiles(t, opt)) == 1 })
+	stuck, release := make(chan struct{}, 1), make(chan struct{})
+	sv.setWrite(func(string, []byte) error {
+		select {
+		case stuck <- struct{}{}:
+		default:
+		}
+		<-release
+		return errDisk
+	})
+	defer close(release)
+	sv.act(t, host, game.Action{Type: game.ActionPause})
+	<-stuck
+
+	start := time.Now()
+	sv.stop()
+	if err := sv.wait(t, 5*time.Second); !errors.Is(err, errSaveStuck) {
+		t.Errorf("Serve = %v, want %v", err, errSaveStuck)
+	}
+	if took := time.Since(start); took > 3*limit {
+		t.Errorf("stopped after %v, want %v", took, limit)
+	}
+	if saves, packs := len(saveFiles(t, opt)), len(uploadFiles(t, sv.Server)); saves != 1 || packs != 1 {
+		t.Errorf("%d saves and %d packs left, want the game to be there after a restart", saves, packs)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -64,6 +65,9 @@ const (
 	hashIDBytes   = 5
 )
 
+// uploadID is what Add names uploads; the file is the same plus packExt.
+var uploadID = regexp.MustCompile(`^` + uploadPrefix + `[0-9a-f]{32}$`)
+
 // PackStore хранит пакеты из папки (game_examples) и загруженные пользователями.
 type PackStore struct {
 	dir       string
@@ -90,17 +94,23 @@ func NewPackStore(dir, uploadDir string, maxLive int) (*PackStore, error) {
 	}, nil
 }
 
-// CleanUploads deletes the uploads left over from a previous run, except the
-// packs with these IDs: saved rooms play them. Call it before Add.
-func (ps *PackStore) CleanUploads(keep map[string]bool) {
+// CleanUploads deletes the uploads left over from a previous run that are at
+// least minAge old, except the packs with these IDs: saved rooms play them.
+// Files with other names are not the server's. Call it before Add.
+func (ps *PackStore) CleanUploads(keep map[string]bool, minAge time.Duration) {
 	old, err := filepath.Glob(filepath.Join(ps.uploadDir, uploadPrefix+"*"+packExt))
 	if err != nil {
 		log.Printf("пакеты: старые загрузки не найти: %v", err)
 	}
 	for _, f := range old {
-		if !keep[strings.TrimSuffix(filepath.Base(f), packExt)] {
-			removeFile(f)
+		id := strings.TrimSuffix(filepath.Base(f), packExt)
+		if !uploadID.MatchString(id) || keep[id] {
+			continue
 		}
+		if info, err := os.Stat(f); minAge > 0 && (err != nil || time.Since(info.ModTime()) < minAge) {
+			continue
+		}
+		removeFile(f)
 	}
 }
 
@@ -110,7 +120,7 @@ func (ps *PackStore) Reopen(id string) (*game.Pack, error) {
 	if !strings.HasPrefix(id, uploadPrefix) {
 		return ps.Take(id)
 	}
-	if filepath.Base(id) != id { // the ID comes from a file and names another one
+	if !uploadID.MatchString(id) { // the ID comes from a file and names another one
 		return nil, errPackNotFound
 	}
 	path := ps.uploadPath(id)
@@ -297,7 +307,13 @@ func saveFile(path string, r io.Reader) error {
 		return fmt.Errorf("создать файл: %w", err)
 	}
 	_, err = io.Copy(f, r)
+	if err == nil {
+		err = f.Sync() // a saved room will need it even after a power cut
+	}
 	err = errors.Join(err, f.Close())
+	if err == nil {
+		err = syncDir(filepath.Dir(path))
+	}
 	if err != nil {
 		removeFile(path)
 		return fmt.Errorf("сохранить файл: %w", err)
