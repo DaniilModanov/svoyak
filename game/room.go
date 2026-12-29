@@ -128,29 +128,33 @@ type Room struct {
 	cfg      Config
 	pack     *Pack
 
-	mu         sync.Mutex
-	clients    map[string]*Client
-	byToken    map[string]*Client
-	hostID     string
-	showmanID  string
-	seats      []seat
-	phase      Phase
-	roundIdx   int
-	played     map[[2]int]bool
-	chooser    int
-	cur        *current
-	auc        *auction
-	sec        *secret
-	fin        *final
-	wr         *written
-	records    []*record // итоги последней начатой игры, по одному на игрока
-	feed       []FeedEntry
-	timer      *countdown // nil — игру двигают только действия
-	timerID    int
-	gen        int // меняется, когда таймер останавливают: сработавший раньше не считается
-	paused     bool
-	pausedAt   time.Time
+	mu        sync.Mutex
+	clients   map[string]*Client
+	byToken   map[string]*Client
+	hostID    string
+	showmanID string
+	seats     []seat
+	phase     Phase
+	roundIdx  int
+	played    map[[2]int]bool
+	chooser   int
+	cur       *current
+	auc       *auction
+	sec       *secret
+	fin       *final
+	wr        *written
+	records   []*record // итоги последней начатой игры, по одному на игрока
+	feed      []FeedEntry
+	timer     *countdown // nil — игру двигают только действия
+	timerID   int
+	gen       int // меняется, когда таймер останавливают: сработавший раньше не считается
+	paused    bool
+	pausedAt  time.Time
+	// lastActive — когда за столом последний раз кто-то был в сети, lastMove —
+	// когда там последний раз что-то сделали. Зрители не считаются: иначе
+	// посторонний с открытой страницей держал бы комнату вечно.
 	lastActive time.Time
+	lastMove   time.Time
 	revision   int  // растёт с каждым изменением, которое стоит сохранить (save.go)
 	suspended  bool // сервер останавливается: игру больше никто не двигает
 	closed     bool // комнату убрали: новые таймеры не заводятся
@@ -180,6 +184,7 @@ func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg Config) *Roo
 		roundIdx:   -1,
 		chooser:    -1,
 		lastActive: time.Now(),
+		lastMove:   time.Now(),
 	}
 }
 
@@ -219,7 +224,7 @@ func (r *Room) Join(name string, role Role, password string) (*Client, error) {
 	}
 	r.setAway(c) // до первого подключения; не подключится — место тоже освободится
 	r.systemf("%s входит в комнату как %s", c.Name, r.roleLabel(c))
-	r.lastActive = time.Now()
+	r.moved(c)
 	r.notify()
 	return c, nil
 }
@@ -231,25 +236,30 @@ func (r *Room) ClientByToken(token string) *Client {
 	return r.byToken[token]
 }
 
-// Subscribe подписывает соединение клиента на изменения состояния.
+// Subscribe подписывает соединение клиента на изменения состояния. Когда комнату
+// закрывают, updates закрывается.
 func (r *Room) Subscribe(c *Client) (updates <-chan struct{}, unsubscribe func()) {
 	ch := make(chan struct{}, 1)
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		close(ch)
+		return ch, func() {}
+	}
 	c.subs[ch] = struct{}{}
 	c.conns++
 	c.setBack()
 	r.freeOverdue() // права создателя могли ждать, пока кто-нибудь появится
-	r.lastActive = time.Now()
+	r.present(c)
 	r.notify()
-	r.mu.Unlock()
 	return ch, func() {
 		r.mu.Lock()
 		delete(c.subs, ch)
 		c.conns--
+		r.present(c)
 		if c.conns == 0 {
 			r.setAway(c)
 		}
-		r.lastActive = time.Now()
 		r.notify()
 		r.mu.Unlock()
 	}
@@ -258,16 +268,17 @@ func (r *Room) Subscribe(c *Client) (updates <-chan struct{}, unsubscribe func()
 // Pack returns the room's pack. It never changes.
 func (r *Room) Pack() *Pack { return r.pack }
 
-// Idle сообщает, что в комнате никого нет дольше d.
-func (r *Room) Idle(d time.Duration) bool {
+// Idle сообщает, что комната больше не нужна: за столом никого нет в сети дольше
+// empty или кто-то есть, но дольше quiet никто ничего не делает.
+func (r *Room) Idle(empty, quiet time.Duration) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, c := range r.clients {
-		if c.conns > 0 {
-			return false
+		if c.conns > 0 && r.roleOf(c) != RoleViewer {
+			return time.Since(r.lastMove) > quiet
 		}
 	}
-	return time.Since(r.lastActive) > d
+	return time.Since(r.lastActive) > empty
 }
 
 // Close останавливает таймеры комнаты насовсем: запрос, который ещё держит
@@ -278,6 +289,10 @@ func (r *Room) Close() {
 	r.stopTimer()
 	for _, c := range r.clients {
 		c.setBack()
+		for ch := range c.subs {
+			close(ch) // поток состояния закончится, иначе он держал бы закрытую комнату
+		}
+		clear(c.subs)
 	}
 	r.mu.Unlock()
 }
@@ -311,6 +326,21 @@ func (r *Room) Media(ctx context.Context, p string, turn siq.Turn) (io.ReadSeekC
 		return nil, fmt.Errorf("файл %q: %w", p, err)
 	}
 	return f, nil
+}
+
+// present отмечает, что участник за столом был в сети.
+func (r *Room) present(c *Client) {
+	if r.roleOf(c) != RoleViewer {
+		r.lastActive = time.Now()
+	}
+}
+
+// moved отмечает, что участник за столом что-то сделал.
+func (r *Room) moved(c *Client) {
+	if r.roleOf(c) != RoleViewer {
+		r.lastActive = time.Now()
+		r.lastMove = r.lastActive
+	}
 }
 
 // ---- вспомогательное ----

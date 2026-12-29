@@ -307,6 +307,10 @@ h3 {
   margin-top: var(--s4);
 }
 
+.form[hidden] {
+  display: none;
+}
+
 .grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;

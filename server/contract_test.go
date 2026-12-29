@@ -24,6 +24,7 @@ func contractTypes() []reflect.Type {
 		reflect.TypeFor[joinReq](),
 		reflect.TypeFor[joinResp](),
 		reflect.TypeFor[roomResp](),
+		reflect.TypeFor[hostResp](),
 		reflect.TypeFor[errorResp](),
 		reflect.TypeFor[PackInfo](),
 		reflect.TypeFor[game.TimerSettings](),

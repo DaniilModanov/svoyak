@@ -68,7 +68,6 @@ type actionHandler func(by actor, a Action) error
 func (r *Room) Do(c *Client, a Action) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.lastActive = time.Now()
 	handle, ok := r.actionHandlers()[a.Type]
 	if !ok {
 		return errUnknownAction
@@ -80,9 +79,11 @@ func (r *Room) Do(c *Client, a Action) error {
 		return errPaused
 	}
 	by := actor{client: c, seat: r.seatOf(c), showman: c.ID == r.showmanID}
+	r.present(c) // может встать из-за стола
 	if err := handle(by, a); err != nil {
 		return err
 	}
+	r.moved(c)
 	r.freeOverdue()
 	r.notify()
 	return nil

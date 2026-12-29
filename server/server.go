@@ -36,8 +36,10 @@ type Options struct {
 	Game        game.Config   // тайминги
 	MaxUpload   int64         // предел размера загрузки, байт
 	MaxUploads  int           // сколько загруженных пакетов держать на диске
+	MaxStored   int64         // сколько места они могут занять вместе, байт
 	UploadTTL   time.Duration // сколько ждать, пока загруженный пакет возьмут в комнату
-	RoomIdleTTL time.Duration // через сколько удалять пустую комнату
+	RoomIdleTTL time.Duration // через сколько удалять комнату, если за столом никого нет в сети
+	RoomQuiet   time.Duration // через сколько удалять комнату, где есть люди, но никто ничего не делает
 	Timeouts    Timeouts      // таймауты HTTP; нулевые поля — из DefaultTimeouts
 	Limits      Limits        // ограничения на посетителя; нулевые поля — из DefaultLimits
 
@@ -47,6 +49,11 @@ type Options struct {
 	// TrustedProxies — адреса, с которых принимается ClientIPHeader
 	// (по умолчанию этот же компьютер).
 	TrustedProxies []netip.Prefix
+	// HostKey — ключ, без которого нельзя загружать пакеты, создавать комнаты и
+	// смотреть их списки (host.go). Пусто — можно всем, как в локальной сети.
+	HostKey string
+	// Instance — метка запуска, её возвращает GET /api/host.
+	Instance string
 }
 
 // Server обслуживает HTTP API, поток состояния и веб-клиент.
@@ -64,6 +71,10 @@ type Server struct {
 	uploads   *limiter
 	uploading *gate
 	media     *gate
+	actions   *limiter
+	calls     *limiter // all other API requests
+	hostKeys  *limiter
+	streams   *streams
 
 	// creating is held from the check of the room limits until the new room is
 	// in the map, so that simultaneous requests cannot slip past them.
@@ -85,15 +96,20 @@ type Server struct {
 	closed map[string]*game.Room
 }
 
-// New создаёт сервер, возвращает сохранённые комнаты и запускает фоновую уборку
-// комнат и загрузок.
-func New(options *Options) (*Server, error) {
-	opt := *options
+// withDefaults fills in what is not set.
+func (o *Options) withDefaults() Options {
+	opt := *o
 	if opt.MaxUpload == 0 {
 		opt.MaxUpload = 256 << 20
 	}
 	if opt.MaxUploads == 0 {
 		opt.MaxUploads = 32
+	}
+	if opt.MaxStored == 0 {
+		opt.MaxStored = 4 << 30
+	}
+	if opt.RoomQuiet == 0 {
+		opt.RoomQuiet = 12 * time.Hour
 	}
 	if opt.UploadTTL == 0 {
 		opt.UploadTTL = 15 * time.Minute
@@ -109,7 +125,19 @@ func New(options *Options) (*Server, error) {
 	}
 	opt.Timeouts = opt.Timeouts.withDefaults()
 	opt.Limits = opt.Limits.withDefaults()
-	ps, err := NewPackStore(opt.PacksDir, opt.UploadDir, opt.MaxUploads)
+	return opt
+}
+
+// New создаёт сервер, возвращает сохранённые комнаты и запускает фоновую уборку
+// комнат и загрузок.
+func New(options *Options) (*Server, error) {
+	opt := options.withDefaults()
+	if opt.HostKey != "" {
+		if err := checkHostKey(opt.HostKey); err != nil {
+			return nil, err
+		}
+	}
+	ps, err := NewPackStore(opt.PacksDir, opt.UploadDir, opt.MaxUploads, opt.MaxStored)
 	if err != nil {
 		return nil, err
 	}
@@ -123,6 +151,10 @@ func New(options *Options) (*Server, error) {
 		uploads:   newLimiter(lim.Upload, maxBuckets),
 		uploading: newGate(lim.UploadsPerAddr, 0),
 		media:     newGate(lim.MediaPerAddr, lim.Unpack),
+		actions:   newLimiter(lim.Action, maxBuckets),
+		calls:     newLimiter(lim.Call, maxBuckets),
+		hostKeys:  newLimiter(lim.HostKey, maxBuckets),
+		streams:   newStreams(&lim),
 		rooms:     map[string]*game.Room{},
 		owners:    map[string]clientAddr{},
 		closed:    map[string]*game.Room{},
@@ -146,15 +178,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) routes() {
-	s.mux.HandleFunc("GET /api/packs", s.handlePacks)
-	s.mux.HandleFunc("POST /api/packs", s.handleUpload)
-	s.mux.HandleFunc("GET /api/timers", s.handleTimers)
-	s.mux.HandleFunc("GET /api/rooms", s.handleRooms)
-	s.mux.HandleFunc("POST /api/rooms", s.handleCreate)
-	s.mux.HandleFunc("GET /api/rooms/{id}", s.handleRoom)
-	s.mux.HandleFunc("POST /api/rooms/{id}/join", s.handleJoin)
-	s.mux.HandleFunc("GET /api/rooms/{id}/events", s.handleEvents)
-	s.mux.HandleFunc("POST /api/rooms/{id}/action", s.handleAction)
+	for pattern, handle := range map[string]http.HandlerFunc{
+		"GET /api/host":              s.handleHost,
+		"POST /api/host":             s.hostOnly(s.handleHostCheck),
+		"GET /api/packs":             s.hostOnly(s.handlePacks),
+		"POST /api/packs":            s.hostOnly(s.handleUpload),
+		"GET /api/timers":            s.handleTimers,
+		"GET /api/rooms":             s.hostOnly(s.handleRooms),
+		"POST /api/rooms":            s.hostOnly(s.handleCreate),
+		"GET /api/rooms/{id}":        s.handleRoom,
+		"POST /api/rooms/{id}/join":  s.handleJoin,
+		"GET /api/rooms/{id}/events": s.handleEvents,
+	} {
+		s.mux.HandleFunc(pattern, s.limited(s.calls, handle))
+	}
+	// Actions are counted apart: whatever the pages load, the button works.
+	s.mux.HandleFunc("POST /api/rooms/{id}/action", s.limited(s.actions, s.handleAction))
 	s.mux.Handle("GET /api/rooms/{id}/media", withCSP(mediaCSP, http.HandlerFunc(s.handleMedia)))
 	s.mux.Handle("/", withCSP(appCSP, spa(s.opt.Static)))
 }
@@ -211,8 +250,8 @@ func (s *Server) receivePack(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		info, err := s.packs.Add(part, name)
-		if errors.Is(err, ErrTooManyUploads) {
-			s.refuseUpload(w, r, retryRooms, err.Error())
+		if errors.Is(err, ErrTooManyUploads) || errors.Is(err, errNoSpace) {
+			s.refuseUpload(w, r, retryRooms, "Сервер перегружен загрузками")
 			return
 		}
 		var tooBig *http.MaxBytesError
@@ -431,12 +470,18 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "Потоковая передача не поддерживается")
 		return
 	}
+	open := s.streams.enter(c, s.addrs.of(r))
+	if open == nil {
+		writeTooMany(w, retryBusy, "Слишком много открытых страниц игры")
+		return
+	}
+	defer s.streams.leave(open)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no")
 
-	st := &stream{w: w, flusher: flusher, timeouts: s.opt.Timeouts, stopping: s.stopping}
+	st := &stream{w: w, flusher: flusher, timeouts: s.opt.Timeouts, stopping: s.stopping, replaced: open.replaced}
 	if !st.extend() {
 		return
 	}
@@ -451,11 +496,16 @@ type stream struct {
 	flusher  http.Flusher
 	timeouts Timeouts
 	stopping <-chan struct{} // closed when the server shuts down
+	replaced <-chan struct{} // closed when the client has opened too many
 }
 
 // stopEvent tells the client that the server has stopped, as opposed to a
 // broken connection. An event without data would not reach the page.
 const stopEvent = "event: stop\ndata: {}\n\n"
+
+// replacedEvent makes the browser wait before it reconnects: if the page is
+// still open, it and the newer ones would keep replacing each other.
+const replacedEvent = "retry: 30000\n\n"
 
 // extend moves the write deadline for the next event. The stream outlives
 // WriteTimeout: the deadline is kept one heartbeat plus StreamWrite ahead. A
@@ -483,7 +533,7 @@ func (st *stream) send(event string) bool {
 }
 
 // run sends the view after every update, and heartbeats in between, until the
-// client disconnects or the server stops.
+// client disconnects, the room is closed or the server stops.
 func (st *stream) run(ctx context.Context, updates <-chan struct{}, view func() game.View) {
 	ping := time.NewTicker(st.timeouts.Ping)
 	defer ping.Stop()
@@ -495,8 +545,14 @@ func (st *stream) run(ctx context.Context, updates <-chan struct{}, view func() 
 		case <-st.stopping:
 			st.send(stopEvent)
 			return
+		case <-st.replaced:
+			st.send(replacedEvent)
+			return
 		case <-ping.C:
-		case <-updates:
+		case _, ok := <-updates:
+			if !ok {
+				return
+			}
 			data, err := json.Marshal(view())
 			if err != nil {
 				log.Printf("view: %v", err)
@@ -630,7 +686,7 @@ func (s *Server) sweep(now time.Time) {
 	var gone []*game.Room
 	s.mu.Lock()
 	for id, room := range s.rooms {
-		if room.Idle(s.opt.RoomIdleTTL) {
+		if room.Idle(s.opt.RoomIdleTTL, s.opt.RoomQuiet) {
 			delete(s.rooms, id)
 			delete(s.owners, id)
 			if s.saves != nil {
@@ -645,7 +701,7 @@ func (s *Server) sweep(now time.Time) {
 		if s.saves == nil {
 			s.packs.Release(room.Pack())
 		}
-		log.Printf("комната %s удалена: пустует", room.ID)
+		log.Printf("комната %s удалена: в ней давно не играют", room.ID)
 	}
 	if len(gone) > 0 {
 		s.saveRooms() // deletes the saves, and then the packs

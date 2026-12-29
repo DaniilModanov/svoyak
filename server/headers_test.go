@@ -36,7 +36,7 @@ func TestSecurityHeaders(t *testing.T) {
 	}{
 		{"/", appCSP},
 		{"/room/abc", appCSP}, // SPA fallback to index.html
-		{"/api/packs", ""},
+		{packsPath, ""},
 		// Error responses from the media route carry the sandbox too.
 		{"/api/rooms/nope/media?p=x.html", mediaCSP},
 	}

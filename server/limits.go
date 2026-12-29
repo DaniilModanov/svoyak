@@ -26,26 +26,45 @@ type Limits struct {
 	Password Rate // wrong passwords, per address
 	Create   Rate // creating rooms, per address
 	Upload   Rate // uploading packs, per address
+	HostKey  Rate // wrong host keys, per address
+	Action   Rate // moves in the game, per address
+	Call     Rate // all other API requests but media, per address
 
 	Rooms          int // rooms on the server
 	RoomsPerAddr   int // rooms created from one address and still alive
 	UploadsPerAddr int // packs being received from one address at once
 	MediaPerAddr   int // media files being sent to one address at once
-	Unpack         int // compressed files being fast-forwarded at once, all addresses together
+	// StreamsPerClient is for one participant: tabs, and what sleeping phones
+	// left behind. The newest stays, see streams.enter.
+	StreamsPerClient int
+	StreamsPerAddr   int // event streams open from one address
+	Streams          int // event streams on the server
+
+	Unpack int // compressed files being fast-forwarded at once, all addresses together
 }
 
 // DefaultLimits fits friends playing at one or several homes.
 func DefaultLimits() Limits {
 	return Limits{
-		Join:           Rate{Burst: 40, Every: 3 * time.Second},
-		Password:       Rate{Burst: 20, Every: 10 * time.Second},
-		Create:         Rate{Burst: 10, Every: time.Minute},
-		Upload:         Rate{Burst: 5, Every: 2 * time.Minute},
+		Join:     Rate{Burst: 40, Every: 3 * time.Second},
+		Password: Rate{Burst: 20, Every: 10 * time.Second},
+		Create:   Rate{Burst: 10, Every: time.Minute},
+		Upload:   Rate{Burst: 5, Every: 2 * time.Minute},
+		HostKey:  Rate{Burst: 10, Every: time.Minute},
+		// A table of 12 behind one router may all hammer the button at once.
+		Action: Rate{Burst: 300, Every: 20 * time.Millisecond},
+		Call:   Rate{Burst: 300, Every: 100 * time.Millisecond},
+
 		Rooms:          100,
 		RoomsPerAddr:   10,
 		UploadsPerAddr: 3,
 		MediaPerAddr:   100,
-		Unpack:         max(1, runtime.GOMAXPROCS(0)/2), //nolint:mnd // половина ядер остаётся самой игре
+
+		StreamsPerClient: 4,
+		StreamsPerAddr:   60,
+		Streams:          1000,
+
+		Unpack: max(1, runtime.GOMAXPROCS(0)/2), //nolint:mnd // половина ядер остаётся самой игре
 	}
 }
 
@@ -57,6 +76,9 @@ func (l Limits) withDefaults() Limits {
 		{&l.Password, &d.Password},
 		{&l.Create, &d.Create},
 		{&l.Upload, &d.Upload},
+		{&l.HostKey, &d.HostKey},
+		{&l.Action, &d.Action},
+		{&l.Call, &d.Call},
 	} {
 		if f.v.Burst <= 0 || f.v.Every <= 0 {
 			*f.v = *f.def
@@ -67,6 +89,9 @@ func (l Limits) withDefaults() Limits {
 		{&l.RoomsPerAddr, &d.RoomsPerAddr},
 		{&l.UploadsPerAddr, &d.UploadsPerAddr},
 		{&l.MediaPerAddr, &d.MediaPerAddr},
+		{&l.StreamsPerClient, &d.StreamsPerClient},
+		{&l.StreamsPerAddr, &d.StreamsPerAddr},
+		{&l.Streams, &d.Streams},
 		{&l.Unpack, &d.Unpack},
 	} {
 		if *f.v <= 0 {

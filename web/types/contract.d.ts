@@ -83,6 +83,11 @@ export interface RoomResp {
   clientId?: string;
 }
 
+export interface HostResp {
+  keyRequired: boolean;
+  instance?: string;
+}
+
 export interface ErrorResp {
   error: string;
 }
