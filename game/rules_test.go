@@ -1,6 +1,8 @@
 package game
 
 import (
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -116,6 +118,43 @@ func (g *game) ok(c *Client, a Action) {
 	if err := g.r.Do(c, a); err != nil {
 		g.t.Fatalf("%s %+v: unexpected error: %v", c.Name, a, err)
 	}
+	g.checkViews()
+}
+
+// checkViews проверяет, что клиенты получают массивы, а не null: клиент
+// рисует такие поля без проверки и падает на null.
+func (g *game) checkViews() {
+	g.t.Helper()
+	for _, c := range append([]*Client{g.host}, g.players...) {
+		if fields := nilSlices("View", reflect.ValueOf(g.r.View(c))); len(fields) > 0 {
+			g.t.Fatalf("%s: в JSON уйдёт null вместо массива: %v", c.Name, fields)
+		}
+	}
+}
+
+// nilSlices возвращает пути к nil-срезам, у которых в JSON нет omitempty.
+func nilSlices(path string, v reflect.Value) []string {
+	var out []string
+	switch v.Kind() { //nolint:exhaustive // остальные виды не содержат срезов
+	case reflect.Pointer:
+		if !v.IsNil() {
+			out = nilSlices(path, v.Elem())
+		}
+	case reflect.Slice:
+		for i := range v.Len() {
+			out = append(out, nilSlices(fmt.Sprintf("%s[%d]", path, i), v.Index(i))...)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			field, value := v.Type().Field(i), v.Field(i)
+			name := path + "." + field.Name
+			if value.Kind() == reflect.Slice && value.IsNil() && !strings.Contains(field.Tag.Get("json"), "omitempty") {
+				out = append(out, name)
+			}
+			out = append(out, nilSlices(name, value)...)
+		}
+	}
+	return out
 }
 
 func (g *game) fails(c *Client, a Action, wantErr string) {
@@ -587,6 +626,17 @@ func TestFinalMissingStakesDefaultToOne(t *testing.T) {
 			t.Errorf("missing stake = %d (set %v), want 1", s.stake, s.stakeSet)
 		}
 	})
+}
+
+// ---- view ----
+
+// Комната без игроков и зрителей: все списки пустые, но не null.
+func TestViewEmptyRoom(t *testing.T) {
+	t.Parallel()
+	r := testRoom()
+	t.Cleanup(r.Close)
+	g := &game{t: t, r: r, host: join(t, r, "Ведущий", RoleShowman)}
+	g.checkViews()
 }
 
 // ---- showman ----
