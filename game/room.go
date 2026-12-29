@@ -1,6 +1,7 @@
 package game
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -274,22 +275,19 @@ func (r *Room) MediaKeyOK(k string) bool {
 	return subtle.ConstantTimeCompare([]byte(k), []byte(r.mediaKey)) == 1
 }
 
-// Media читает медиафайл пакета по логическому пути (например, "Images/a.png").
-func (r *Room) Media(p string) ([]byte, error) {
-	f, ok := r.pack.Archive.Media(p)
-	if !ok {
+// Media открывает медиафайл пакета по логическому пути (например, "Images/a.png").
+// Файл читается из архива по мере надобности, целиком в память он не попадает.
+// Закрыть его должен вызывающий; когда ctx отменён, долгая перемотка прерывается.
+func (r *Room) Media(ctx context.Context, p string) (io.ReadSeekCloser, error) {
+	f, err := r.pack.Archive.MediaReader(ctx, p)
+	var missing siq.MediaNotFoundError
+	if errors.As(err, &missing) {
 		return nil, mediaNotFoundError(p)
 	}
-	rc, err := f.Open()
 	if err != nil {
 		return nil, fmt.Errorf("файл %q: %w", p, err)
 	}
-	data, err := io.ReadAll(rc)
-	err = errors.Join(err, rc.Close())
-	if err != nil {
-		return nil, fmt.Errorf("файл %q: %w", p, err)
-	}
-	return data, nil
+	return f, nil
 }
 
 // ---- вспомогательное ----

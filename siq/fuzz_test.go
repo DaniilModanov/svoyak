@@ -88,6 +88,33 @@ func buildZip(tb testing.TB, content []byte) []byte {
 	return buf.Bytes()
 }
 
+// exerciseSeek reads the last bytes of a media file and then the first ones.
+func exerciseSeek(t *testing.T, a *Archive, path string) {
+	t.Helper()
+	r, err := a.MediaReader(t.Context(), path)
+	if err != nil {
+		return
+	}
+	for _, whence := range []int{io.SeekEnd, io.SeekStart} {
+		size, err := r.Seek(0, whence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size > 1<<20 {
+			break // too slow for fuzzing
+		}
+		if _, err := r.Seek(max(size-4, 0), io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.CopyN(io.Discard, r, 4); err != nil {
+			t.Logf("read media: %v", err)
+		}
+	}
+	if err := r.Close(); err != nil {
+		t.Logf("close media: %v", err)
+	}
+}
+
 // exercise calls every accessor that game and server use on a parsed package.
 func exercise(t *testing.T, p *Package) {
 	t.Helper()
@@ -161,6 +188,7 @@ func FuzzRead(f *testing.F) {
 			if err := rc.Close(); err != nil {
 				t.Logf("close media: %v", err)
 			}
+			exerciseSeek(t, a, it.MediaPath())
 		})
 		if err := a.Close(); err != nil {
 			t.Fatal(err)

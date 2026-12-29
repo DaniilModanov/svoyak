@@ -24,11 +24,14 @@ const appCSP = "default-src 'self'; " +
 // these files, and the sandbox alone already isolates them.
 const mediaCSP = "sandbox allow-scripts"
 
+// noSniff keeps browsers from guessing a type other than Content-Type.
+const noSniff = "nosniff"
+
 // withSecurityHeaders adds the headers every response needs.
 func withSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Content-Type-Options", noSniff)
 		// Room IDs are in the client's URL; external pack media must not
 		// receive them.
 		h.Set("Referrer-Policy", "same-origin")
