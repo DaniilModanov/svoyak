@@ -1,17 +1,20 @@
-# Те же проверки, что и локально: `make check` (формат, go mod tidy, go vet,
-# golangci-lint, проверки веб-клиента, govulncheck, тесты под -race) и сборка
-# всех пакетов. Версии линтеров закреплены в Makefile и package-lock.json.
+# Те же проверки, что и локально: вместе задания покрывают `make check`. Версии
+# линтеров закреплены в Makefile и package-lock.json.
+# Имена заданий — обязательные проверки в защите ветки main: переименовал
+# задание — поменяй и там, иначе PR будет вечно ждать старое имя.
 name: CI
 
+# push только в main: для ветки с открытым PR второй такой же запуск не нужен.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  check:
+  go-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -27,15 +30,51 @@ jobs:
           cache-dependency-path: |
             go.mod
             Makefile
+      - name: Lint (gofumpt, go mod tidy, go vet, golangci-lint)
+        run: make go-lint
+      - name: Vulnerabilities (govulncheck)
+        run: make vuln
+
+  web-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Build
-        run: go build ./...
-      - name: Lint (gofumpt, go mod tidy, go vet, golangci-lint, веб-клиент)
-        run: make lint
-      - name: Vulnerabilities (govulncheck)
-        run: make vuln
-      - name: Test (-race)
+      - name: Lint (tsc, ESLint, Stylelint, html-validate, Prettier)
+        run: make web-lint
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Ключ кэша не зависит от задания, а кэш занимает первый сохранивший.
+          # Он отдан go-lint: там сборка линтеров, здесь только стандартная библиотека.
+          cache: false
+      - name: Build (linux, darwin, windows)
+        run: make build
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # см. build
+      - name: Test (-race, порог покрытия)
         run: make test

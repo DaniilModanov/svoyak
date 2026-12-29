@@ -44,10 +44,11 @@ go run ./cmd/server            # http://localhost:8080
 
 ```sh
 make hooks   # один раз: включить pre-commit hook (.githooks/pre-commit)
-make check   # формат, go mod tidy, go vet, golangci-lint, веб-клиент, govulncheck, тесты под -race — то же запускает CI
+make check   # формат, go mod tidy, go vet, golangci-lint, веб-клиент, govulncheck, сборка под linux/darwin/windows, тесты под -race с порогом покрытия — то же запускает CI
 make lint    # только линтеры; make fmt исправляет формат
 make web-lint # только веб-клиент: tsc, ESLint, Stylelint, html-validate, Prettier (то же — npm run lint)
 make contract # обновить типы протокола для клиента по структурам Go
+make test    # тесты под -race и порог покрытия (COVERAGE_MIN в Makefile)
 make fuzz    # короткий прогон fuzz-тестов парсера и комнаты (FUZZTIME=1m make fuzz — подольше)
 ```
 
@@ -59,8 +60,8 @@ make fuzz    # короткий прогон fuzz-тестов парсера и
 из структур Go: если протокол изменился, а клиент нет, упадёт `TestWebContract` или `tsc`.
 
 Если в коммите есть файлы клиента или настройки его проверок, hook запускает `make web-lint`. Если в коммите есть Go-файлы, hook проверяет формат и golangci-lint по всему проекту, `go vet`/`go test` — для изменённых пакетов;
-`go mod tidy` — если менялся `go.mod`. GitHub Actions ([ci.yml](.github/workflows/ci.yml)) на каждый push и PR
-запускает те же цели `make` и `go build ./...`. Правила для разработчиков и агентов собраны в [AGENTS.md](AGENTS.md).
+`go mod tidy` — если менялся `go.mod`. GitHub Actions ([ci.yml](.github/workflows/ci.yml)) на каждый PR и push в `main`
+запускает те же цели `make` четырьмя заданиями: `go-lint` (с govulncheck), `web-lint`, `build`, `test`. Правила для разработчиков и агентов собраны в [AGENTS.md](AGENTS.md).
 
 ## Устройство
 

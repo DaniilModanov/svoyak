@@ -11,17 +11,32 @@ GOVULNCHECK_VERSION := v1.11.0
 GOLANGCI_LINT := $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 GOVULNCHECK := $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 
-.PHONY: check lint test fmt fmt-check tidy-check vet golangci-lint web-lint contract vuln fuzz hooks
+# Минимальное покрытие тестами, %: уровень на момент SAN-14, поэтому любое снижение
+# роняет `make test`. Покрытие выросло — подними порог; ниже 80 для game и siq нельзя.
+COVERAGE_MIN := total=75.06 svoyak/game=80.58 svoyak/siq=88.70
+
+# Системы, под которые проект обязан собираться.
+BUILD_OS := linux darwin windows
+
+.PHONY: check lint go-lint build test fmt fmt-check tidy-check vet golangci-lint web-lint contract vuln fuzz hooks
 
 ## check: всё, что должно быть зелёным перед коммитом и в CI
-check: lint vuln test
+check: lint vuln build test
 
 ## lint: формат, go.mod, go vet, golangci-lint и проверки веб-клиента
-lint: fmt-check tidy-check vet golangci-lint web-lint
+lint: go-lint web-lint
 
-## test: все тесты под race-детектором, в случайном порядке, без кэша
+## go-lint: формат, go.mod, go vet и golangci-lint
+go-lint: fmt-check tidy-check vet golangci-lint
+
+## build: сборка всех пакетов под linux, darwin и windows
+build:
+	set -e; for os in $(BUILD_OS); do echo "GOOS=$$os go build ./..."; GOOS=$$os $(GO) build ./...; done
+
+## test: все тесты под race-детектором, в случайном порядке, без кэша, и порог покрытия
 test:
-	$(GO) test -race -shuffle=on -count=1 ./...
+	$(GO) test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+	./scripts/coverage.sh coverage.out $(COVERAGE_MIN)
 
 ## fmt: отформатировать код
 fmt: node_modules/.package-lock.json
