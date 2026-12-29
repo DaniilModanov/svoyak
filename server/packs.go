@@ -80,23 +80,27 @@ type PackStore struct {
 	pending map[string]*upload    // uploads not yet taken by a room
 	owned   map[*game.Pack]string // uploads taken by a room → file path
 	writing int                   // uploads still being received
+
+	disk *diskQuota
 }
 
 // NewPackStore opens the store. Uploads left over from a previous run stay
 // until CleanUploads.
-func NewPackStore(dir, uploadDir string, maxLive int) (*PackStore, error) {
+func NewPackStore(dir, uploadDir string, maxLive int, maxStored int64) (*PackStore, error) {
 	if err := os.MkdirAll(uploadDir, uploadDirPerm); err != nil {
 		return nil, fmt.Errorf("папка загрузок: %w", err)
 	}
 	return &PackStore{
 		dir: dir, uploadDir: uploadDir, maxLive: maxLive,
 		byID: map[string]*packEntry{}, pending: map[string]*upload{}, owned: map[*game.Pack]string{},
+		disk: &diskQuota{max: maxStored, sizes: map[string]int64{}},
 	}, nil
 }
 
 // CleanUploads deletes the uploads left over from a previous run that are at
 // least minAge old, except the packs with these IDs: saved rooms play them.
-// Files with other names are not the server's. Call it before Add.
+// Files with other names are not the server's. The rest count towards the space
+// uploads may take. Call it before Add.
 func (ps *PackStore) CleanUploads(keep map[string]bool, minAge time.Duration) {
 	old, err := filepath.Glob(filepath.Join(ps.uploadDir, uploadPrefix+"*"+packExt))
 	if err != nil {
@@ -104,13 +108,17 @@ func (ps *PackStore) CleanUploads(keep map[string]bool, minAge time.Duration) {
 	}
 	for _, f := range old {
 		id := strings.TrimSuffix(filepath.Base(f), packExt)
-		if !uploadID.MatchString(id) || keep[id] {
+		if !uploadID.MatchString(id) {
 			continue
 		}
-		if info, err := os.Stat(f); minAge > 0 && (err != nil || time.Since(info.ModTime()) < minAge) {
+		info, err := os.Stat(f)
+		if err == nil {
+			ps.disk.add(f, info.Size())
+		}
+		if keep[id] || (minAge > 0 && (err != nil || time.Since(info.ModTime()) < minAge)) {
 			continue
 		}
-		removeFile(f)
+		ps.removeFile(f)
 	}
 }
 
@@ -211,7 +219,7 @@ func (ps *PackStore) Release(p *game.Pack) {
 	delete(ps.owned, p)
 	ps.mu.Unlock()
 	if ok {
-		discard(p, path)
+		ps.discard(p, path)
 	}
 }
 
@@ -227,7 +235,7 @@ func (ps *PackStore) Expire(now time.Time, ttl time.Duration) {
 	}
 	ps.mu.Unlock()
 	for _, u := range old {
-		discard(u.entry.pack, u.path)
+		ps.discard(u.entry.pack, u.path)
 	}
 }
 
@@ -237,10 +245,10 @@ func (ps *PackStore) Close() {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	for _, u := range ps.pending {
-		discard(u.entry.pack, u.path)
+		ps.discard(u.entry.pack, u.path)
 	}
 	for p, path := range ps.owned {
-		discard(p, path)
+		ps.discard(p, path)
 	}
 	for _, e := range ps.byID {
 		if e.pack == nil {
@@ -253,11 +261,6 @@ func (ps *PackStore) Close() {
 	clear(ps.pending)
 	clear(ps.owned)
 	clear(ps.byID)
-}
-
-func discard(p *game.Pack, path string) {
-	closePack(p, path)
-	removeFile(path)
 }
 
 func closePack(p *game.Pack, path string) {
@@ -282,12 +285,12 @@ func (ps *PackStore) Add(r io.Reader, filename string) (PackInfo, error) {
 	}()
 	id := uploadPrefix + randhex.String(uploadIDBytes)
 	path := ps.uploadPath(id)
-	if err := saveFile(path, r); err != nil {
+	if err := ps.saveFile(path, r); err != nil {
 		return PackInfo{}, err
 	}
 	e := openEntry(id, path, filepath.Base(filename), true)
 	if e.pack == nil {
-		removeFile(path)
+		ps.removeFile(path)
 		return PackInfo{}, fmt.Errorf("%w: %s", errPackInvalid, e.info.Error)
 	}
 	ps.mu.Lock()
@@ -296,17 +299,22 @@ func (ps *PackStore) Add(r io.Reader, filename string) (PackInfo, error) {
 	return e.info, nil
 }
 
+func (ps *PackStore) discard(p *game.Pack, path string) {
+	closePack(p, path)
+	ps.removeFile(path)
+}
+
 func (ps *PackStore) uploadPath(id string) string {
 	return filepath.Join(ps.uploadDir, id+packExt)
 }
 
 // saveFile writes r to a new file and leaves nothing behind on failure.
-func saveFile(path string, r io.Reader) error {
+func (ps *PackStore) saveFile(path string, r io.Reader) error {
 	f, err := os.Create(path) //nolint:gosec // G304: путь собран сервером из папки загрузок и случайного ID
 	if err != nil {
 		return fmt.Errorf("создать файл: %w", err)
 	}
-	_, err = io.Copy(f, r)
+	_, err = io.Copy(&quotaWriter{file: f, path: path, disk: ps.disk}, r)
 	if err == nil {
 		err = f.Sync() // a saved room will need it even after a power cut
 	}
@@ -315,16 +323,61 @@ func saveFile(path string, r io.Reader) error {
 		err = syncDir(filepath.Dir(path))
 	}
 	if err != nil {
-		removeFile(path)
+		ps.removeFile(path)
 		return fmt.Errorf("сохранить файл: %w", err)
 	}
 	return nil
 }
 
-func removeFile(path string) {
+func (ps *PackStore) removeFile(path string) {
 	if err := os.Remove(path); err != nil {
 		log.Printf("пакеты: удаление %s: %v", path, err)
+		return
 	}
+	ps.disk.forget(path)
+}
+
+// errNoSpace is returned when uploads take all the space they may.
+var errNoSpace = errors.New("место для загрузок кончилось")
+
+// diskQuota limits the space all uploads take together, including those being
+// received and those no room has claimed after a restart.
+type diskQuota struct {
+	max int64
+
+	mu    sync.Mutex
+	used  int64
+	sizes map[string]int64 // path → bytes
+}
+
+// add counts n more bytes of the file, whether they fit or not.
+func (q *diskQuota) add(path string, n int64) (fits bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.used += n
+	q.sizes[path] += n
+	return q.used <= q.max
+}
+
+func (q *diskQuota) forget(path string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.used -= q.sizes[path]
+	delete(q.sizes, path)
+}
+
+// quotaWriter writes the file while it fits.
+type quotaWriter struct {
+	file *os.File
+	path string
+	disk *diskQuota
+}
+
+func (w *quotaWriter) Write(p []byte) (int, error) {
+	if !w.disk.add(w.path, int64(len(p))) {
+		return 0, errNoSpace
+	}
+	return w.file.Write(p) //nolint:wrapcheck // обёртка прозрачна: ошибку диска отдаём как есть
 }
 
 func openEntry(id, path, file string, uploaded bool) *packEntry {

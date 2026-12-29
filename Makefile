@@ -21,10 +21,10 @@ BUILD_OS := linux darwin windows
 
 .PHONY: check lint go-lint build test fmt fmt-check tidy-check vet golangci-lint web-lint web-test contract vuln fuzz hooks funnel-server
 
-## funnel-server: сервер для игры через Tailscale Funnel; доступ из интернета не открывает (PORT=9000 — другой порт)
+## funnel-server: сервер для игры через Tailscale Funnel; доступ из интернета не открывает (PORT=9000 — другой порт, KEY_FILE=файл — свой ключ хозяина)
 PORT ?= 8080
 funnel-server:
-	@GO="$(GO)" ./scripts/funnel-server.sh $(PORT)
+	@GO="$(GO)" KEY_FILE="$(KEY_FILE)" ./scripts/funnel-server.sh "$(PORT)"
 
 ## check: всё, что должно быть зелёным перед коммитом и в CI
 check: lint vuln build test web-test

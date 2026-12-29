@@ -4,7 +4,7 @@
 
 /**
  * @import {
- *   Action, CreateReq, ErrorResp, JoinReq, JoinResp, LeftView, PackInfo, Person, Phase, Role, RoomInfo,
+ *   Action, CreateReq, ErrorResp, HostResp, JoinReq, JoinResp, LeftView, PackInfo, Person, Phase, Role, RoomInfo,
  *   ResultView, RoomResp, Content, QuestionView, SeatView, ThemeView, TimerOptions, TimerPreset, TimerSettings, TimerValues, View,
  * } from '../types/contract.d.ts'
  */
@@ -108,6 +108,13 @@ const store = {
   clearToken(id) {
     localStorage.removeItem('svoyak:room:' + id);
   },
+  /** Ключ хозяина живёт, пока открыта вкладка: обычно он новый при каждом запуске сервера. */
+  get hostKey() {
+    return sessionStorage.getItem('svoyak:hostKey') || '';
+  },
+  set hostKey(v) {
+    sessionStorage.setItem('svoyak:hostKey', v);
+  },
 };
 
 /** Изменяемое состояние клиента. */
@@ -118,6 +125,8 @@ const state = {
   rooms: new Map(),
   /** Наборы таймеров и границы своих; до их загрузки «Свои» недоступны. @type {TimerOptions | undefined} */
   timerOptions: undefined,
+  /** Сервер открыт интернету: создавать игры и видеть списки можно только с ключом хозяина. */
+  isKeyRequired: false,
   /** @type {{ id: string, token: string, clientId: string, events: EventSource } | undefined} */
   connection: undefined,
   /** Последнее состояние с сервера. @type {View | undefined} */
@@ -145,6 +154,17 @@ const state = {
 /** Сервер ответил, что такой комнаты у него нет. */
 class GoneError extends Error {}
 
+/** Сервер не принял ключ хозяина. */
+class HostKeyError extends Error {}
+
+/** Заголовок с ключом хозяина; в адрес ключ не попадает никогда. */
+function hostKeyHeaders() {
+  /** @type {Record<string, string>} */
+  const headers = {};
+  if (store.hostKey) headers['X-Host-Key'] = store.hostKey;
+  return headers;
+}
+
 const OFFLINE_TEXT = 'Нет связи с сервером';
 
 /**
@@ -159,13 +179,14 @@ const statusText = (status) =>
  * @template T
  * @param {'GET' | 'POST'} method
  * @param {string} url
- * @param {{ body?: Action | CreateReq | JoinReq, token?: string }} [params] token — токен участника;
- *   он идёт только в заголовке: адреса запросов попадают в журналы и историю
+ * @param {{ body?: Action | CreateReq | JoinReq, token?: string, isHost?: boolean }} [params] token — токен
+ *   участника, isHost — приложить ключ хозяина; оба идут только в заголовках: адреса запросов попадают
+ *   в журналы и историю
  * @returns {Promise<T>}
  */
-async function api(method, url, { body, token } = {}) {
+async function api(method, url, { body, token, isHost = false } = {}) {
   /** @type {Record<string, string>} */
-  const headers = {};
+  const headers = isHost ? hostKeyHeaders() : {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token !== undefined) headers['Authorization'] = `Bearer ${token}`;
   /** @type {Response} */
@@ -184,6 +205,7 @@ async function api(method, url, { body, token } = {}) {
   }
   // 404 без нашего объяснения прислал не сервер, а туннель, за которым его сейчас нет.
   if (response.status === 404 && data.error) throw new GoneError(data.error);
+  if (response.status === 401) throw new HostKeyError(data.error || 'Нужен ключ хозяина');
   if (!response.ok) throw new Error(data.error || statusText(response.status));
   return data;
 }
@@ -212,6 +234,7 @@ function upload(file, onProgress) {
     const body = new FormData();
     body.append('file', file);
     xhr.open('POST', '/api/packs');
+    for (const [name, value] of Object.entries(hostKeyHeaders())) xhr.setRequestHeader(name, value);
     xhr.upload.addEventListener('progress', (event) => {
       if (event.lengthComputable) onProgress(event.loaded / event.total);
     });
@@ -252,6 +275,14 @@ const ROLE_HTML = `<fieldset class="field" style="border:0;padding:0;margin:0">
             </div>
           </fieldset>`;
 
+const HOST_KEY_HTML = `<form class="form" data-form="hostKey" id="hostKeyForm" hidden>
+          <label class="field"><span>Ключ хозяина</span>
+            <input class="input" id="hostKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+          </label>
+          <p class="hint">Он показан в окне, где запущен сервер. Чтобы играть, ключ не нужен: откройте ссылку-приглашение.</p>
+          <button class="btn" type="submit">Продолжить</button>
+        </form>`;
+
 function renderHome() {
   document.title = 'Свояк — сетевая «Своя игра»';
   app.innerHTML = `
@@ -265,7 +296,8 @@ function renderHome() {
     <div class="home-grid">
       <section class="card" aria-labelledby="create-h">
         <h2 id="create-h">Создать игру</h2>
-        <form class="form" data-form="create">
+        ${HOST_KEY_HTML}
+        <form class="form" data-form="create" id="createForm" hidden>
           <label class="field"><span>Название комнаты</span>
             <input class="input" name="roomName" maxlength="60" placeholder="Пятничная игра">
           </label>
@@ -303,10 +335,67 @@ function renderHome() {
     store.name = input.value.trim();
   });
   get('#timerPresets', HTMLElement).addEventListener('change', showTimers);
-  loadPacks();
   loadTimers();
+  loadHost();
+  state.homeTimer = setInterval(() => {
+    if (!isLocked()) loadRooms();
+  }, 4000);
+}
+
+/* ---------- ключ хозяина ---------- */
+
+const isLocked = () => state.isKeyRequired && !store.hostKey;
+
+/** Узнаёт, нужен ли ключ, и открывает форму ключа или создания игры. */
+async function loadHost() {
+  try {
+    /** @type {HostResp} */
+    const host = await api('GET', '/api/host');
+    state.isKeyRequired = host.keyRequired;
+  } catch {
+    // Нет связи: об этом скажут списки. Если ключ всё же нужен, его отсутствие заметит сервер.
+  }
+  showHome();
+}
+
+function showHome() {
+  const keyForm = find('#hostKeyForm', HTMLElement);
+  if (!keyForm) return; // уже ушли с главной
+  keyForm.hidden = !isLocked();
+  get('#createForm', HTMLElement).hidden = isLocked();
+  if (isLocked()) {
+    get('#roomList', HTMLElement).innerHTML =
+      '<p class="empty">Чтобы войти в игру, откройте ссылку-приглашение. Список игр виден только с ключом хозяина.</p>';
+    return;
+  }
+  loadPacks();
   loadRooms();
-  state.homeTimer = setInterval(loadRooms, 4000);
+}
+
+/** Ключ не подошёл, например сервер перезапустили с новым: спрашиваем снова. */
+function forgetHostKey() {
+  store.hostKey = '';
+  state.isKeyRequired = true;
+  showHome();
+}
+
+async function enterHostKey() {
+  const input = get('#hostKey', HTMLInputElement);
+  const key = input.value.trim();
+  if (!/^[!-~]+$/.test(key)) {
+    toast('Введите ключ: латинские буквы, цифры и знаки без пробелов');
+    return;
+  }
+  store.hostKey = key;
+  try {
+    await api('POST', '/api/host', { isHost: true });
+  } catch (error) {
+    store.hostKey = '';
+    toast(errorText(error));
+    return;
+  }
+  input.value = '';
+  showHome();
 }
 
 /* ---------- таймеры новой комнаты ---------- */
@@ -392,13 +481,14 @@ async function loadPacks() {
   const select = get('#packSelect', HTMLSelectElement);
   try {
     /** @type {PackInfo[]} */
-    const packs = await api('GET', '/api/packs');
+    const packs = await api('GET', '/api/packs', { isHost: true });
     const options = packs
       .filter((p) => !p.error)
       .map((p) => `<option value="${esc(p.id)}">${esc(p.name)} — ${p.rounds} раунд., ${p.questions} вопр.</option>`);
     select.innerHTML = options.join('') || '<option value="">Нет пакетов — загрузите .siq</option>';
-  } catch {
+  } catch (error) {
     select.innerHTML = '<option value="">Не удалось получить список</option>';
+    if (error instanceof HostKeyError) forgetHostKey();
   }
 }
 
@@ -441,13 +531,14 @@ async function loadRooms() {
   if (!list) return;
   try {
     /** @type {RoomInfo[]} */
-    const rooms = await api('GET', '/api/rooms');
+    const rooms = await api('GET', '/api/rooms', { isHost: true });
     state.rooms = new Map(rooms.map((r) => [r.id, r]));
     list.innerHTML =
       rooms.map((r) => roomItemHtml(r)).join('') ||
       '<p class="empty">Пока никто не играет. Создайте первую комнату.</p>';
-  } catch {
-    list.innerHTML = '<p class="empty">Сервер недоступен</p>';
+  } catch (error) {
+    list.innerHTML = `<p class="empty">${esc(errorText(error))}</p>`;
+    if (error instanceof HostKeyError) forgetHostKey();
   }
 }
 
@@ -488,11 +579,14 @@ async function createRoom(form) {
   const button = get('#createBtn', HTMLButtonElement);
   button.disabled = true;
   try {
+    // Сначала ключ, потом файл: иначе об ошибке узнали бы после долгой загрузки.
+    if (state.isKeyRequired) await api('POST', '/api/host', { isHost: true });
     const file = get('#packFile', HTMLInputElement).files?.[0];
     const packId = file ? await uploadPack(file, button) : formText(data, 'packId');
     if (!packId) throw new Error('Выберите или загрузите пакет');
     /** @type {JoinResp} */
     const joined = await api('POST', '/api/rooms', {
+      isHost: true,
       body: {
         userName: name,
         roomName: formText(data, 'roomName'),
@@ -509,6 +603,7 @@ async function createRoom(form) {
     toast(errorText(error));
     button.disabled = false;
     button.textContent = 'Создать комнату';
+    if (error instanceof HostKeyError) forgetHostKey();
   }
 }
 
@@ -2197,7 +2292,7 @@ function releaseSeat(data) {
  * @type {Record<string, (data: DOMStringMap) => void>}
  */
 const UI_ACTIONS = {
-  refreshRooms: loadRooms,
+  refreshRooms: () => (isLocked() ? undefined : loadRooms()),
   join: joinFromList,
   invite,
   copyResults,
@@ -2239,6 +2334,7 @@ const inputText = (selector) => get(selector, HTMLInputElement).value.trim();
  */
 const FORMS = {
   create: createRoom,
+  hostKey: enterHostKey,
   join: joinFromLink,
   chat: sendChat,
   bid: () => send({ type: 'bid', kind: 'raise', amount: Number(inputText('#bidAmount')) }),

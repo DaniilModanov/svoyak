@@ -122,6 +122,7 @@ const (
 	showmanName = "Ведущий"
 	annaName    = "Анна"
 	lockWord    = "тайна"
+	packsPath   = "/api/packs"
 	homeA       = "198.51.100.1"
 	homeB       = "198.51.100.2"
 )

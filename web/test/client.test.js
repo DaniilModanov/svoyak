@@ -143,6 +143,13 @@ const rootStyle = new Map();
 /** Элементы, созданные через document.createElement. */
 const created = {};
 const storage = new Map();
+/** Хранилище вкладки: в нём живёт ключ хозяина. */
+const tabStorage = new Map();
+const fakeStorage = (map) => ({
+  getItem: (key) => map.get(key) ?? null,
+  setItem: (key, value) => map.set(key, value),
+  removeItem: (key) => map.delete(key),
+});
 const listeners = {};
 const server = {
   /** @type {{ method: string, url: string, headers: Record<string, string>, body?: string }[]} */
@@ -155,6 +162,7 @@ Object.assign(globalThis, {
   Element: FakeElement,
   HTMLElement: FakeElement,
   HTMLInputElement: FakeElement,
+  HTMLSelectElement: FakeElement,
   HTMLFormElement: FakeForm,
   HTMLButtonElement: FakeButton,
   HTMLVideoElement: FakeVideo,
@@ -179,11 +187,8 @@ Object.assign(globalThis, {
       listeners[name] = listener;
     },
   },
-  localStorage: {
-    getItem: (key) => storage.get(key) ?? null,
-    setItem: (key, value) => storage.set(key, value),
-    removeItem: (key) => storage.delete(key),
-  },
+  localStorage: fakeStorage(storage),
+  sessionStorage: fakeStorage(tabStorage),
   location: { hash: '#/room/r1', href: 'http://192.168.0.5:8080/#/room/r1' },
   addEventListener(name, listener) {
     listeners[name] = listener;
@@ -1211,4 +1216,176 @@ test('ни один вид формулы не проходит в CSV', async (
     lines.map((line) => /^2;"(.*)";-400;/.exec(line)?.[1]),
     Object.values(cases),
   );
+});
+
+const HOST_KEY = 'abcde-fghjk-mnpqr-stuvw';
+const HOME = ['userName', 'timerPresets', 'timerFields', 'timersHint', 'hostKeyForm', 'hostKey', 'createForm'];
+const HOME_LISTS = ['packSelect', 'packFile', 'roomList', 'uploadProgress'];
+
+/** Открывает главную страницу сервера, которому нужен ключ хозяина (или нет). */
+async function openHome(t, keyRequired) {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  for (const id of [...HOME, ...HOME_LISTS]) elements[`#${id}`] = new FakeElement();
+  elements['#uploadProgress'].querySelector = () => Object.assign(new FakeElement(), { style: {} });
+  elements['#createBtn'] = new FakeButton({});
+  tabStorage.clear();
+  storage.set('svoyak:name', 'Ведущий');
+  const { hash } = location;
+  location.hash = '';
+  t.after(async () => {
+    location.hash = hash;
+    await openRoom(); // останавливает опрос списка игр
+    for (const id of [...HOME, ...HOME_LISTS, 'createBtn']) delete elements[`#${id}`];
+    tabStorage.clear();
+  });
+  Object.assign(server.answers, {
+    'GET /api/host': [200, { keyRequired }],
+    'POST /api/host': [200, { ok: true }],
+    'GET /api/packs': [200, []],
+    'GET /api/rooms': [200, []],
+  });
+  listeners.hashchange();
+  await settle();
+}
+
+async function submitForm(name) {
+  const form = new FakeForm();
+  form.dataset.form = name;
+  listeners.submit({ target: form, preventDefault() {} });
+  await settle();
+}
+
+async function submitKey(key) {
+  elements['#hostKey'].value = key;
+  await submitForm('hostKey');
+}
+
+const sent = () => server.requests.map((r) => `${r.method} ${r.url}`);
+const lastToast = () => elements['#toasts'].children.at(-1).textContent;
+
+test('без ключа на сервере главная работает как раньше и о ключе не спрашивает', async (t) => {
+  await openHome(t, false);
+  assert.equal(elements['#hostKeyForm'].hidden, true);
+  assert.equal(elements['#createForm'].hidden, false);
+  assert.ok(sent().includes('GET /api/packs'));
+  assert.ok(sent().includes('GET /api/rooms'));
+  assert.ok(server.requests.every((r) => !('X-Host-Key' in r.headers)));
+});
+
+test('ключ хозяина спрашивают один раз и шлют только в заголовке', async (t) => {
+  await openHome(t, true);
+  assert.equal(elements['#hostKeyForm'].hidden, false);
+  assert.equal(elements['#createForm'].hidden, true);
+  assert.match(elements['#roomList'].innerHTML, /ссылку-приглашение/);
+  t.mock.timers.tick(20_000);
+  await settle();
+  assert.deepEqual(
+    sent().filter((r) => r !== 'GET /api/timers'),
+    ['GET /api/host'],
+    'без ключа списки не запрашивают',
+  );
+
+  server.requests = [];
+  await submitKey(` ${HOST_KEY} `);
+  assert.deepEqual(sent(), ['POST /api/host', 'GET /api/packs', 'GET /api/rooms']);
+  assert.equal(elements['#hostKeyForm'].hidden, true);
+  assert.equal(elements['#createForm'].hidden, false);
+  assert.equal(elements['#hostKey'].value, '');
+
+  listeners.hashchange(); // вернулись на главную: ключ ещё помнят
+  await settle();
+  assert.equal(elements['#hostKeyForm'].hidden, true);
+  for (const r of server.requests) {
+    assert.ok(!r.url.includes(HOST_KEY) && !r.body?.includes(HOST_KEY));
+    if (r.url !== '/api/host' && r.url !== '/api/timers') assert.equal(r.headers['X-Host-Key'], HOST_KEY, r.url);
+  }
+  assert.ok(!storage.values().toArray().includes(HOST_KEY), 'ключ не остаётся после закрытия вкладки');
+});
+
+test('неверный ключ не запоминают, а непохожий на ключ не отправляют', async (t) => {
+  await openHome(t, true);
+  server.requests = [];
+  await submitKey('ключ по-русски');
+  assert.deepEqual(sent(), []);
+  assert.match(lastToast(), /латинские/);
+
+  server.answers['POST /api/host'] = [401, { error: 'Неверный ключ хозяина' }];
+  await submitKey('wrong-wrong-wrong');
+  assert.equal(lastToast(), 'Неверный ключ хозяина');
+  assert.equal(elements['#hostKeyForm'].hidden, false);
+  assert.equal(tabStorage.get('svoyak:hostKey'), '');
+});
+
+test('после перезапуска с новым ключом страница спрашивает его снова', async (t) => {
+  await openHome(t, true);
+  await submitKey(HOST_KEY);
+  server.answers['GET /api/rooms'] = [401, { error: 'Неверный ключ хозяина' }];
+  t.mock.timers.tick(4000);
+  await settle();
+  assert.equal(elements['#hostKeyForm'].hidden, false);
+  assert.equal(elements['#createForm'].hidden, true);
+});
+
+/** Запрос загрузки: запоминает заголовки и отвечает, что пакет принят. */
+class FakeUpload extends EventTarget {
+  static sent = [];
+  headers = {};
+  upload = new EventTarget();
+  status = 200;
+  responseText = '{"id":"u-1"}';
+
+  open(method, url) {
+    this.url = `${method} ${url}`;
+  }
+
+  setRequestHeader(name, value) {
+    this.headers[name] = value;
+  }
+
+  send() {
+    FakeUpload.sent.push(this);
+    this.dispatchEvent(new Event('load'));
+  }
+}
+
+test('ключ проверяют до загрузки пакета и прикладывают к ней и к созданию игры', async (t) => {
+  await openHome(t, true);
+  await submitKey(HOST_KEY);
+  const { FormData: RealFormData } = globalThis;
+  globalThis.XMLHttpRequest = FakeUpload;
+  globalThis.FormData = class extends RealFormData {
+    constructor() {
+      super(); // форма здесь ненастоящая
+    }
+  };
+  t.after(() => {
+    globalThis.FormData = RealFormData;
+    delete globalThis.XMLHttpRequest;
+  });
+  elements['#userName'].value = 'Ведущий';
+  elements['#packFile'].files = [new Blob(['siq'])];
+  server.answers['POST /api/rooms'] = [200, { roomId: 'r9', token: 'new-token' }];
+
+  server.requests = [];
+  await submitForm('create');
+  assert.deepEqual(sent(), ['POST /api/host', 'POST /api/rooms']);
+  assert.ok(server.requests.every((r) => r.headers['X-Host-Key'] === HOST_KEY));
+  assert.deepEqual(
+    FakeUpload.sent.map((r) => [r.url, r.headers]),
+    [['POST /api/packs', { 'X-Host-Key': HOST_KEY }]],
+  );
+  assert.equal(location.hash, '#/room/r9');
+
+  FakeUpload.sent = [];
+  server.answers['POST /api/host'] = [401, { error: 'Неверный ключ хозяина' }];
+  await submitForm('create');
+  assert.deepEqual(FakeUpload.sent, [], 'с неверным ключом файл не отправляют');
+  assert.equal(elements['#hostKeyForm'].hidden, false);
+});
+
+test('вошедшего по приглашению о ключе не спрашивают', async () => {
+  await openRoom();
+  await sendChat();
+  assert.ok(sent().every((r) => !r.endsWith('/api/host')));
+  assert.ok(server.requests.every((r) => !('X-Host-Key' in r.headers)));
 });

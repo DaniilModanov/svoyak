@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/netip"
@@ -29,14 +30,18 @@ import (
 // browser itself waits a few seconds before it reconnects.
 const minOfflineTimeout = 10 * time.Second
 
+// maxHostKeyFile is more than any key takes.
+const maxHostKeyFile = 4096
+
 var (
+	errNoHostKey      = errors.New("host-key-file: в файле нет ключа")
 	errOfflineTimeout = errors.New("offline-timeout: слишком мало")
 	errSavesPublic    = errors.New("saves: папка внутри -web, её содержимое увидели бы все")
 )
 
 // flags are the command line of the server.
 type flags struct {
-	addr, packs, webDir, uploads, saves, ipHeader, proxies string
+	addr, packs, webDir, uploads, saves, ipHeader, proxies, hostKeyFile, instance string
 
 	offlineTimeout time.Duration
 }
@@ -53,6 +58,10 @@ func main() {
 		"заголовок с адресом игрока от прокси или туннеля, например CF-Connecting-IP (по умолчанию заголовкам не верим)")
 	flag.StringVar(&f.proxies, "trusted-proxies", "127.0.0.0/8,::1/128",
 		"адреса и подсети прокси через запятую, от которых принимается -client-ip-header")
+	flag.StringVar(&f.hostKeyFile, "host-key-file", "",
+		"файл с ключом хозяина («-» — stdin): без ключа нельзя загружать пакеты, создавать комнаты и видеть их список")
+	flag.StringVar(&f.instance, "instance", "",
+		"метка запуска, которую вернёт GET /api/host: по ней скрипт узнаёт свой сервер")
 	flag.DurationVar(&f.offlineTimeout, "offline-timeout", game.DefaultConfig().OfflineTimeout,
 		"сколько ждать отключившегося, прежде чем освободить его место, например 5m или 90s")
 	flag.Parse()
@@ -65,13 +74,15 @@ func main() {
 // run serves until SIGINT or SIGTERM, and then shuts down. Go delivers both on
 // Windows too: Ctrl+C as SIGINT, closing the console window as SIGTERM.
 func run(f flags) error {
-	config := game.DefaultConfig()
-	config.OfflineTimeout = f.offlineTimeout
-	if config.OfflineTimeout < minOfflineTimeout {
-		return fmt.Errorf("%w: %v, нужно не меньше %v: столько занимает перезагрузка страницы",
-			errOfflineTimeout, config.OfflineTimeout, minOfflineTimeout)
+	config, err := gameConfig(f.offlineTimeout)
+	if err != nil {
+		return err
 	}
 	trusted, err := parseProxies(f.proxies)
+	if err != nil {
+		return err
+	}
+	hostKey, err := readHostKey(f.hostKeyFile, os.Stdin)
 	if err != nil {
 		return err
 	}
@@ -83,11 +94,7 @@ func run(f flags) error {
 		if openErr != nil {
 			return fmt.Errorf("web: %w", openErr)
 		}
-		defer func() {
-			if closeErr := root.Close(); closeErr != nil {
-				log.Print(closeErr)
-			}
-		}()
+		defer closeRoot(root)
 		if f.saves != "" && inside(f.webDir, f.saves) {
 			return fmt.Errorf("%w: %s", errSavesPublic, f.saves)
 		}
@@ -117,6 +124,8 @@ func run(f flags) error {
 
 		ClientIPHeader: f.ipHeader,
 		TrustedProxies: trusted,
+		HostKey:        hostKey,
+		Instance:       f.instance,
 	})
 	if err != nil {
 		return fmt.Errorf("запуск: %w", errors.Join(err, ln.Close()))
@@ -127,6 +136,45 @@ func run(f flags) error {
 	}
 	log.Print("Свояк остановлен")
 	return nil
+}
+
+func closeRoot(root *os.Root) {
+	if err := root.Close(); err != nil {
+		log.Print(err)
+	}
+}
+
+func gameConfig(offlineTimeout time.Duration) (game.Config, error) {
+	config := game.DefaultConfig()
+	config.OfflineTimeout = offlineTimeout
+	if offlineTimeout < minOfflineTimeout {
+		return config, fmt.Errorf("%w: %v, нужно не меньше %v: столько занимает перезагрузка страницы",
+			errOfflineTimeout, offlineTimeout, minOfflineTimeout)
+	}
+	return config, nil
+}
+
+// readHostKey takes the key from a file: the command line would show it to
+// everybody on this computer.
+func readHostKey(path string, stdin io.Reader) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	var data []byte
+	var err error
+	if path == "-" {
+		data, err = io.ReadAll(io.LimitReader(stdin, maxHostKeyFile))
+	} else {
+		data, err = os.ReadFile(path) //nolint:gosec // G304: путь задаёт владелец сервера
+	}
+	if err != nil {
+		return "", fmt.Errorf("host-key-file: %w", err)
+	}
+	key := strings.TrimSpace(string(data))
+	if key == "" { // a server without a key would be open to everybody
+		return "", errNoHostKey
+	}
+	return key, nil
 }
 
 // dataDir is the default place of a data folder. It is in the owner's profile:
