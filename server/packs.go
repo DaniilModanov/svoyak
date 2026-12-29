@@ -52,10 +52,13 @@ var ErrTooManyUploads = errors.New("Сервер перегружен загру
 var (
 	errPackNotFound = errors.New("Пакет не найден")
 	errPackBroken   = errors.New("Пакет не открывается")
+	errPackTaken    = errors.New("Пакет уже занят другой комнатой")
 	errPackInvalid  = errors.New("Не удалось прочитать пакет")
 )
 
 const (
+	packExt       = ".siq"
+	uploadPrefix  = "u-" // ID и имя файла загруженного пакета
 	uploadDirPerm = 0o750
 	uploadIDBytes = 16 // 128 бит: по ID загрузку можно взять в комнату
 	hashIDBytes   = 5
@@ -75,23 +78,67 @@ type PackStore struct {
 	writing int                   // uploads still being received
 }
 
-// NewPackStore opens the store. Uploads left over from a previous run are
-// deleted: no room can own them any more.
+// NewPackStore opens the store. Uploads left over from a previous run stay
+// until CleanUploads.
 func NewPackStore(dir, uploadDir string, maxLive int) (*PackStore, error) {
 	if err := os.MkdirAll(uploadDir, uploadDirPerm); err != nil {
 		return nil, fmt.Errorf("папка загрузок: %w", err)
-	}
-	if old, err := filepath.Glob(filepath.Join(uploadDir, "u-*.siq")); err == nil {
-		for _, f := range old {
-			if err := os.Remove(f); err != nil {
-				log.Printf("пакеты: не удалось удалить %s: %v", f, err)
-			}
-		}
 	}
 	return &PackStore{
 		dir: dir, uploadDir: uploadDir, maxLive: maxLive,
 		byID: map[string]*packEntry{}, pending: map[string]*upload{}, owned: map[*game.Pack]string{},
 	}, nil
+}
+
+// CleanUploads deletes the uploads left over from a previous run, except the
+// packs with these IDs: saved rooms play them. Call it before Add.
+func (ps *PackStore) CleanUploads(keep map[string]bool) {
+	old, err := filepath.Glob(filepath.Join(ps.uploadDir, uploadPrefix+"*"+packExt))
+	if err != nil {
+		log.Printf("пакеты: старые загрузки не найти: %v", err)
+	}
+	for _, f := range old {
+		if !keep[strings.TrimSuffix(filepath.Base(f), packExt)] {
+			removeFile(f)
+		}
+	}
+}
+
+// Reopen returns the pack of a saved room. An upload belongs to that room
+// again, as after Take.
+func (ps *PackStore) Reopen(id string) (*game.Pack, error) {
+	if !strings.HasPrefix(id, uploadPrefix) {
+		return ps.Take(id)
+	}
+	if filepath.Base(id) != id { // the ID comes from a file and names another one
+		return nil, errPackNotFound
+	}
+	path := ps.uploadPath(id)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	for _, taken := range ps.owned {
+		if taken == path {
+			return nil, errPackTaken
+		}
+	}
+	e := openEntry(id, path, filepath.Base(path), true)
+	if e.pack == nil {
+		return nil, fmt.Errorf("%w: %s", errPackBroken, e.info.Error)
+	}
+	ps.owned[e.pack] = path
+	return e.pack, nil
+}
+
+// Detach closes the uploaded pack of a room but leaves the file for Reopen
+// after a restart. Library packs are left alone.
+func (ps *PackStore) Detach(p *game.Pack) {
+	ps.mu.Lock()
+	path, ok := ps.owned[p]
+	delete(ps.owned, p)
+	ps.mu.Unlock()
+	if ok {
+		closePack(p, path)
+	}
 }
 
 // List сканирует папку пакетов и возвращает пакеты библиотеки. Загруженные
@@ -101,7 +148,7 @@ func (ps *PackStore) List() []PackInfo {
 	defer ps.mu.Unlock()
 	if entries, err := os.ReadDir(ps.dir); err == nil {
 		for _, e := range entries {
-			if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".siq") {
+			if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), packExt) {
 				continue
 			}
 			id := "f-" + shortHash(e.Name())
@@ -174,7 +221,7 @@ func (ps *PackStore) Expire(now time.Time, ttl time.Duration) {
 	}
 }
 
-// Close closes every pack and deletes all uploads. Nobody may use the store or
+// Close closes every pack and deletes all uploads but the detached. Nobody may use the store or
 // its packs afterwards.
 func (ps *PackStore) Close() {
 	ps.mu.Lock()
@@ -199,10 +246,14 @@ func (ps *PackStore) Close() {
 }
 
 func discard(p *game.Pack, path string) {
+	closePack(p, path)
+	removeFile(path)
+}
+
+func closePack(p *game.Pack, path string) {
 	if err := p.Archive.Close(); err != nil {
 		log.Printf("пакеты: закрытие %s: %v", path, err)
 	}
-	removeFile(path)
 }
 
 // Add сохраняет загруженный .siq во временную папку и открывает его.
@@ -219,8 +270,8 @@ func (ps *PackStore) Add(r io.Reader, filename string) (PackInfo, error) {
 		ps.writing--
 		ps.mu.Unlock()
 	}()
-	id := "u-" + randhex.String(uploadIDBytes)
-	path := filepath.Join(ps.uploadDir, id+".siq")
+	id := uploadPrefix + randhex.String(uploadIDBytes)
+	path := ps.uploadPath(id)
 	if err := saveFile(path, r); err != nil {
 		return PackInfo{}, err
 	}
@@ -233,6 +284,10 @@ func (ps *PackStore) Add(r io.Reader, filename string) (PackInfo, error) {
 	ps.pending[id] = &upload{entry: e, path: path, created: time.Now()}
 	ps.mu.Unlock()
 	return e.info, nil
+}
+
+func (ps *PackStore) uploadPath(id string) string {
+	return filepath.Join(ps.uploadDir, id+packExt)
 }
 
 // saveFile writes r to a new file and leaves nothing behind on failure.

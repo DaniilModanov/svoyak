@@ -29,11 +29,14 @@ import (
 // browser itself waits a few seconds before it reconnects.
 const minOfflineTimeout = 10 * time.Second
 
-var errOfflineTimeout = errors.New("offline-timeout: слишком мало")
+var (
+	errOfflineTimeout = errors.New("offline-timeout: слишком мало")
+	errSavesPublic    = errors.New("saves: папка внутри -web, её содержимое увидели бы все")
+)
 
 // flags are the command line of the server.
 type flags struct {
-	addr, packs, webDir, uploads, ipHeader, proxies string
+	addr, packs, webDir, uploads, saves, ipHeader, proxies string
 
 	offlineTimeout time.Duration
 }
@@ -43,7 +46,9 @@ func main() {
 	flag.StringVar(&f.addr, "addr", ":8080", "адрес HTTP-сервера")
 	flag.StringVar(&f.packs, "packs", "game_examples", "папка с пакетами .siq")
 	flag.StringVar(&f.webDir, "web", "", "раздавать клиент из этой папки вместо встроенного (для разработки)")
-	flag.StringVar(&f.uploads, "uploads", filepath.Join(os.TempDir(), "svoyak-uploads"), "папка для загруженных пакетов")
+	flag.StringVar(&f.uploads, "uploads", dataDir("uploads"), "папка для загруженных пакетов")
+	flag.StringVar(&f.saves, "saves", dataDir("saves"),
+		"папка для сохранённых игр, доступная только владельцу; пустая строка — не сохранять")
 	flag.StringVar(&f.ipHeader, "client-ip-header", "",
 		"заголовок с адресом игрока от прокси или туннеля, например CF-Connecting-IP (по умолчанию заголовкам не верим)")
 	flag.StringVar(&f.proxies, "trusted-proxies", "127.0.0.0/8,::1/128",
@@ -73,6 +78,9 @@ func run(f flags) error {
 
 	static := web.Static()
 	if f.webDir != "" {
+		if f.saves != "" && inside(f.webDir, f.saves) {
+			return fmt.Errorf("%w: %s", errSavesPublic, f.saves)
+		}
 		static = os.DirFS(f.webDir)
 	}
 
@@ -84,9 +92,16 @@ func run(f flags) error {
 	})
 	defer forget() // the last release is not a signal
 
-	srv, err := server.New(server.Options{
+	// The address comes first: a second server started by mistake must fail
+	// before it touches the games and uploads of the first one.
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", f.addr)
+	if err != nil {
+		return fmt.Errorf("запуск: %w", err)
+	}
+	srv, err := server.New(&server.Options{
 		PacksDir:  f.packs,
 		UploadDir: f.uploads,
+		SaveDir:   f.saves,
 		Static:    static,
 		Game:      config,
 
@@ -94,12 +109,7 @@ func run(f flags) error {
 		TrustedProxies: trusted,
 	})
 	if err != nil {
-		return fmt.Errorf("запуск: %w", err)
-	}
-
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", f.addr)
-	if err != nil {
-		return fmt.Errorf("запуск: %w", err)
+		return fmt.Errorf("запуск: %w", errors.Join(err, ln.Close()))
 	}
 	log.Printf("Свояк запущен: %s (пакеты: %s)", displayURL(ln.Addr()), f.packs)
 	if err := srv.Serve(ctx, ln); err != nil {
@@ -107,6 +117,27 @@ func run(f flags) error {
 	}
 	log.Print("Свояк остановлен")
 	return nil
+}
+
+// dataDir is the default place of a data folder. It is in the owner's profile:
+// systems clean their folder for temporary files, and games must outlive that.
+func dataDir(name string) string {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "svoyak", name)
+}
+
+// inside reports that path is dir or something in it.
+func inside(dir, path string) bool {
+	dir, dirErr := filepath.Abs(dir)
+	path, pathErr := filepath.Abs(path)
+	if dirErr != nil || pathErr != nil {
+		return false
+	}
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // parseProxies reads a comma-separated list of addresses and subnets.

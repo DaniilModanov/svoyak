@@ -61,7 +61,7 @@ func uploadFiles(t *testing.T, s *Server) []string {
 
 func TestUploadBelongsToOneRoom(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{})
+	s, ts := newTestServer(t, &Options{})
 	code, info := uploadPack(t, ts.URL, testPackBytes(t))
 	if code != http.StatusOK {
 		t.Fatalf("upload: %d", code)
@@ -91,7 +91,7 @@ func TestUploadBelongsToOneRoom(t *testing.T) {
 
 func TestClosedRoomFreesUpload(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{RoomIdleTTL: time.Nanosecond})
+	s, ts := newTestServer(t, &Options{RoomIdleTTL: time.Nanosecond})
 	_, info := uploadPack(t, ts.URL, testPackBytes(t))
 	if code := createWith(t, ts.URL, info.ID); code != http.StatusOK {
 		t.Fatalf("create: %d", code)
@@ -127,7 +127,7 @@ func libraryPackID(t *testing.T, base string) string {
 
 func TestUnusedUploadExpires(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{UploadTTL: time.Minute})
+	s, ts := newTestServer(t, &Options{UploadTTL: time.Minute})
 	_, info := uploadPack(t, ts.URL, testPackBytes(t))
 
 	s.sweep(time.Now()) // too early
@@ -147,7 +147,7 @@ func TestUploadLimits(t *testing.T) {
 	t.Parallel()
 	pack := testPackBytes(t)
 
-	_, ts := newTestServer(t, Options{MaxUploads: 1})
+	_, ts := newTestServer(t, &Options{MaxUploads: 1})
 	if code, _ := uploadPack(t, ts.URL, pack); code != http.StatusOK {
 		t.Fatalf("first upload: %d", code)
 	}
@@ -155,7 +155,7 @@ func TestUploadLimits(t *testing.T) {
 		t.Fatalf("upload over MaxUploads: %d, want 429", code)
 	}
 
-	s2, ts2 := newTestServer(t, Options{MaxUpload: int64(len(pack))}) // multipart overhead pushes it over
+	s2, ts2 := newTestServer(t, &Options{MaxUpload: int64(len(pack))}) // multipart overhead pushes it over
 	if code, _ := uploadPack(t, ts2.URL, pack); code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("upload over MaxUpload: %d, want 413", code)
 	}
@@ -174,9 +174,7 @@ func TestStartupRemovesOldUploads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := NewPackStore(t.TempDir(), dir, 1); err != nil {
-		t.Fatal(err)
-	}
+	newTestServer(t, &Options{PacksDir: t.TempDir(), UploadDir: dir})
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Errorf("old upload kept: %v", err)
 	}

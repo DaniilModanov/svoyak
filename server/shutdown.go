@@ -13,10 +13,12 @@ import (
 
 // This file is about how the server ends. Timeouts.Shutdown limits all of it:
 //
+//  0. Games are put on pause, so that nobody loses a turn while disconnected.
 //  1. New connections are refused, event streams say goodbye and end.
 //  2. Running requests get most of the time to finish. Those that do not (a
 //     slow upload or video) are cut off.
-//  3. Nobody uses rooms and packs any more: timers stop, uploads are deleted.
+//  3. Nobody uses rooms and packs any more: games are saved for the last time,
+//     timers stop, uploads are deleted, except the packs of saved games.
 
 // errStillRunning means that some request did not end even after its
 // connection was closed. Uploads it may be using are left for the next start.
@@ -44,9 +46,12 @@ func (s *Server) shutdown(ctx context.Context, hs *http.Server) error {
 	total := s.opt.Timeouts.Shutdown
 	ctx, cancel := context.WithTimeout(ctx, total)
 	defer cancel()
+	s.suspendRooms()
 	finishRequests(ctx, hs, total*3/4) //nolint:mnd // остаток — на завершение оборванных запросов и уборку
 	s.stop()
-	if err := s.requests.drain(ctx); err != nil {
+	err := s.requests.drain(ctx)
+	s.finishSaving()
+	if err != nil {
 		return err
 	}
 	<-s.janitorDone
@@ -57,6 +62,9 @@ func (s *Server) shutdown(ctx context.Context, hs *http.Server) error {
 	s.mu.Unlock()
 	for _, room := range rooms {
 		room.Close()
+		if s.saves != nil {
+			s.packs.Detach(room.Pack())
+		}
 	}
 	s.packs.Close()
 	return nil

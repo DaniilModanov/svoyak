@@ -58,18 +58,25 @@ type process struct {
 	cmd     *exec.Cmd
 	url     string
 	uploads string
+	saves   string
 	log     chan string // lines of its log; closed when it ends
 	client  *http.Client
 }
 
 func start(t *testing.T, bin string) *process {
 	t.Helper()
+	return startIn(t, bin, t.TempDir(), t.TempDir())
+}
+
+// startIn starts the server with the folders of another one, as after a restart.
+func startIn(t *testing.T, bin, uploads, saves string) *process {
+	t.Helper()
 	p := &process{
-		uploads: t.TempDir(), log: make(chan string, 100),
+		uploads: uploads, saves: saves, log: make(chan string, 100),
 		client: &http.Client{Transport: &http.Transport{ExpectContinueTimeout: time.Minute}},
 	}
 	p.cmd = exec.CommandContext(t.Context(), bin, //nolint:gosec // G204: программу только что собрал этот тест
-		"-addr", "127.0.0.1:0", "-packs", t.TempDir(), "-uploads", p.uploads)
+		"-addr", "127.0.0.1:0", "-packs", t.TempDir(), "-uploads", p.uploads, "-saves", p.saves)
 	stderr, err := p.cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -214,8 +221,15 @@ func (p *process) room(t *testing.T) (path, token string) {
 	return "/api/rooms/" + room.RoomID, room.Token
 }
 
-// events opens the event stream and reads the first event.
+// events opens the event stream and skips the first event.
 func (p *process) events(t *testing.T, room, token string) *bufio.Reader {
+	t.Helper()
+	_, events := p.watch(t, room, token)
+	return events
+}
+
+// watch opens the event stream and returns the state from the first event.
+func (p *process) watch(t *testing.T, room, token string) (state string, events *bufio.Reader) {
 	t.Helper()
 	var info struct{ ClientID string }
 	cookies := p.do(t, p.request(t, http.MethodGet, room, token, http.NoBody), &info)
@@ -228,11 +242,13 @@ func (p *process) events(t *testing.T, room, token string) *bufio.Reader {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeBody(t, stream) })
-	events := bufio.NewReader(stream.Body)
-	if line, err := events.ReadString('\n'); err != nil || !strings.HasPrefix(line, "data: ") {
+	events = bufio.NewReader(stream.Body)
+	line, err := events.ReadString('\n')
+	state, ok := strings.CutPrefix(line, "data: ")
+	if err != nil || !ok {
 		t.Fatalf("first event: %.20q, %v", line, err)
 	}
-	return events
+	return state, events
 }
 
 // slowChat starts sending a chat message. When it returns, the server is
@@ -322,8 +338,8 @@ func TestSignalStopsServer(t *testing.T) {
 			if code := p.exitCode(t); code != 0 {
 				t.Errorf("exit code %d, want 0", code)
 			}
-			if left := p.files(t); len(left) != 0 {
-				t.Errorf("uploads left: %v", left)
+			if left := p.files(t); len(left) != 1 { // the pack of the saved room
+				t.Errorf("uploads left: %v, want 1", left)
 			}
 		})
 	}
@@ -361,12 +377,13 @@ func TestRunReportsStartFailure(t *testing.T) {
 		"address in use":        func(f *flags) { f.addr = ln.Addr().String() },
 		"uploads is a file":     func(f *flags) { f.uploads = file },
 		"proxy is a name":       func(f *flags) { f.proxies = "localhost" },
+		"saves are public":      func(f *flags) { f.saves = filepath.Join(f.webDir, "saves") },
 		"offline timeout short": func(f *flags) { f.offlineTimeout = time.Second },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := flags{
-				addr: "127.0.0.1:0", packs: t.TempDir(), uploads: t.TempDir(), webDir: t.TempDir(),
+				addr: "127.0.0.1:0", packs: t.TempDir(), uploads: t.TempDir(), saves: t.TempDir(), webDir: t.TempDir(),
 				offlineTimeout: time.Minute,
 			}
 			breakIt(&f)
@@ -387,7 +404,7 @@ func TestStartFailureExitCode(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			args = append(args, "-packs", t.TempDir(), "-uploads", t.TempDir())
+			args = append(args, "-packs", t.TempDir(), "-uploads", t.TempDir(), "-saves", t.TempDir())
 			cmd := exec.CommandContext(t.Context(), bin, args...) //nolint:gosec // G204: программу только что собрал этот тест
 			out, err := cmd.CombinedOutput()
 			if code := cmd.ProcessState.ExitCode(); err == nil || code != 1 {

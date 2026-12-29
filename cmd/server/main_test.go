@@ -24,6 +24,26 @@ func TestParseProxies(t *testing.T) {
 	}
 }
 
+func TestInside(t *testing.T) {
+	t.Parallel()
+	const static = "web/static"
+	for _, c := range []struct {
+		dir, path string
+		want      bool
+	}{
+		{static, static, true},
+		{static, static + "/x/saves", true},
+		{static, "web", false},
+		{static, static + "-saves", false},
+		{static, "/saves", false},
+		{".", "saves", true},
+	} {
+		if got := inside(c.dir, c.path); got != c.want {
+			t.Errorf("inside(%q, %q) = %v", c.dir, c.path, got)
+		}
+	}
+}
+
 func TestDisplayURL(t *testing.T) {
 	t.Parallel()
 	const local = "http://localhost:8080"
