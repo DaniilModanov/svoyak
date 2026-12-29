@@ -1,75 +1,211 @@
 // Свояк — веб-клиент. Без сборки и зависимостей.
 // Состояние приходит с сервера целиком (SSE), клиент только рисует и шлёт действия.
-'use strict';
+// Типы протокола (web/types/contract.d.ts) генерируются из Go: см. server/contract_test.go.
+
+/**
+ * @import {
+ *   Action, CreateReq, ErrorResp, JoinReq, JoinResp, PackInfo, Phase, Role, RoomInfo, RoomResp,
+ *   Content, QuestionView, SeatView, ThemeView, View,
+ * } from '../types/contract.d.ts'
+ */
 
 /* ================= утилиты ================= */
 
-const $ = (sel, el = document) => el.querySelector(sel);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const app = $('#app');
+/**
+ * Значение, которое обязано быть: сервер присылает его в текущей фазе.
+ * @template T
+ * @param {T | null | undefined} value
+ * @returns {T}
+ */
+function need(value) {
+  if (value === null || value === undefined) throw new TypeError('Нет ожидаемого значения');
+  return value;
+}
+
+/**
+ * Элемент страницы или undefined, если его нет или он другого типа.
+ * @template {Element} T
+ * @param {string} selector
+ * @param {new () => T} type
+ * @param {ParentNode} [root]
+ * @returns {T | undefined}
+ */
+function find(selector, type, root = document) {
+  const element = root.querySelector(selector);
+  return element instanceof type ? element : undefined;
+}
+
+/**
+ * Элемент, который обязан быть на странице.
+ * @template {Element} T
+ * @param {string} selector
+ * @param {new () => T} type
+ * @param {ParentNode} [root]
+ * @returns {T}
+ */
+const get = (selector, type, root = document) => need(find(selector, type, root));
+
+/**
+ * Ближайший к цели события элемент по селектору.
+ * @param {Event} event
+ * @param {string} selector
+ * @returns {HTMLElement | undefined}
+ */
+function closest(event, selector) {
+  const element = event.target instanceof Element ? event.target.closest(selector) : undefined;
+  return element instanceof HTMLElement ? element : undefined;
+}
+
+/** @type {Record<string, string>} */
+const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/** @param {string} [text] */
+const esc = (text = '') => text.replaceAll(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
+
+/** @param {number} n */
+const fmt = (n) => n.toLocaleString('ru-RU');
+
+/** @param {unknown} error */
+const errorText = (error) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Текстовое поле формы; пустая строка, если его нет.
+ * @param {FormData} data
+ * @param {string} name
+ */
+function formText(data, name) {
+  const value = data.get(name);
+  return typeof value === 'string' ? value : '';
+}
+
+/**
+ * Выбранная в форме роль: значения радиокнопок заданы в разметке ниже.
+ * @param {FormData} data
+ */
+const formRole = (data) => /** @type {Role} */ (formText(data, 'role') || 'viewer');
+
+const app = get('#app', HTMLElement);
 
 const store = {
-  get name() { return localStorage.getItem('svoyak:name') || ''; },
-  set name(v) { localStorage.setItem('svoyak:name', v); },
-  token(id) { return localStorage.getItem('svoyak:room:' + id); },
-  setToken(id, t) { localStorage.setItem('svoyak:room:' + id, t); },
-  clearToken(id) { localStorage.removeItem('svoyak:room:' + id); },
+  get name() {
+    return localStorage.getItem('svoyak:name') || '';
+  },
+  set name(v) {
+    localStorage.setItem('svoyak:name', v);
+  },
+  /** @param {string} id */
+  token(id) {
+    return localStorage.getItem('svoyak:room:' + id);
+  },
+  /**
+   * @param {string} id
+   * @param {string} token
+   */
+  setToken(id, token) {
+    localStorage.setItem('svoyak:room:' + id, token);
+  },
+  /** @param {string} id */
+  clearToken(id) {
+    localStorage.removeItem('svoyak:room:' + id);
+  },
 };
 
+/** Изменяемое состояние клиента. */
+const state = {
+  /** @type {ReturnType<typeof setInterval> | undefined} */
+  homeTimer: undefined,
+  /** @type {Map<string, RoomInfo>} */
+  rooms: new Map(),
+  /** @type {{ id: string, token: string, events: EventSource } | undefined} */
+  connection: undefined,
+  /** Последнее состояние с сервера. @type {View | undefined} */
+  view: undefined,
+  /** Разница часов: serverNow − Date.now(). */
+  clockOffset: 0,
+};
+
+/**
+ * Запрос к серверу. Тип ответа T задаёт вызывающий по таблице протокола.
+ * @template T
+ * @param {'GET' | 'POST'} method
+ * @param {string} url
+ * @param {Action | CreateReq | JoinReq} [body]
+ * @returns {Promise<T>}
+ */
 async function api(method, url, body) {
-  const opt = { method, headers: {} };
+  /** @type {RequestInit} */
+  const options = { method, headers: {} };
   if (body !== undefined) {
-    opt.headers['Content-Type'] = 'application/json';
-    opt.body = JSON.stringify(body);
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(body);
   }
-  const res = await fetch(url, opt);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Ошибка сервера (${res.status})`);
+  const response = await fetch(url, options);
+  /** @type {T & Partial<ErrorResp>} */
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    data = /** @type {T & Partial<ErrorResp>} */ ({});
+  }
+  if (!response.ok) throw new Error(data.error || `Ошибка сервера (${response.status})`);
   return data;
 }
 
-function toast(msg, kind = 'error') {
-  const el = document.createElement('div');
-  el.className = `toast ${kind}`;
-  el.textContent = msg;
-  $('#toasts').append(el);
-  setTimeout(() => el.remove(), msg.includes('\n') ? 10000 : 3500);
+/**
+ * @param {string} message
+ * @param {'error' | 'info'} [kind]
+ */
+function toast(message, kind = 'error') {
+  const element = document.createElement('div');
+  element.className = `toast ${kind}`;
+  element.textContent = message;
+  get('#toasts', HTMLElement).append(element);
+  setTimeout(() => element.remove(), message.includes('\n') ? 10_000 : 3500);
 }
 
+/**
+ * Загружает пакет. XMLHttpRequest, а не fetch: нужен ход отправки.
+ * @param {File} file
+ * @param {(part: number) => void} onProgress
+ * @returns {Promise<PackInfo>}
+ */
 function upload(file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const fd = new FormData();
-    fd.append('file', file);
+    const body = new FormData();
+    body.append('file', file);
     xhr.open('POST', '/api/packs');
-    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
-    xhr.onload = () => {
-      let data = {};
-      try { data = JSON.parse(xhr.responseText); } catch { /* пусто */ }
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    });
+    xhr.addEventListener('load', () => {
+      /** @type {PackInfo & Partial<ErrorResp>} */
+      let data;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        data = /** @type {PackInfo & Partial<ErrorResp>} */ ({});
+      }
       if (xhr.status === 200) resolve(data);
       else reject(new Error(data.error || 'Не удалось загрузить пакет'));
-    };
-    xhr.onerror = () => reject(new Error('Сеть недоступна'));
-    xhr.send(fd);
+    });
+    xhr.addEventListener('error', () => reject(new Error('Сеть недоступна')));
+    xhr.send(body);
   });
 }
 
 /* ================= маршрутизация ================= */
 
-let homeTimer = null;
-
 function route() {
-  clearInterval(homeTimer);
+  clearInterval(state.homeTimer);
   closeRoom();
-  const m = location.hash.match(/^#\/room\/([\w-]+)/);
-  if (m) openRoom(m[1]);
+  const id = /^#\/room\/([\w-]+)/.exec(location.hash)?.[1];
+  if (id) openRoom(id);
   else renderHome();
 }
-window.addEventListener('hashchange', route);
+addEventListener('hashchange', route);
 
 /* ================= главная ================= */
-
-let roomsById = {};
 
 function renderHome() {
   document.title = 'Свояк — сетевая «Своя игра»';
@@ -122,133 +258,166 @@ function renderHome() {
       </section>
     </div>
   </div>`;
-  $('#userName').addEventListener('change', (e) => { store.name = e.target.value.trim(); });
+  const input = get('#userName', HTMLInputElement);
+  input.addEventListener('change', () => {
+    store.name = input.value.trim();
+  });
   loadPacks();
   loadRooms();
-  homeTimer = setInterval(loadRooms, 4000);
+  state.homeTimer = setInterval(loadRooms, 4000);
 }
 
 async function loadPacks() {
-  const sel = $('#packSelect');
+  const select = get('#packSelect', HTMLSelectElement);
   try {
+    /** @type {PackInfo[]} */
     const packs = await api('GET', '/api/packs');
-    const ok = packs.filter((p) => !p.error);
-    sel.innerHTML = ok.length
-      ? ok.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} — ${p.rounds} раунд., ${p.questions} вопр.</option>`).join('')
-      : '<option value="">Нет пакетов — загрузите .siq</option>';
-  } catch (e) {
-    sel.innerHTML = '<option value="">Не удалось получить список</option>';
+    const options = packs
+      .filter((p) => !p.error)
+      .map((p) => `<option value="${esc(p.id)}">${esc(p.name)} — ${p.rounds} раунд., ${p.questions} вопр.</option>`);
+    select.innerHTML = options.join('') || '<option value="">Нет пакетов — загрузите .siq</option>';
+  } catch {
+    select.innerHTML = '<option value="">Не удалось получить список</option>';
   }
 }
 
-const PHASE_SHORT = { lobby: 'Набор игроков', gameOver: 'Игра окончена' };
+/** @param {RoomInfo} room */
+function joinButtonsHtml(room) {
+  const id = esc(room.id);
+  if (store.token(room.id)) return `<a class="btn primary small" href="#/room/${id}">Вернуться в игру</a>`;
+  const isFull = room.players >= room.maxPlayers;
+  return `<button class="btn primary small" data-ui="join" data-id="${id}" data-role="player" ${isFull ? 'disabled' : ''}>Играть</button>
+               ${room.hasShowman ? '' : `<button class="btn small" data-ui="join" data-id="${id}" data-role="showman">Вести</button>`}
+               <button class="btn small ghost" data-ui="join" data-id="${id}" data-role="viewer">Смотреть</button>`;
+}
 
-async function loadRooms() {
-  const list = $('#roomList');
-  if (!list) return;
-  try {
-    const rooms = await api('GET', '/api/rooms');
-    roomsById = Object.fromEntries(rooms.map((r) => [r.id, r]));
-    if (!rooms.length) {
-      list.innerHTML = '<p class="empty">Пока никто не играет. Создайте первую комнату.</p>';
-      return;
-    }
-    list.innerHTML = rooms.map((r) => {
-      const mine = !!store.token(r.id);
-      const full = r.players >= r.maxPlayers;
-      const status = PHASE_SHORT[r.phase] || 'Идёт игра';
-      return `
+/** @type {Partial<Record<Phase, string>>} */
+const IDLE_PHASES = { lobby: 'Набор игроков', gameOver: 'Игра окончена' };
+
+/** @param {RoomInfo} room */
+function roomItemHtml(room) {
+  const idle = IDLE_PHASES[room.phase];
+  return `
       <article class="room-item">
         <div>
-          <div class="title">${esc(r.name)}</div>
-          <div class="meta">${esc(r.packName)}</div>
+          <div class="title">${esc(room.name)}</div>
+          <div class="meta">${esc(room.packName)}</div>
         </div>
         <div class="row">
-          <span class="badge ${r.phase !== 'lobby' && r.phase !== 'gameOver' ? 'live' : ''}">${status}</span>
-          <span class="badge">Игроки ${r.players}/${r.maxPlayers}</span>
-          <span class="badge">${r.hasShowman ? 'Ведущий есть' : 'Нет ведущего'}</span>
-          ${r.hasPassword ? '<span class="badge">С паролем</span>' : ''}
+          <span class="badge ${idle ? '' : 'live'}">${idle ?? 'Идёт игра'}</span>
+          <span class="badge">Игроки ${room.players}/${room.maxPlayers}</span>
+          <span class="badge">${room.hasShowman ? 'Ведущий есть' : 'Нет ведущего'}</span>
+          ${room.hasPassword ? '<span class="badge">С паролем</span>' : ''}
         </div>
         <div class="row">
-          ${mine
-            ? `<a class="btn primary small" href="#/room/${esc(r.id)}">Вернуться в игру</a>`
-            : `<button class="btn primary small" data-ui="join" data-id="${esc(r.id)}" data-role="player" ${full ? 'disabled' : ''}>Играть</button>
-               ${r.hasShowman ? '' : `<button class="btn small" data-ui="join" data-id="${esc(r.id)}" data-role="showman">Вести</button>`}
-               <button class="btn small ghost" data-ui="join" data-id="${esc(r.id)}" data-role="viewer">Смотреть</button>`}
+          ${joinButtonsHtml(room)}
         </div>
       </article>`;
-    }).join('');
+}
+
+async function loadRooms() {
+  const list = find('#roomList', HTMLElement);
+  if (!list) return;
+  try {
+    /** @type {RoomInfo[]} */
+    const rooms = await api('GET', '/api/rooms');
+    state.rooms = new Map(rooms.map((r) => [r.id, r]));
+    list.innerHTML =
+      rooms.map((r) => roomItemHtml(r)).join('') ||
+      '<p class="empty">Пока никто не играет. Создайте первую комнату.</p>';
   } catch {
     list.innerHTML = '<p class="empty">Сервер недоступен</p>';
   }
 }
 
+/** Имя пользователя; пустая строка, если он его не ввёл. */
 function requireName() {
-  const input = $('#userName');
+  const input = find('#userName', HTMLInputElement);
   const name = (input ? input.value : store.name).trim();
-  if (!name) {
+  if (name) {
+    store.name = name;
+  } else {
     toast('Сначала введите имя');
     input?.focus();
-    return null;
   }
-  store.name = name;
   return name;
 }
 
+/**
+ * Загружает выбранный файл и показывает ход загрузки.
+ * @param {File} file
+ * @param {HTMLButtonElement} button
+ */
+async function uploadPack(file, button) {
+  const bar = get('#uploadProgress', HTMLElement);
+  const fill = get('div', HTMLElement, bar);
+  bar.hidden = false;
+  button.textContent = 'Загружаю пакет…';
+  const info = await upload(file, (part) => {
+    fill.style.width = `${Math.round(part * 100)}%`;
+  });
+  return info.id;
+}
+
+/** @param {HTMLFormElement} form */
 async function createRoom(form) {
   const name = requireName();
   if (!name) return;
-  const fd = new FormData(form);
-  const btn = $('#createBtn');
-  btn.disabled = true;
+  const data = new FormData(form);
+  const button = get('#createBtn', HTMLButtonElement);
+  button.disabled = true;
   try {
-    let packId = fd.get('packId');
-    const file = $('#packFile').files[0];
-    if (file) {
-      const bar = $('#uploadProgress');
-      bar.hidden = false;
-      btn.textContent = 'Загружаю пакет…';
-      const info = await upload(file, (p) => { bar.firstElementChild.style.width = `${Math.round(p * 100)}%`; });
-      packId = info.id;
-    }
+    const file = get('#packFile', HTMLInputElement).files?.[0];
+    const packId = file ? await uploadPack(file, button) : formText(data, 'packId');
     if (!packId) throw new Error('Выберите или загрузите пакет');
-    const res = await api('POST', '/api/rooms', {
+    /** @type {JoinResp} */
+    const joined = await api('POST', '/api/rooms', {
       userName: name,
-      roomName: fd.get('roomName'),
-      password: fd.get('password'),
+      roomName: formText(data, 'roomName'),
+      password: formText(data, 'password'),
       packId,
-      maxPlayers: Number(fd.get('maxPlayers')) || 3,
-      role: fd.get('role'),
+      maxPlayers: Number(formText(data, 'maxPlayers')) || 3,
+      role: formRole(data),
     });
-    store.setToken(res.roomId, res.token);
-    location.hash = `#/room/${res.roomId}`;
-  } catch (e) {
-    toast(e.message);
-    btn.disabled = false;
-    btn.textContent = 'Создать комнату';
+    store.setToken(joined.roomId, joined.token);
+    location.hash = `#/room/${joined.roomId}`;
+  } catch (error) {
+    toast(errorText(error));
+    button.disabled = false;
+    button.textContent = 'Создать комнату';
   }
 }
 
-async function joinRoom(id, role, userName, password) {
+/**
+ * @param {string} id
+ * @param {JoinReq} request
+ */
+async function joinRoom(id, request) {
   try {
-    const res = await api('POST', `/api/rooms/${id}/join`, { userName, role, password });
-    store.setToken(id, res.token);
+    /** @type {JoinResp} */
+    const joined = await api('POST', `/api/rooms/${id}/join`, request);
+    store.setToken(id, joined.token);
     if (location.hash === `#/room/${id}`) route();
     else location.hash = `#/room/${id}`;
-  } catch (e) {
-    toast(e.message);
+  } catch (error) {
+    toast(errorText(error));
   }
 }
 
 /* ================= вход по ссылке ================= */
 
+/** @param {string} id */
 async function renderJoin(id) {
-  let info;
+  /** @type {RoomResp} */
+  let response;
   try {
-    info = (await api('GET', `/api/rooms/${id}`)).room;
-  } catch (e) {
-    return renderGone(e.message);
+    response = await api('GET', `/api/rooms/${id}`);
+  } catch (error) {
+    renderGone(errorText(error));
+    return;
   }
+  const info = response.room;
+  const hasFreeSeat = info.players < info.maxPlayers;
   document.title = `${info.name} — Свояк`;
   app.innerHTML = `
   <div class="card join-card">
@@ -261,13 +430,13 @@ async function renderJoin(id) {
       <label class="field"><span>Ваше имя</span>
         <input class="input" name="userName" maxlength="32" required value="${esc(store.name)}" autocomplete="nickname">
       </label>
-      ${info.hasPassword ? `<label class="field"><span>Пароль комнаты</span><input class="input" name="password" type="password" required></label>` : ''}
+      ${info.hasPassword ? '<label class="field"><span>Пароль комнаты</span><input class="input" name="password" type="password" required></label>' : ''}
       <fieldset class="field" style="border:0;padding:0;margin:0">
         <legend class="hint" style="margin-bottom:4px">Роль</legend>
         <div class="segmented">
-          <label><input type="radio" name="role" value="player" ${info.players < info.maxPlayers ? 'checked' : 'disabled'}><span>Игрок</span></label>
+          <label><input type="radio" name="role" value="player" ${hasFreeSeat ? 'checked' : 'disabled'}><span>Игрок</span></label>
           <label><input type="radio" name="role" value="showman" ${info.hasShowman ? 'disabled' : ''}><span>Ведущий</span></label>
-          <label><input type="radio" name="role" value="viewer" ${info.players >= info.maxPlayers ? 'checked' : ''}><span>Зритель</span></label>
+          <label><input type="radio" name="role" value="viewer" ${hasFreeSeat ? '' : 'checked'}><span>Зритель</span></label>
         </div>
       </fieldset>
       <button class="btn primary" type="submit">Войти в комнату</button>
@@ -276,10 +445,11 @@ async function renderJoin(id) {
   </div>`;
 }
 
-function renderGone(msg) {
+/** @param {string} message */
+function renderGone(message) {
   app.innerHTML = `
   <div class="card join-card">
-    <h2>${esc(msg || 'Комната не найдена')}</h2>
+    <h2>${esc(message)}</h2>
     <p class="hint">Возможно, игра закончилась и комната удалена.</p>
     <a class="btn primary" href="#/">На главную</a>
   </div>`;
@@ -287,31 +457,39 @@ function renderGone(msg) {
 
 /* ================= игровая комната ================= */
 
-let R = null;   // { id, token, es }
-let S = null;   // последнее состояние с сервера
-let offset = 0; // serverNow − Date.now()
-
+/** @param {string} id */
 async function openRoom(id) {
   const token = store.token(id);
-  if (!token) return renderJoin(id);
-  try {
-    const info = await api('GET', `/api/rooms/${id}?token=${encodeURIComponent(token)}`);
-    if (!info.member) {
-      store.clearToken(id);
-      return renderJoin(id);
-    }
-  } catch (e) {
-    return renderGone(e.message);
+  if (!token) {
+    await renderJoin(id);
+    return;
   }
-  connect(id, token);
+  /** @type {RoomResp} */
+  let info;
+  try {
+    info = await api('GET', `/api/rooms/${id}?token=${encodeURIComponent(token)}`);
+  } catch (error) {
+    renderGone(errorText(error));
+    return;
+  }
+  if (info.member) {
+    connect(id, token);
+    return;
+  }
+  store.clearToken(id);
+  await renderJoin(id);
 }
 
 function closeRoom() {
-  if (R?.es) R.es.close();
-  R = null;
-  S = null;
+  state.connection?.events.close();
+  state.connection = undefined;
+  state.view = undefined;
 }
 
+/**
+ * @param {string} id
+ * @param {string} token
+ */
 function connect(id, token) {
   app.innerHTML = `
   <div class="game">
@@ -333,53 +511,97 @@ function connect(id, token) {
     </aside>
   </div>`;
 
-  const es = new EventSource(`/api/rooms/${id}/events?token=${encodeURIComponent(token)}`);
-  R = { id, token, es };
-  es.onmessage = (e) => {
-    S = JSON.parse(e.data);
-    offset = S.serverNow - Date.now();
-    renderRoom();
-  };
-  es.onerror = () => {
-    if (es.readyState === EventSource.CLOSED && R?.es === es) {
-      closeRoom();
-      openRoom(id);
-    }
-  };
+  const events = new EventSource(`/api/rooms/${id}/events?token=${encodeURIComponent(token)}`);
+  state.connection = { id, token, events };
+  events.addEventListener('message', (event) => {
+    /** @type {View} */
+    const view = JSON.parse(event.data);
+    state.view = view;
+    state.clockOffset = view.serverNow - Date.now();
+    renderRoom(view);
+  });
+  events.addEventListener('error', () => {
+    if (events.readyState !== EventSource.CLOSED || state.connection?.events !== events) return;
+    closeRoom();
+    openRoom(id);
+  });
 }
 
+/** @param {Action} action */
 async function send(action) {
-  if (!R) return;
+  if (!state.connection) return;
+  const { id, token } = state.connection;
   try {
-    await api('POST', `/api/rooms/${R.id}/action?token=${encodeURIComponent(R.token)}`, action);
-  } catch (e) {
-    toast(e.message);
+    await api('POST', `/api/rooms/${id}/action?token=${encodeURIComponent(token)}`, action);
+  } catch (error) {
+    toast(errorText(error));
   }
 }
 
-// patch заменяет разметку области, только если она изменилась,
-// сохраняя введённые значения и фокус. Так медиа в вопросе не перезапускается.
-function patch(el, html) {
-  if (!el || el._html === html) return;
-  const keep = {};
-  el.querySelectorAll('[data-keep]').forEach((i) => { keep[i.id] = i.value; });
-  const active = el.contains(document.activeElement) ? document.activeElement.id : '';
-  el.innerHTML = html;
-  el._html = html;
-  for (const [id, v] of Object.entries(keep)) {
-    const i = el.querySelector('#' + CSS.escape(id));
-    if (i && v !== '') i.value = v;
+/**
+ * Разметка, которая сейчас стоит в области экрана.
+ * @type {WeakMap<Element, string>}
+ */
+const rendered = new WeakMap();
+
+/**
+ * Заменяет разметку области, только если она изменилась, сохраняя введённые
+ * значения и фокус. Так медиа в вопросе не перезапускается.
+ * @param {HTMLElement} element
+ * @param {string} html
+ */
+function patch(element, html) {
+  if (rendered.get(element) === html) return;
+  /** @type {Map<string, string>} */
+  const kept = new Map();
+  for (const input of element.querySelectorAll('input[data-keep]')) {
+    if (input instanceof HTMLInputElement) kept.set(input.id, input.value);
   }
-  if (active) el.querySelector('#' + CSS.escape(active))?.focus();
+  const activeId = element.contains(document.activeElement) ? document.activeElement?.id : '';
+  element.innerHTML = html;
+  rendered.set(element, html);
+  for (const [id, value] of kept) {
+    const input = find('#' + CSS.escape(id), HTMLInputElement, element);
+    if (input && value !== '') input.value = value;
+  }
+  if (activeId) find('#' + CSS.escape(activeId), HTMLElement, element)?.focus();
 }
 
 /* ---------- помощники по состоянию ---------- */
 
-const isShowman = () => S.me.role === 'showman';
-const mySeat = () => S.me.seat;
-const nameOf = (i) => S.seats[i]?.name || '—';
-const fmt = (n) => Number(n).toLocaleString('ru-RU');
+/** @param {View} view */
+const isShowman = (view) => view.me.role === 'showman';
 
+/**
+ * @param {View} view
+ * @param {number} seat
+ */
+const nameOf = (view, seat) => view.seats[seat]?.name || '—';
+
+/**
+ * Сам пользователь сидит на этом месте или ведёт игру.
+ * @param {View} view
+ * @param {number} seat
+ */
+const canActFor = (view, seat) => isShowman(view) || view.me.seat === seat;
+
+/** @param {View} view */
+const takenSeats = (view) => view.seats.filter((s) => !s.empty);
+
+/** @param {View} view */
+const viewerNames = (view) => esc(view.viewers.map((v) => v.name).join(', ')) || 'нет';
+
+/** @param {QuestionView} q */
+const rightAnswer = (q) => esc((q.right ?? []).join(' / '));
+
+/**
+ * Атрибуты кнопки, которая отправляет действие; обратно их читает actionFrom.
+ * @param {Action} action
+ */
+const act = ({ type, ...fields }) =>
+  [`data-act="${type}"`, ...Object.entries(fields).map(([name, value]) => `data-${name}="${value}"`)].join(' ');
+
+/** @type {Record<Phase, string>} */
 const PHASE_LABEL = {
   lobby: 'Лобби',
   roundIntro: 'Начало раунда',
@@ -398,422 +620,613 @@ const PHASE_LABEL = {
 
 /* ---------- отрисовка ---------- */
 
-function renderRoom() {
-  if (!S) return;
-  document.title = `${S.room.name} — Свояк`;
-  patch($('#r-top'), topHtml());
-  patch($('#r-stage'), stageHtml());
-  patch($('#r-players'), playersHtml());
-  patch($('#r-actions'), actionsHtml());
-  patch($('#r-side'), sideHtml());
-  renderFeed();
-
-  const q = S.question;
-  $('#r-stage').classList.toggle('armed', S.phase === 'question' && !!q?.buttonsOpen);
+/** @param {View} view */
+function renderRoom(view) {
+  document.title = `${view.room.name} — Свояк`;
+  const stage = get('#r-stage', HTMLElement);
+  patch(get('#r-top', HTMLElement), topHtml(view));
+  patch(stage, STAGE[view.phase]?.(view) ?? '');
+  patch(get('#r-players', HTMLElement), playersHtml(view));
+  patch(get('#r-actions', HTMLElement), ACTIONS[view.phase]?.(view) ?? '');
+  patch(get('#r-side', HTMLElement), sideHtml(view));
+  renderFeed(view);
+  stage.classList.toggle('armed', view.phase === 'question' && !!view.question?.buttonsOpen);
 }
 
-function topHtml() {
-  const parts = [S.pack.name];
-  if (S.round) parts.push(S.round.name);
-  parts.push(PHASE_LABEL[S.phase] || '');
+/** @param {View} view */
+function topHtml(view) {
+  const parts = [view.pack.name];
+  if (view.round) parts.push(view.round.name);
+  parts.push(PHASE_LABEL[view.phase] ?? '');
   return `
     <div class="brand" aria-hidden="true">СВОЯК</div>
-    <div class="info"><strong>${esc(S.room.name)}</strong><span>${esc(parts.join(' · '))}</span></div>
+    <div class="info"><strong>${esc(view.room.name)}</strong><span>${esc(parts.join(' · '))}</span></div>
     <button class="btn small ghost" data-ui="invite">Пригласить</button>
     <button class="btn small" data-ui="leave">Выйти</button>`;
 }
 
-function contentHtml(items) {
-  if (!items || !items.length) return '<p class="q-replic">Слушайте ведущего</p>';
-  return items.map((c) => {
-    switch (c.kind) {
-      case 'text':
-        return c.placement === 'replic'
-          ? `<p class="q-replic">${esc(c.text)}</p>`
-          : `<p class="q-text">${esc(c.text).replace(/\n/g, '<br>')}</p>`;
-      case 'image':
-        return `<img class="q-media" src="${esc(c.url)}" alt="Изображение к вопросу">`;
-      case 'audio':
-        return `<audio class="q-audio" src="${esc(c.url)}" controls autoplay></audio>`;
-      case 'video':
-        return `<video class="q-media" src="${esc(c.url)}" controls autoplay playsinline></video>`;
-      case 'html':
-        return `<iframe class="q-frame" src="${esc(c.url)}" sandbox="allow-scripts" title="Материал вопроса"></iframe>`;
-      default:
-        return '';
+/** @param {Content} item */
+function contentItemHtml(item) {
+  const url = esc(item.url);
+  switch (item.kind) {
+    case 'text': {
+      return item.placement === 'replic'
+        ? `<p class="q-replic">${esc(item.text)}</p>`
+        : `<p class="q-text">${esc(item.text).replaceAll('\n', '<br>')}</p>`;
     }
-  }).join('');
+    case 'image': {
+      return `<img class="q-media" src="${url}" alt="Изображение к вопросу">`;
+    }
+    case 'audio': {
+      return `<audio class="q-audio" src="${url}" controls autoplay></audio>`;
+    }
+    case 'video': {
+      return `<video class="q-media" src="${url}" controls autoplay playsinline></video>`;
+    }
+    case 'html': {
+      return `<iframe class="q-frame" src="${url}" sandbox="allow-scripts" title="Материал вопроса"></iframe>`;
+    }
+    default: {
+      return '';
+    }
+  }
 }
 
-function qHead(q, titleOverride) {
-  const price = titleOverride ?? (q.price ? fmt(q.price) : '');
+/** @param {Content[]} items */
+const contentHtml = (items) =>
+  items.length > 0 ? items.map((item) => contentItemHtml(item)).join('') : '<p class="q-replic">Слушайте ведущего</p>';
+
+/**
+ * @param {QuestionView} q
+ * @param {string} [priceLabel]
+ */
+function questionHeadHtml(q, priceLabel = q.price ? fmt(q.price) : '') {
   return `
     <div class="q-head">
       <span class="theme-name">${esc(q.theme)}</span>
-      <span class="row">${q.kindLabel ? `<span class="q-kind">${esc(q.kindLabel)}</span>` : ''}<span class="price">${esc(price)}</span></span>
+      <span class="row">${q.kindLabel ? `<span class="q-kind">${esc(q.kindLabel)}</span>` : ''}<span class="price">${esc(priceLabel)}</span></span>
     </div>`;
 }
 
-function stageHtml() {
-  const q = S.question;
-  switch (S.phase) {
-    case 'lobby': return lobbyHtml();
-    case 'roundIntro':
-      return `<div class="center">
-        <div class="stage-title">${esc(S.round.name)}</div>
-        <div class="themes-list">${S.round.themes.map((t) => `<span class="chip">${esc(t.name)}</span>`).join('')}</div>
+/** @param {View} view */
+const writtenHeadHtml = (view) => questionHeadHtml(need(view.question), need(view.written).final ? 'Финал' : undefined);
+
+/**
+ * Что показывает табло в каждой фазе.
+ * @type {Record<Phase, (view: View) => string>}
+ */
+const STAGE = {
+  lobby: lobbyHtml,
+  roundIntro(view) {
+    const round = need(view.round);
+    return `<div class="center">
+        <div class="stage-title">${esc(round.name)}</div>
+        <div class="themes-list">${round.themes.map((t) => `<span class="chip">${esc(t.name)}</span>`).join('')}</div>
       </div>`;
-    case 'choose': return boardHtml();
-    case 'secretTransfer':
-      return `<div class="center">
+  },
+  choose: boardHtml,
+  secretTransfer(view) {
+    const q = need(view.question);
+    return `<div class="center">
         <span class="q-kind">${esc(q.kindLabel)}</span>
         <div class="stage-title">Кот в мешке</div>
         <p class="stage-sub">Тема: ${esc(q.theme)}</p>
-        <p class="stage-sub">${esc(nameOf(S.chooser))} отдаёт вопрос другому игроку</p>
+        <p class="stage-sub">${esc(nameOf(view, view.chooser))} отдаёт вопрос другому игроку</p>
       </div>`;
-    case 'secretPrice':
-      return `<div class="center">
+  },
+  secretPrice(view) {
+    return `<div class="center">
         <div class="stage-title">Кот в мешке</div>
-        <p class="stage-sub">Вопрос достался игроку ${esc(nameOf(S.secret.recipient))}. Он выбирает цену</p>
+        <p class="stage-sub">Вопрос достался игроку ${esc(nameOf(view, need(view.secret).recipient))}. Он выбирает цену</p>
       </div>`;
-    case 'auction': {
-      const a = S.auction;
-      return `<div class="center">
-        <span class="q-kind">${esc(q.kindLabel)}</span>
-        <p class="stage-sub">Тема: ${esc(q.theme)}</p>
-        <div class="big-number">${fmt(a.amount)}</div>
-        <p class="stage-sub">${a.leader >= 0 ? `Лидирует ${esc(nameOf(a.leader))}${a.allIn ? ' — ва-банк' : ''}` : 'Ставок ещё нет'}</p>
-        <div class="bid-list">${a.bids.map((b) => `<span class="chip">${esc(nameOf(b.seat))}: ${b.pass ? 'пас' : fmt(b.amount)}</span>`).join('')}</div>
-      </div>`;
-    }
-    case 'question':
-      return qHead(q) + `<div class="q-body">${contentHtml(q.content)}</div>`;
-    case 'written':
-      return qHead(q, S.written.final ? 'Финал' : undefined) + `<div class="q-body">${contentHtml(q.content)}</div>`;
-    case 'writtenJudge': return writtenJudgeHtml();
-    case 'answer':
-      return qHead(q) + `<div class="q-body">
+  },
+  auction: auctionHtml,
+  question(view) {
+    const q = need(view.question);
+    return questionHeadHtml(q) + `<div class="q-body">${contentHtml(q.content)}</div>`;
+  },
+  written(view) {
+    return writtenHeadHtml(view) + `<div class="q-body">${contentHtml(need(view.question).content)}</div>`;
+  },
+  writtenJudge: writtenJudgeHtml,
+  answer(view) {
+    const q = need(view.question);
+    return (
+      questionHeadHtml(q) +
+      `<div class="q-body">
         <div class="answer-label">Правильный ответ</div>
-        <div class="answer-text">${esc((q.right || []).join(' / ') || '—')}</div>
+        <div class="answer-text">${rightAnswer(q) || '—'}</div>
         ${q.answerContent?.length ? contentHtml(q.answerContent) : ''}
         ${q.comment ? `<p class="q-replic">${esc(q.comment)}</p>` : ''}
-      </div>`;
-    case 'finalRemove': {
-      const can = isShowman() || mySeat() === S.final.turn;
-      return `<div class="center">
-        <div class="stage-title">Финал</div>
-        <p class="stage-sub">Тему убирает ${esc(nameOf(S.final.turn))}</p>
-        <div class="final-themes">${S.round.themes.map((t, i) => t.removed
-          ? `<div class="final-theme removed">${esc(t.name)}</div>`
-          : can ? `<button class="final-theme" data-act="removeTheme" data-theme="${i}" aria-label="Убрать тему ${esc(t.name)}">${esc(t.name)}</button>`
-            : `<div class="final-theme">${esc(t.name)}</div>`).join('')}</div>
-      </div>`;
-    }
-    case 'finalStake':
-      return `<div class="center">
+      </div>`
+    );
+  },
+  finalRemove: finalThemesHtml,
+  finalStake(view) {
+    return `<div class="center">
         <p class="stage-sub">Финальная тема</p>
-        <div class="stage-title">${esc(S.round.themes[S.final.theme]?.name || '')}</div>
+        <div class="stage-title">${esc(need(view.round).themes[need(view.final).theme]?.name)}</div>
         <p class="stage-sub">Участники делают ставки</p>
       </div>`;
-    case 'gameOver': {
-      const rows = S.seats.filter((s) => !s.empty).sort((a, b) => b.score - a.score);
-      return `<div class="center">
+  },
+  gameOver(view) {
+    const rows = takenSeats(view)
+      .toSorted((a, b) => b.score - a.score)
+      .map((s) => `<div class="result-row"><span>${esc(s.name)}</span><b>${fmt(s.score)}</b></div>`);
+    return `<div class="center">
         <div class="stage-title">Игра окончена</div>
-        <div class="results">${rows.map((s) => `<div class="result-row"><span>${esc(s.name)}</span><b>${fmt(s.score)}</b></div>`).join('') || '<p class="stage-sub">Игроков нет</p>'}</div>
+        <div class="results">${rows.join('') || '<p class="stage-sub">Игроков нет</p>'}</div>
       </div>`;
-    }
-  }
-  return '';
+  },
+};
+
+/** @param {View} view */
+function auctionHtml(view) {
+  const q = need(view.question);
+  const { amount, leader, allIn: isAllIn, bids } = need(view.auction);
+  const leaderText = `Лидирует ${esc(nameOf(view, leader))}${isAllIn ? ' — ва-банк' : ''}`;
+  const chips = bids.map(
+    (b) => `<span class="chip">${esc(nameOf(view, b.seat))}: ${b.pass ? 'пас' : fmt(b.amount)}</span>`,
+  );
+  return `<div class="center">
+        <span class="q-kind">${esc(q.kindLabel)}</span>
+        <p class="stage-sub">Тема: ${esc(q.theme)}</p>
+        <div class="big-number">${fmt(amount)}</div>
+        <p class="stage-sub">${leader >= 0 ? leaderText : 'Ставок ещё нет'}</p>
+        <div class="bid-list">${chips.join('')}</div>
+      </div>`;
 }
 
-function lobbyHtml() {
-  const me = S.me;
-  const showmanSeat = S.showman
-    ? `<div class="seat taken showman"><div class="role">Ведущий</div><div class="who">${esc(S.showman.name)}</div><div class="hint">${S.showman.online ? 'в сети' : 'не в сети'}</div></div>`
-    : `<div class="seat showman"><div class="role">Ведущий</div><div class="who">Свободно</div>
-        <button class="btn small" data-act="seat" data-role="showman">Стать ведущим</button></div>`;
-  const seats = S.seats.map((s) => s.empty
-    ? `<div class="seat"><div class="role">Игрок ${s.index + 1}</div><div class="who">Свободно</div>
-        <button class="btn small" data-act="seat" data-role="player" data-seat="${s.index}">Сесть сюда</button></div>`
-    : `<div class="seat taken"><div class="role">Игрок ${s.index + 1}</div><div class="who">${esc(s.name)}${s.isMe ? ' (вы)' : ''}</div><div class="hint">${s.online ? 'в сети' : 'не в сети'}</div></div>`).join('');
+/** @param {View} view */
+function finalThemesHtml(view) {
+  const { turn } = need(view.final);
+  const canRemove = canActFor(view, turn);
+  const themes = need(view.round).themes.map((t, index) => {
+    const name = esc(t.name);
+    if (t.removed) return `<div class="final-theme removed">${name}</div>`;
+    if (!canRemove) return `<div class="final-theme">${name}</div>`;
+    return `<button class="final-theme" ${act({ type: 'removeTheme', theme: index })} aria-label="Убрать тему ${name}">${name}</button>`;
+  });
+  return `<div class="center">
+        <div class="stage-title">Финал</div>
+        <p class="stage-sub">Тему убирает ${esc(nameOf(view, turn))}</p>
+        <div class="final-themes">${themes.join('')}</div>
+      </div>`;
+}
+
+/** @param {boolean} isOnline */
+const onlineHtml = (isOnline) => `<div class="hint">${isOnline ? 'в сети' : 'не в сети'}</div>`;
+
+/** @param {View} view */
+function showmanSeatHtml(view) {
+  if (view.showman) {
+    return `<div class="seat taken showman"><div class="role">Ведущий</div><div class="who">${esc(view.showman.name)}</div>${onlineHtml(view.showman.online)}</div>`;
+  }
+  return `<div class="seat showman"><div class="role">Ведущий</div><div class="who">Свободно</div>
+        <button class="btn small" ${act({ type: 'seat', role: 'showman' })}>Стать ведущим</button></div>`;
+}
+
+/** @param {SeatView} seat */
+function playerSeatHtml(seat) {
+  const role = `<div class="role">Игрок ${seat.index + 1}</div>`;
+  if (seat.empty) {
+    return `<div class="seat">${role}<div class="who">Свободно</div>
+        <button class="btn small" ${act({ type: 'seat', role: 'player', seat: seat.index })}>Сесть сюда</button></div>`;
+  }
+  return `<div class="seat taken">${role}<div class="who">${esc(seat.name)}${seat.isMe ? ' (вы)' : ''}</div>${onlineHtml(seat.online)}</div>`;
+}
+
+/** @param {View} view */
+function lobbyHtml(view) {
+  const { pack } = view;
   return `<div class="lobby">
     <div class="pack-card">
-      ${S.pack.logo ? `<img src="${esc(S.pack.logo)}" alt="Обложка пакета «${esc(S.pack.name)}»">` : ''}
-      <h3>${esc(S.pack.name)}</h3>
-      ${S.pack.authors?.length ? `<p class="hint">Автор: ${esc(S.pack.authors.join(', '))}</p>` : ''}
-      <ol>${S.pack.rounds.map((r) => `<li>${esc(r)}</li>`).join('')}</ol>
+      ${pack.logo ? `<img src="${esc(pack.logo)}" alt="Обложка пакета «${esc(pack.name)}»">` : ''}
+      <h3>${esc(pack.name)}</h3>
+      ${pack.authors?.length ? `<p class="hint">Автор: ${esc(pack.authors.join(', '))}</p>` : ''}
+      <ol>${pack.rounds.map((r) => `<li>${esc(r)}</li>`).join('')}</ol>
     </div>
     <div>
       <h2>Места за столом</h2>
-      <div class="seat-grid">${showmanSeat}${seats}</div>
+      <div class="seat-grid">${showmanSeatHtml(view)}${view.seats.map((s) => playerSeatHtml(s)).join('')}</div>
       <div class="row" style="margin-top:16px">
-        <span class="hint">Зрители: ${S.viewers.length ? esc(S.viewers.map((v) => v.name).join(', ')) : 'нет'}</span>
-        ${me.role !== 'viewer' ? '<button class="btn small ghost" data-act="seat" data-role="viewer">Стать зрителем</button>' : ''}
+        <span class="hint">Зрители: ${viewerNames(view)}</span>
+        ${view.me.role === 'viewer' ? '' : `<button class="btn small ghost" ${act({ type: 'seat', role: 'viewer' })}>Стать зрителем</button>`}
       </div>
     </div>
   </div>`;
 }
 
-function boardHtml() {
-  const themes = S.round.themes;
-  const cols = Math.max(1, ...themes.map((t) => t.questions.length));
-  const can = isShowman() || (mySeat() >= 0 && mySeat() === S.chooser);
-  const cells = themes.map((t, ti) => {
-    let row = `<div class="theme">${esc(t.name)}</div>`;
-    for (let qi = 0; qi < cols; qi++) {
-      const c = t.questions[qi];
-      if (!c) row += '<div class="cell blank"></div>';
-      else if (c.played) row += '<div class="cell played" aria-hidden="true"></div>';
-      else if (can) row += `<button class="cell" data-act="pick" data-theme="${ti}" data-question="${qi}" aria-label="${esc(t.name)} за ${c.price}">${fmt(c.price)}</button>`;
-      else row += `<div class="cell">${fmt(c.price)}</div>`;
-    }
-    return row;
-  }).join('');
-  return `<div class="board" style="--cols:${cols}" role="grid" aria-label="Табло раунда">${cells}</div>`;
+/**
+ * Клетка табло: пустая, сыгранная, кнопка или просто цена.
+ * @param {ThemeView} theme
+ * @param {number} themeIndex
+ * @param {number} questionIndex
+ * @param {boolean} canPick
+ */
+function cellHtml(theme, themeIndex, questionIndex, canPick) {
+  const cell = theme.questions[questionIndex];
+  if (!cell) return '<div class="cell blank"></div>';
+  if (cell.played) return '<div class="cell played" aria-hidden="true"></div>';
+  if (!canPick) return `<div class="cell">${fmt(cell.price)}</div>`;
+  return `<button class="cell" ${act({ type: 'pick', theme: themeIndex, question: questionIndex })} aria-label="${esc(theme.name)} за ${cell.price}">${fmt(cell.price)}</button>`;
 }
 
-function writtenJudgeHtml() {
-  const q = S.question;
-  const sm = isShowman();
-  const rows = S.written.participants.map((i) => {
-    const s = S.seats[i];
-    const v = s.verdict;
-    const cls = v === 1 ? 'v-ok' : v === -1 ? 'v-bad' : '';
-    const stake = s.stake != null ? ` · ${fmt(s.stake)}` : '';
-    return `<div class="written-row ${cls}">
-      <div class="who">${esc(s.name)}<div class="hint">${esc(stake.replace(' · ', 'ставка '))}</div></div>
-      <div class="what">${s.answer ? esc(s.answer) : '<span class="hint">нет ответа</span>'}</div>
-      ${sm
-        ? `<button class="btn small ok" data-act="judgeWritten" data-seat="${i}" data-correct="true" aria-pressed="${v === 1}">Верно</button>
-           <button class="btn small bad" data-act="judgeWritten" data-seat="${i}" data-correct="false" aria-pressed="${v === -1}">Неверно</button>`
-        : v ? `<span class="verdict ${v === 1 ? 'ok' : 'bad'}">${v === 1 ? 'Верно' : 'Неверно'}</span>` : ''}
-    </div>`;
-  }).join('');
-  return qHead(q, S.written.final ? 'Финал' : undefined) + `<div class="q-body">
-    <div class="answer-label">Правильный ответ</div>
-    <div class="answer-text">${esc((q.right || []).join(' / '))}</div>
-    <div class="written-list">${rows}</div>
-  </div>`;
+/** @param {View} view */
+const isChooser = (view) => view.me.seat >= 0 && view.me.seat === view.chooser;
+
+/** @param {View} view */
+function boardHtml(view) {
+  const { themes } = need(view.round);
+  const columns = Math.max(1, ...themes.map((t) => t.questions.length));
+  const canPick = isShowman(view) || isChooser(view);
+  const rows = themes.map((theme, themeIndex) => {
+    const cells = Array.from({ length: columns }, (_, index) => cellHtml(theme, themeIndex, index, canPick));
+    return `<div class="theme">${esc(theme.name)}</div>${cells.join('')}`;
+  });
+  return `<div class="board" style="--cols:${columns}" role="grid" aria-label="Табло раунда">${rows.join('')}</div>`;
 }
 
-function playerStatus(s) {
-  const q = S.question;
-  switch (S.phase) {
-    case 'choose': return s.index === S.chooser ? 'выбирает вопрос' : '';
-    case 'secretTransfer': return s.index === S.chooser ? 'отдаёт кота' : '';
-    case 'secretPrice': return s.index === S.secret.recipient ? 'выбирает цену' : '';
-    case 'auction': {
-      const b = S.auction.bids.find((x) => x.seat === s.index);
-      if (S.auction.turn === s.index) return 'делает ставку…';
-      return b ? (b.pass ? 'пас' : `ставка ${fmt(b.amount)}`) : '';
-    }
-    case 'question':
-      if (q.answerer === s.index) return 'отвечает';
-      if (q.fixed === s.index) return 'отвечает после чтения';
-      return s.tried ? 'уже отвечал' : '';
-    case 'written': return s.participant ? (s.answerSet ? 'ответ записан' : 'пишет ответ…') : '';
-    case 'finalRemove': return S.final.turn === s.index ? 'убирает тему' : '';
-    case 'finalStake': return s.participant ? (s.stake != null && s.stakeSet ? `ставка ${fmt(s.stake)}` : s.stakeSet ? 'ставка сделана' : 'думает…') : 'не в финале';
+/**
+ * Кнопки ведущего или уже поставленная им оценка.
+ * @param {View} view
+ * @param {SeatView} seat
+ */
+function verdictHtml(view, { index, verdict }) {
+  if (isShowman(view)) {
+    return `<button class="btn small ok" ${act({ type: 'judgeWritten', seat: index, correct: true })} aria-pressed="${verdict === 1}">Верно</button>
+           <button class="btn small bad" ${act({ type: 'judgeWritten', seat: index, correct: false })} aria-pressed="${verdict === -1}">Неверно</button>`;
   }
-  return '';
+  if (!verdict) return '';
+  return verdict === 1 ? '<span class="verdict ok">Верно</span>' : '<span class="verdict bad">Неверно</span>';
 }
 
-function playersHtml() {
-  if (S.phase === 'lobby') return '';
-  const q = S.question;
-  return S.seats.filter((s) => !s.empty).map((s) => {
-    const cls = ['player'];
-    if (s.isMe) cls.push('me');
-    if (!s.online) cls.push('offline');
-    if (S.chooser === s.index && ['choose', 'secretTransfer', 'auction'].includes(S.phase)) cls.push('chooser');
-    if (S.phase === 'question' && (q.answerer === s.index)) cls.push('answering');
-    if (S.phase === 'auction' && S.auction.turn === s.index) cls.push('answering');
-    if (S.phase === 'question' && s.tried) cls.push('tried');
-    return `<div class="${cls.join(' ')}">
+/** Рамка строки по оценке. @type {Record<number, string>} */
+const VERDICT_CLASS = { 1: 'v-ok', [-1]: 'v-bad' };
+
+/** @param {View} view */
+function writtenJudgeHtml(view) {
+  const rows = need(view.written).participants.map((index) => {
+    const s = need(view.seats[index]);
+    return `<div class="written-row ${VERDICT_CLASS[s.verdict] ?? ''}">
+      <div class="who">${esc(s.name)}<div class="hint">${s.stake === undefined ? '' : `ставка ${fmt(s.stake)}`}</div></div>
+      <div class="what">${s.answer ? esc(s.answer) : '<span class="hint">нет ответа</span>'}</div>
+      ${verdictHtml(view, s)}
+    </div>`;
+  });
+  return (
+    writtenHeadHtml(view) +
+    `<div class="q-body">
+    <div class="answer-label">Правильный ответ</div>
+    <div class="answer-text">${rightAnswer(need(view.question))}</div>
+    <div class="written-list">${rows.join('')}</div>
+  </div>`
+  );
+}
+
+/**
+ * Подпись под счётом игрока; в остальных фазах её нет.
+ * @type {Partial<Record<Phase, (seat: SeatView, view: View) => string>>}
+ */
+const PLAYER_STATUS = {
+  choose: (s, view) => (s.index === view.chooser ? 'выбирает вопрос' : ''),
+  secretTransfer: (s, view) => (s.index === view.chooser ? 'отдаёт кота' : ''),
+  secretPrice: (s, view) => (s.index === need(view.secret).recipient ? 'выбирает цену' : ''),
+  auction(s, view) {
+    const { turn, bids } = need(view.auction);
+    if (turn === s.index) return 'делает ставку…';
+    const bid = bids.find((b) => b.seat === s.index);
+    if (!bid) return '';
+    return bid.pass ? 'пас' : `ставка ${fmt(bid.amount)}`;
+  },
+  question(s, view) {
+    const q = need(view.question);
+    if (q.answerer === s.index) return 'отвечает';
+    if (q.fixed === s.index) return 'отвечает после чтения';
+    return s.tried ? 'уже отвечал' : '';
+  },
+  written(s) {
+    if (!s.participant) return '';
+    return s.answerSet ? 'ответ записан' : 'пишет ответ…';
+  },
+  finalRemove: (s, view) => (need(view.final).turn === s.index ? 'убирает тему' : ''),
+  finalStake(s) {
+    if (!s.participant) return 'не в финале';
+    if (!s.stakeSet) return 'думает…';
+    return s.stake === undefined ? 'ставка сделана' : `ставка ${fmt(s.stake)}`;
+  },
+};
+
+/**
+ * @param {SeatView} seat
+ * @param {View} view
+ */
+function playerClasses(seat, { phase, chooser, question, auction }) {
+  const isAnswering = phase === 'question' && question?.answerer === seat.index;
+  const isBidding = phase === 'auction' && auction?.turn === seat.index;
+  const flags = {
+    player: true,
+    me: seat.isMe,
+    offline: !seat.online,
+    chooser: chooser === seat.index && ['choose', 'secretTransfer', 'auction'].includes(phase),
+    answering: isAnswering || isBidding,
+    tried: phase === 'question' && seat.tried,
+  };
+  return Object.entries(flags)
+    .filter(([, isOn]) => isOn)
+    .map(([name]) => name)
+    .join(' ');
+}
+
+/** @param {View} view */
+function playersHtml(view) {
+  if (view.phase === 'lobby') return '';
+  return takenSeats(view)
+    .map(
+      (s) => `<div class="${playerClasses(s, view)}">
       <div class="name">${esc(s.name)}${s.isMe ? ' (вы)' : ''}</div>
       <div class="score ${s.score < 0 ? 'neg' : ''}">${fmt(s.score)}</div>
-      <div class="status">${esc(playerStatus(s))}</div>
-      ${isShowman() ? `<button class="btn small ghost edit" data-ui="editScore" data-seat="${s.index}" aria-label="Изменить счёт игрока ${esc(s.name)}">±</button>` : ''}
-    </div>`;
-  }).join('');
+      <div class="status">${PLAYER_STATUS[view.phase]?.(s, view) ?? ''}</div>
+      ${isShowman(view) ? `<button class="btn small ghost edit" data-ui="editScore" data-seat="${s.index}" aria-label="Изменить счёт игрока ${esc(s.name)}">±</button>` : ''}
+    </div>`,
+    )
+    .join('');
 }
 
+/* ---------- панель действий ---------- */
+
+/** @param {QuestionView} q */
 function answerBox(q) {
-  if (!q?.right) return '';
-  return `<div class="answer-box">Ответ: <b>${esc(q.right.join(' / '))}</b>
+  if (!q.right) return '';
+  return `<div class="answer-box">Ответ: <b>${rightAnswer(q)}</b>
     ${q.wrong?.length ? `<div class="hint">Неверные: ${esc(q.wrong.join(' / '))}</div>` : ''}
     ${q.comment ? `<div class="hint">${esc(q.comment)}</div>` : ''}</div>`;
 }
 
-function actionsHtml() {
-  const sm = isShowman();
-  const seat = mySeat();
-  const q = S.question;
-  const status = (t) => `<div class="status-line">${t}</div>`;
+/** @param {string} html */
+const status = (html) => `<div class="status-line">${html}</div>`;
 
-  switch (S.phase) {
-    case 'lobby': {
-      if (!(S.me.isHost || sm)) return status('Ждём, когда ведущий начнёт игру');
-      const missing = [];
-      if (!S.showman) missing.push('нужен ведущий');
-      if (!S.seats.some((s) => !s.empty)) missing.push('нужен хотя бы один игрок');
-      return `<div class="row">
-        <button class="btn primary" data-act="start" ${missing.length ? 'disabled' : ''}>Начать игру</button>
-        <span class="hint">${missing.length ? esc(missing.join(', ')) : 'Отправьте друзьям ссылку кнопкой «Пригласить»'}</span>
+/**
+ * Что показывает панель действий в каждой фазе.
+ * @type {Record<Phase, (view: View) => string>}
+ */
+const ACTIONS = {
+  lobby: lobbyActions,
+  roundIntro(view) {
+    return `<div class="row">${status(`Начинается раунд «${esc(need(view.round).name)}»`)}${isShowman(view) ? `<button class="btn" ${act({ type: 'next' })}>Далее</button>` : ''}</div>`;
+  },
+  choose(view) {
+    return `<div class="row">
+        ${status(isChooser(view) ? 'Ваш ход — выберите вопрос на табло' : `Вопрос выбирает ${esc(nameOf(view, view.chooser))}`)}
+        ${isShowman(view) ? `<span class="hint">Ведущий может выбрать вопрос за игрока</span><button class="btn small ghost" ${act({ type: 'nextRound' })}>Завершить раунд</button>` : ''}
       </div>`;
-    }
-    case 'roundIntro':
-      return `<div class="row">${status(`Начинается раунд «${esc(S.round.name)}»`)}${sm ? '<button class="btn" data-act="next">Далее</button>' : ''}</div>`;
-    case 'choose': {
-      const mine = seat >= 0 && seat === S.chooser;
-      return `<div class="row">
-        ${status(mine ? 'Ваш ход — выберите вопрос на табло' : `Вопрос выбирает ${esc(nameOf(S.chooser))}`)}
-        ${sm ? '<span class="hint">Ведущий может выбрать вопрос за игрока</span><button class="btn small ghost" data-act="nextRound">Завершить раунд</button>' : ''}
+  },
+  secretTransfer(view) {
+    if (!canActFor(view, view.chooser)) return status(`${esc(nameOf(view, view.chooser))} решает, кому отдать кота`);
+    const buttons = need(view.secret).candidates.map(
+      (index) => `<button class="btn" ${act({ type: 'transfer', seat: index })}>${esc(nameOf(view, index))}</button>`,
+    );
+    return `<div class="row">${status('Кому отдать кота?')}
+        ${buttons.join('')}</div>`;
+  },
+  secretPrice(view) {
+    const { recipient, options } = need(view.secret);
+    if (!canActFor(view, recipient)) return status(`${esc(nameOf(view, recipient))} выбирает цену вопроса`);
+    const buttons = need(options).map(
+      (v) => `<button class="btn" ${act({ type: 'secretPrice', amount: v })}>${fmt(v)}</button>`,
+    );
+    return `<div class="row">${status('Выберите цену вопроса')}
+        ${buttons.join('')}</div>`;
+  },
+  auction: auctionActions,
+  question(view) {
+    if (isShowman(view)) return showmanQuestionActions(view);
+    return view.me.seat < 0 ? viewerQuestionActions(view) : playerQuestionActions(view);
+  },
+  written: writtenActions,
+  writtenJudge(view) {
+    return isShowman(view)
+      ? `${answerBox(need(view.question))}${status('Отметьте каждый ответ на табло: верно или неверно')}`
+      : status('Ведущий проверяет ответы');
+  },
+  answer(view) {
+    return `<div class="row">${status('Правильный ответ на табло')}${isShowman(view) ? `<button class="btn primary" ${act({ type: 'next' })}>Дальше</button>` : ''}</div>`;
+  },
+  finalRemove(view) {
+    const { turn } = need(view.final);
+    if (view.me.seat === turn) return status('Нажмите на тему, которую хотите убрать');
+    const name = esc(nameOf(view, turn));
+    return status(isShowman(view) ? `Уберите тему за игрока ${name}` : `Тему убирает ${name}`);
+  },
+  finalStake: finalStakeActions,
+  gameOver(view) {
+    const canRestart = view.me.isHost || isShowman(view);
+    return `<div class="row">${canRestart ? `<button class="btn primary" ${act({ type: 'restart' })}>Сыграть ещё раз</button>` : ''}<a class="btn" href="#/">На главную</a></div>`;
+  },
+};
+
+/** @param {View} view */
+function lobbyActions(view) {
+  if (!view.me.isHost && !isShowman(view)) return status('Ждём, когда ведущий начнёт игру');
+  const missing = [];
+  if (!view.showman) missing.push('нужен ведущий');
+  if (takenSeats(view).length === 0) missing.push('нужен хотя бы один игрок');
+  return `<div class="row">
+        <button class="btn primary" ${act({ type: 'start' })} ${missing.length > 0 ? 'disabled' : ''}>Начать игру</button>
+        <span class="hint">${missing.join(', ') || 'Отправьте друзьям ссылку кнопкой «Пригласить»'}</span>
       </div>`;
-    }
-    case 'secretTransfer': {
-      if (!(sm || seat === S.chooser)) return status(`${esc(nameOf(S.chooser))} решает, кому отдать кота`);
-      return `<div class="row">${status('Кому отдать кота?')}
-        ${S.secret.candidates.map((i) => `<button class="btn" data-act="transfer" data-seat="${i}">${esc(nameOf(i))}</button>`).join('')}</div>`;
-    }
-    case 'secretPrice': {
-      const rc = S.secret.recipient;
-      if (!(sm || seat === rc)) return status(`${esc(nameOf(rc))} выбирает цену вопроса`);
-      return `<div class="row">${status('Выберите цену вопроса')}
-        ${S.secret.options.map((v) => `<button class="btn" data-act="secretPrice" data-amount="${v}">${fmt(v)}</button>`).join('')}</div>`;
-    }
-    case 'auction': {
-      const a = S.auction;
-      if (!(sm || seat === a.turn)) return status(`Ставку делает ${esc(nameOf(a.turn))}`);
-      const score = S.seats[a.turn].score;
-      const first = a.leader < 0;
-      const min = first ? a.amount : a.amount + 100;
-      const canPass = !(first && a.turn === S.chooser);
-      return `<div>${status(sm && seat !== a.turn ? `Ставка за игрока ${esc(nameOf(a.turn))} (счёт ${fmt(score)})` : `Ваша ставка. Счёт: ${fmt(score)}`)}</div>
+}
+
+/** @param {View} view */
+function auctionActions(view) {
+  const { amount, leader, turn, allIn } = need(view.auction);
+  if (!canActFor(view, turn)) return status(`Ставку делает ${esc(nameOf(view, turn))}`);
+  const { score } = need(view.seats[turn]);
+  const isFirst = leader < 0;
+  const min = isFirst ? amount : amount + 100;
+  const canGoAllIn = isFirst ? score >= amount : score > amount;
+  const canPass = !isFirst || turn !== view.chooser;
+  const title =
+    view.me.seat === turn
+      ? `Ваша ставка. Счёт: ${fmt(score)}`
+      : `Ставка за игрока ${esc(nameOf(view, turn))} (счёт ${fmt(score)})`;
+  return `<div>${status(title)}</div>
         <form class="inline-form" data-form="bid">
           <label class="sr-only" for="bidAmount">Сумма ставки</label>
-          <input class="input" type="number" id="bidAmount" data-keep min="${min}" step="100" value="${min}" ${a.allIn ? 'disabled' : ''}>
-          <button class="btn primary" type="submit" ${a.allIn ? 'disabled' : ''}>Поставить</button>
-          <button class="btn" type="button" data-act="bid" data-kind="allin" ${score > (first ? a.amount - 1 : a.amount) ? '' : 'disabled'}>Ва-банк (${fmt(score)})</button>
-          ${canPass ? '<button class="btn ghost" type="button" data-act="bid" data-kind="pass">Пас</button>' : ''}
+          <input class="input" type="number" id="bidAmount" data-keep min="${min}" step="100" value="${min}" ${allIn ? 'disabled' : ''}>
+          <button class="btn primary" type="submit" ${allIn ? 'disabled' : ''}>Поставить</button>
+          <button class="btn" type="button" ${act({ type: 'bid', kind: 'allin' })} ${canGoAllIn ? '' : 'disabled'}>Ва-банк (${fmt(score)})</button>
+          ${canPass ? `<button class="btn ghost" type="button" ${act({ type: 'bid', kind: 'pass' })}>Пас</button>` : ''}
         </form>`;
-    }
-    case 'question': {
-      const spoken = q.spoken ? `<div class="spoken">${esc(nameOf(q.answerer))}: «${esc(q.spoken)}»</div>` : '';
-      if (sm) {
-        let ctl;
-        if (q.reading) ctl = `${status('Идёт чтение вопроса')}<button class="btn" data-act="openButtons">${q.fixed >= 0 ? 'Дать слово игроку' : 'Открыть кнопки'}</button>`;
-        else if (q.answerer >= 0) ctl = `${status(`Отвечает ${esc(nameOf(q.answerer))}`)}
-          <button class="btn ok" data-act="judge" data-correct="true">Верно +${fmt(q.price)}</button>
-          <button class="btn bad" data-act="judge" data-correct="false">Неверно${q.noRisk ? '' : ` −${fmt(q.price)}`}</button>`;
-        else ctl = status('Кнопки открыты — ждём нажатия');
-        return `${answerBox(q)}${spoken}<div class="row">${ctl}<button class="btn small ghost" data-act="skip">Показать ответ</button></div>`;
-      }
-      if (seat < 0) return spoken + status(q.answerer >= 0 ? `Отвечает ${esc(nameOf(q.answerer))}` : 'Идёт вопрос');
-      if (q.answerer === seat) {
-        return `${status('Ваш ответ! Скажите его вслух или напишите — ведущий проверит')}
+}
+
+/**
+ * Письменный ответ игрока, который видят все.
+ * @param {View} view
+ */
+function spokenHtml(view) {
+  const { spoken, answerer } = need(view.question);
+  return spoken ? `<div class="spoken">${esc(nameOf(view, answerer))}: «${esc(spoken)}»</div>` : '';
+}
+
+/** @param {View} view */
+function showmanControls(view) {
+  const q = need(view.question);
+  if (q.reading) {
+    return `${status('Идёт чтение вопроса')}<button class="btn" ${act({ type: 'openButtons' })}>${q.fixed >= 0 ? 'Дать слово игроку' : 'Открыть кнопки'}</button>`;
+  }
+  if (q.answerer < 0) return status('Кнопки открыты — ждём нажатия');
+  return `${status(`Отвечает ${esc(nameOf(view, q.answerer))}`)}
+          <button class="btn ok" ${act({ type: 'judge', correct: true })}>Верно +${fmt(q.price)}</button>
+          <button class="btn bad" ${act({ type: 'judge', correct: false })}>Неверно${q.noRisk ? '' : ` −${fmt(q.price)}`}</button>`;
+}
+
+/** @param {View} view */
+const showmanQuestionActions = (view) =>
+  `${answerBox(need(view.question))}${spokenHtml(view)}<div class="row">${showmanControls(view)}<button class="btn small ghost" ${act({ type: 'skip' })}>Показать ответ</button></div>`;
+
+/** @param {View} view */
+function viewerQuestionActions(view) {
+  const { answerer } = need(view.question);
+  return spokenHtml(view) + status(answerer >= 0 ? `Отвечает ${esc(nameOf(view, answerer))}` : 'Идёт вопрос');
+}
+
+/** @param {View} view */
+function playerQuestionActions(view) {
+  const q = need(view.question);
+  const { seat } = view.me;
+  if (q.answerer === seat) {
+    return `${status('Ваш ответ! Скажите его вслух или напишите — ведущий проверит')}
           <form class="inline-form" data-form="say">
             <label class="sr-only" for="sayText">Ваш ответ</label>
             <input class="input" id="sayText" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off" autofocus>
             <button class="btn primary" type="submit">Отправить</button>
-          </form>${spoken}`;
-      }
-      if (q.fixed >= 0) {
-        return spoken + status(q.fixed === seat ? 'Вы отвечаете на этот вопрос, когда закончится чтение' : `Отвечает ${esc(nameOf(q.fixed))}`);
-      }
-      const me = S.seats[seat];
-      let label = 'Ответить';
-      let disabled = false;
-      if (me.tried) { label = 'Вы уже отвечали'; disabled = true; }
-      else if (q.answerer >= 0) { label = `Отвечает ${nameOf(q.answerer)}`; disabled = true; }
-      else if (!q.buttonsOpen) label = 'Ждите — рано жать';
-      return `${spoken}<button class="buzz ${q.buttonsOpen && !disabled ? 'armed' : ''}" data-act="buzz" ${disabled ? 'disabled' : ''}>${esc(label)}</button>
+          </form>${spokenHtml(view)}`;
+  }
+  if (q.fixed === seat) {
+    return spokenHtml(view) + status('Вы отвечаете на этот вопрос, когда закончится чтение');
+  }
+  if (q.fixed >= 0) return spokenHtml(view) + status(`Отвечает ${esc(nameOf(view, q.fixed))}`);
+  return `${spokenHtml(view)}${buzzHtml(view)}
         <p class="hint">Пробел — тоже кнопка. Нажатие до того, как рамка табло загорится, — фальстарт и блокировка на секунду.</p>`;
-    }
-    case 'written': {
-      const parts = S.written.participants;
-      if (sm) {
-        const done = parts.filter((i) => S.seats[i].answerSet).length;
-        return `${answerBox(q)}<div class="row">${status(`Ответили ${done} из ${parts.length}`)}<button class="btn" data-act="next">Завершить приём ответов</button></div>`;
-      }
-      if (seat >= 0 && parts.includes(seat)) {
-        const me = S.seats[seat];
-        return `<div>${status(S.written.final ? `Ваша ставка: ${fmt(me.stake ?? 0)}. Напишите ответ` : `Напишите ответ. Цена: ${fmt(q.price)}`)}</div>
+}
+
+/** @param {View} view */
+function buzzHtml(view) {
+  const q = need(view.question);
+  const hasTried = need(view.seats[view.me.seat]).tried;
+  const isDisabled = hasTried || q.answerer >= 0;
+  let label = q.buttonsOpen ? 'Ответить' : 'Ждите — рано жать';
+  if (hasTried) label = 'Вы уже отвечали';
+  else if (q.answerer >= 0) label = `Отвечает ${nameOf(view, q.answerer)}`;
+  return `<button class="buzz ${!isDisabled && q.buttonsOpen ? 'armed' : ''}" ${act({ type: 'buzz' })} ${isDisabled ? 'disabled' : ''}>${esc(label)}</button>`;
+}
+
+/** @param {View} view */
+function writtenActions(view) {
+  const q = need(view.question);
+  const { final: isFinal, participants } = need(view.written);
+  if (isShowman(view)) {
+    const done = participants.filter((index) => view.seats[index]?.answerSet).length;
+    return `${answerBox(q)}<div class="row">${status(`Ответили ${done} из ${participants.length}`)}<button class="btn" ${act({ type: 'next' })}>Завершить приём ответов</button></div>`;
+  }
+  if (!participants.includes(view.me.seat)) return status('Участники пишут ответы');
+  const me = need(view.seats[view.me.seat]);
+  return `<div>${status(isFinal ? `Ваша ставка: ${fmt(me.stake ?? 0)}. Напишите ответ` : `Напишите ответ. Цена: ${fmt(q.price)}`)}</div>
           <form class="inline-form" data-form="written">
             <label class="sr-only" for="writtenAnswer">Ваш ответ</label>
-            <input class="input" id="writtenAnswer" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off" value="${esc(me.answer ?? '')}">
+            <input class="input" id="writtenAnswer" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off" value="${esc(me.answer)}">
             <button class="btn primary" type="submit">${me.answerSet ? 'Изменить' : 'Отправить'}</button>
           </form>
           ${me.answerSet ? '<p class="hint">Ответ принят. Его можно изменить, пока идёт время.</p>' : ''}`;
-      }
-      return status('Участники пишут ответы');
-    }
-    case 'writtenJudge':
-      return sm ? `${answerBox(q)}${status('Отметьте каждый ответ на табло: верно или неверно')}` : status('Ведущий проверяет ответы');
-    case 'answer':
-      return `<div class="row">${status('Правильный ответ на табло')}${sm ? '<button class="btn primary" data-act="next">Дальше</button>' : ''}</div>`;
-    case 'finalRemove': {
-      const t = S.final.turn;
-      if (sm || seat === t) return status(sm && seat !== t ? `Уберите тему за игрока ${esc(nameOf(t))}` : 'Нажмите на тему, которую хотите убрать');
-      return status(`Тему убирает ${esc(nameOf(t))}`);
-    }
-    case 'finalStake': {
-      const parts = S.final.participants;
-      if (sm) {
-        const done = parts.filter((i) => S.seats[i].stakeSet).length;
-        return `<div class="row">${status(`Ставки: ${done} из ${parts.length}`)}<button class="btn" data-act="next">К вопросу (остальным — ставка 1)</button></div>`;
-      }
-      if (seat >= 0 && parts.includes(seat)) {
-        const me = S.seats[seat];
-        if (me.stakeSet) return status(`Ставка сделана: ${fmt(me.stake)}. Ждём остальных`);
-        return `<div>${status(`Ваш счёт: ${fmt(me.score)}. Ставка от 1 до ${fmt(me.score)}`)}</div>
+}
+
+/** @param {View} view */
+function finalStakeActions(view) {
+  const { participants } = need(view.final);
+  if (isShowman(view)) {
+    const done = participants.filter((index) => view.seats[index]?.stakeSet).length;
+    return `<div class="row">${status(`Ставки: ${done} из ${participants.length}`)}<button class="btn" ${act({ type: 'next' })}>К вопросу (остальным — ставка 1)</button></div>`;
+  }
+  if (view.me.seat < 0) return status('Участники делают ставки');
+  if (!participants.includes(view.me.seat)) return status('Вы не участвуете в финале — нужен положительный счёт');
+  const me = need(view.seats[view.me.seat]);
+  if (me.stakeSet) return status(`Ставка сделана: ${fmt(need(me.stake))}. Ждём остальных`);
+  return `<div>${status(`Ваш счёт: ${fmt(me.score)}. Ставка от 1 до ${fmt(me.score)}`)}</div>
           <form class="inline-form" data-form="stake">
             <label class="sr-only" for="stakeAmount">Ставка</label>
             <input class="input" type="number" id="stakeAmount" data-keep min="1" max="${me.score}" value="${me.score}">
             <button class="btn primary" type="submit">Сделать ставку</button>
           </form>`;
-      }
-      return status(seat >= 0 ? 'Вы не участвуете в финале — нужен положительный счёт' : 'Участники делают ставки');
-    }
-    case 'gameOver':
-      return `<div class="row">${S.me.isHost || sm ? '<button class="btn primary" data-act="restart">Сыграть ещё раз</button>' : ''}<a class="btn" href="#/">На главную</a></div>`;
-  }
-  return '';
 }
 
-function sideHtml() {
-  const sm = S.showman;
+/* ---------- боковая панель ---------- */
+
+/** @param {View} view */
+function showmanNameHtml({ showman }) {
+  if (!showman) return '<span class="hint">не назначен</span>';
+  return esc(showman.name) + (showman.online ? '' : ' <span class="hint">· не в сети</span>');
+}
+
+/** @param {View} view */
+function sideHtml(view) {
+  const canSit = view.me.role === 'viewer' && view.phase !== 'lobby';
+  const freeSeat = view.seats.find((s) => s.empty);
   return `
     <div class="role">Ведущий</div>
-    <div class="who">${sm ? esc(sm.name) + (sm.online ? '' : ' <span class="hint">· не в сети</span>') : '<span class="hint">не назначен</span>'}</div>
-    <div class="viewers">Зрители: ${S.viewers.length ? esc(S.viewers.map((v) => v.name).join(', ')) : 'нет'}</div>
-    ${!sm && S.me.role === 'viewer' && S.phase !== 'lobby' ? '<button class="btn small" data-act="seat" data-role="showman">Стать ведущим</button>' : ''}
-    ${S.me.role === 'viewer' && S.phase !== 'lobby' && S.seats.some((s) => s.empty)
-      ? `<button class="btn small" data-act="seat" data-role="player" data-seat="${S.seats.find((s) => s.empty).index}">Сесть за свободное место</button>` : ''}`;
+    <div class="who">${showmanNameHtml(view)}</div>
+    <div class="viewers">Зрители: ${viewerNames(view)}</div>
+    ${canSit && !view.showman ? `<button class="btn small" ${act({ type: 'seat', role: 'showman' })}>Стать ведущим</button>` : ''}
+    ${canSit && freeSeat ? `<button class="btn small" ${act({ type: 'seat', role: 'player', seat: freeSeat.index })}>Сесть за свободное место</button>` : ''}`;
 }
 
-function renderFeed() {
-  const el = $('#r-feed');
-  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-  const html = S.feed.map((e) => e.kind === 'chat'
-    ? `<div class="msg"><b>${esc(e.author)}:</b> ${esc(e.text)}</div>`
-    : `<div class="sys">${esc(e.text)}</div>`).join('');
-  if (el._html !== html) {
-    el.innerHTML = html;
-    el._html = html;
-    if (atBottom) el.scrollTop = el.scrollHeight;
-  }
+/** @param {View} view */
+function renderFeed(view) {
+  const feed = get('#r-feed', HTMLElement);
+  const isAtBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
+  const html = view.feed
+    .map((entry) =>
+      entry.kind === 'chat'
+        ? `<div class="msg"><b>${esc(entry.author)}:</b> ${esc(entry.text)}</div>`
+        : `<div class="sys">${esc(entry.text)}</div>`,
+    )
+    .join('');
+  if (rendered.get(feed) === html) return;
+  feed.innerHTML = html;
+  rendered.set(feed, html);
+  if (isAtBottom) feed.scrollTop = feed.scrollHeight;
 }
 
 /* ---------- таймер ---------- */
 
 function tick() {
-  const bar = $('#r-timer');
-  if (bar && S) {
-    if (S.deadline && S.deadlineDur) {
-      const left = Math.max(0, S.deadline - (Date.now() + offset));
-      bar.style.width = `${(left / S.deadlineDur) * 100}%`;
-      bar.parentElement.classList.toggle('low', left < 3000);
+  const bar = find('#r-timer', HTMLElement);
+  if (bar && state.view) {
+    const { deadline, deadlineDur } = state.view;
+    if (deadline && deadlineDur) {
+      const left = Math.max(0, deadline - (Date.now() + state.clockOffset));
+      bar.style.width = `${(left / deadlineDur) * 100}%`;
+      bar.parentElement?.classList.toggle('low', left < 3000);
     } else {
       bar.style.width = '0';
     }
@@ -824,97 +1237,141 @@ requestAnimationFrame(tick);
 
 /* ================= события ================= */
 
-function payloadFrom(ds) {
-  const a = { type: ds.act };
-  for (const k of ['seat', 'theme', 'question', 'amount']) if (ds[k] != null) a[k] = Number(ds[k]);
-  if (ds.role) a.role = ds.role;
-  if (ds.kind) a.kind = ds.kind;
-  if (ds.correct) a.correct = ds.correct === 'true';
-  return a;
+/**
+ * Действие из атрибутов кнопки, которые записал act.
+ * @param {DOMStringMap} data
+ */
+function actionFrom(data) {
+  const action = /** @type {Action} */ ({ type: data['act'] });
+  for (const name of /** @type {const} */ (['seat', 'theme', 'question', 'amount'])) {
+    if (data[name] !== undefined) action[name] = Number(data[name]);
+  }
+  if (data['role']) action.role = /** @type {Role} */ (data['role']);
+  if (data['kind']) action.kind = /** @type {Action['kind']} */ (data['kind']);
+  if (data['correct']) action.correct = data['correct'] === 'true';
+  return action;
 }
 
-document.addEventListener('click', (e) => {
-  const ui = e.target.closest('[data-ui]');
+document.addEventListener('click', (event) => {
+  const ui = closest(event, '[data-ui]');
   if (ui) {
-    e.preventDefault();
-    uiAction(ui);
+    event.preventDefault();
+    UI_ACTIONS[ui.dataset['ui'] ?? '']?.(ui.dataset);
     return;
   }
-  const act = e.target.closest('[data-act]');
-  if (act && R && !act.disabled) {
-    e.preventDefault();
-    send(payloadFrom(act.dataset));
-  }
+  const button = closest(event, 'button[data-act]');
+  if (!(button instanceof HTMLButtonElement) || button.disabled || !state.connection) return;
+  event.preventDefault();
+  send(actionFrom(button.dataset));
 });
 
-function uiAction(el) {
-  const ds = el.dataset;
-  switch (ds.ui) {
-    case 'refreshRooms': loadRooms(); break;
-    case 'join': {
-      const name = requireName();
-      if (!name) return;
-      const room = roomsById[ds.id];
-      let password = '';
-      if (room?.hasPassword) {
-        password = prompt('Пароль комнаты') ?? '';
-        if (!password) return;
-      }
-      joinRoom(ds.id, ds.role, name, password);
-      break;
-    }
-    case 'invite': {
-      const url = location.href;
-      navigator.clipboard?.writeText(url).then(
-        () => toast('Ссылка на комнату скопирована', 'info'),
-        () => prompt('Скопируйте ссылку на комнату', url),
-      );
-      break;
-    }
-    case 'leave': location.hash = '#/'; break;
-    case 'editScore': {
-      const seat = Number(ds.seat);
-      const v = prompt(`Новый счёт игрока ${nameOf(seat)}`, String(S.seats[seat].score));
-      if (v != null && v.trim() !== '' && !Number.isNaN(Number(v))) send({ type: 'setScore', seat, amount: Math.round(Number(v)) });
-      break;
-    }
+/** @param {DOMStringMap} data */
+function joinFromList(data) {
+  const name = requireName();
+  if (!name) return;
+  const id = need(data['id']);
+  let password = '';
+  if (state.rooms.get(id)?.hasPassword) {
+    password = prompt('Пароль комнаты') ?? '';
+    if (!password) return;
   }
+  joinRoom(id, { userName: name, role: /** @type {Role} */ (data['role']), password });
 }
 
-document.addEventListener('submit', (e) => {
-  const form = e.target.closest('[data-form]');
-  if (!form) return;
-  e.preventDefault();
-  const val = (sel) => $(sel, form)?.value.trim() ?? '';
-  switch (form.dataset.form) {
-    case 'create': createRoom(form); break;
-    case 'join': {
-      const fd = new FormData(form);
-      const name = String(fd.get('userName') || '').trim();
-      if (!name) return toast('Введите имя');
-      store.name = name;
-      joinRoom(form.dataset.id, fd.get('role') || 'viewer', name, fd.get('password') || '');
-      break;
-    }
-    case 'chat': {
-      const input = $('#chatInput');
-      const text = input.value.trim();
-      if (text) { send({ type: 'chat', text }); input.value = ''; }
-      break;
-    }
-    case 'bid': send({ type: 'bid', kind: 'raise', amount: Number(val('#bidAmount')) }); break;
-    case 'stake': send({ type: 'stake', amount: Number(val('#stakeAmount')) }); break;
-    case 'written': send({ type: 'writeAnswer', text: val('#writtenAnswer') }); break;
-    case 'say': send({ type: 'say', text: val('#sayText') }); break;
+async function invite() {
+  const url = location.href;
+  // Вне HTTPS и localhost буфера обмена нет, хотя типы DOM обещают его всегда.
+  const clipboard = /** @type {Clipboard | undefined} */ (navigator.clipboard);
+  if (!clipboard) return;
+  try {
+    await clipboard.writeText(url);
+  } catch {
+    prompt('Скопируйте ссылку на комнату', url);
+    return;
   }
+  toast('Ссылка на комнату скопирована', 'info');
+}
+
+/** @param {DOMStringMap} data */
+function editScore(data) {
+  const seat = Number(data['seat']);
+  const view = need(state.view);
+  const input = prompt(`Новый счёт игрока ${nameOf(view, seat)}`, String(need(view.seats[seat]).score)) ?? '';
+  const amount = Number(input);
+  if (input.trim() === '' || Number.isNaN(amount)) return;
+  send({ type: 'setScore', seat, amount: Math.round(amount) });
+}
+
+/**
+ * Кнопки интерфейса (data-ui): действия, которые не уходят на сервер напрямую.
+ * @type {Record<string, (data: DOMStringMap) => void>}
+ */
+const UI_ACTIONS = {
+  refreshRooms: loadRooms,
+  join: joinFromList,
+  invite,
+  leave() {
+    location.hash = '#/';
+  },
+  editScore,
+};
+
+/** @param {HTMLFormElement} form */
+function joinFromLink(form) {
+  const data = new FormData(form);
+  const name = formText(data, 'userName').trim();
+  if (!name) {
+    toast('Введите имя');
+    return;
+  }
+  store.name = name;
+  joinRoom(need(form.dataset['id']), { userName: name, role: formRole(data), password: formText(data, 'password') });
+}
+
+function sendChat() {
+  const input = get('#chatInput', HTMLInputElement);
+  const text = input.value.trim();
+  if (!text) return;
+  send({ type: 'chat', text });
+  input.value = '';
+}
+
+/** @param {string} selector */
+const inputText = (selector) => get(selector, HTMLInputElement).value.trim();
+
+/**
+ * Обработчики форм (data-form).
+ * @type {Record<string, (form: HTMLFormElement) => void>}
+ */
+const FORMS = {
+  create: createRoom,
+  join: joinFromLink,
+  chat: sendChat,
+  bid: () => send({ type: 'bid', kind: 'raise', amount: Number(inputText('#bidAmount')) }),
+  stake: () => send({ type: 'stake', amount: Number(inputText('#stakeAmount')) }),
+  written: () => send({ type: 'writeAnswer', text: inputText('#writtenAnswer') }),
+  say: () => send({ type: 'say', text: inputText('#sayText') }),
+};
+
+document.addEventListener('submit', (event) => {
+  const form = closest(event, 'form[data-form]');
+  if (!(form instanceof HTMLFormElement)) return;
+  event.preventDefault();
+  FORMS[form.dataset['form'] ?? '']?.(form);
 });
 
 // Пробел — игровая кнопка (если фокус не в поле ввода).
-document.addEventListener('keydown', (e) => {
-  if (e.code !== 'Space' || !S || S.phase !== 'question' || mySeat() < 0) return;
-  if (e.target.closest('input, textarea, select')) return;
-  e.preventDefault();
-  if (!e.repeat) send({ type: 'buzz' });
+document.addEventListener('keydown', (event) => {
+  const { view } = state;
+  if (
+    event.code !== 'Space' ||
+    view?.phase !== 'question' ||
+    view.me.seat < 0 ||
+    closest(event, 'input, textarea, select')
+  )
+    return;
+  event.preventDefault();
+  if (!event.repeat) send({ type: 'buzz' });
 });
 
 route();

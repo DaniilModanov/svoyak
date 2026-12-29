@@ -44,15 +44,21 @@ go run ./cmd/server            # http://localhost:8080
 
 ```sh
 make hooks   # один раз: включить pre-commit hook (.githooks/pre-commit)
-make check   # формат, go mod tidy, go vet, golangci-lint, govulncheck, тесты под -race — то же запускает CI
+make check   # формат, go mod tidy, go vet, golangci-lint, веб-клиент, govulncheck, тесты под -race — то же запускает CI
 make lint    # только линтеры; make fmt исправляет формат
+make web-lint # только веб-клиент: tsc, ESLint, Stylelint, html-validate, Prettier (то же — npm run lint)
+make contract # обновить типы протокола для клиента по структурам Go
 make fuzz    # короткий прогон fuzz-тестов парсера и комнаты (FUZZTIME=1m make fuzz — подольше)
 ```
 
 Линтеры настроены в [.golangci.yml](.golangci.yml): включены все, у каждого отключённого записана причина.
 Версии golangci-lint и govulncheck закреплены в [Makefile](Makefile), ставить их отдельно не нужно (первый запуск собирает их минуту-две).
 
-Если в коммите есть Go-файлы, hook проверяет формат и golangci-lint по всему проекту, `go vet`/`go test` — для изменённых пакетов;
+Для проверок клиента нужен Node.js (версия в [.nvmrc](.nvmrc)); инструменты ставит сам `make` из `package-lock.json`.
+Самому клиенту Node.js и сборка не нужны. Типы протокола ([web/types/contract.d.ts](web/types/contract.d.ts)) генерируются
+из структур Go: если протокол изменился, а клиент нет, упадёт `TestWebContract` или `tsc`.
+
+Если в коммите есть файлы клиента или настройки его проверок, hook запускает `make web-lint`. Если в коммите есть Go-файлы, hook проверяет формат и golangci-lint по всему проекту, `go vet`/`go test` — для изменённых пакетов;
 `go mod tidy` — если менялся `go.mod`. GitHub Actions ([ci.yml](.github/workflows/ci.yml)) на каждый push и PR
 запускает те же цели `make` и `go build ./...`. Правила для разработчиков и агентов собраны в [AGENTS.md](AGENTS.md).
 
@@ -69,6 +75,7 @@ game/            правила игры
   view.go        персональный View: правильный ответ видит только ведущий, чужие ставки скрыты
 server/          HTTP API, SSE, хранилище пакетов
 web/static/      клиент: index.html, app.css (дизайн-токены в :root), app.js
+web/types/       типы протокола для проверки app.js, генерируются (`make contract`)
 game_examples/   пакеты для списка на главной
 ```
 

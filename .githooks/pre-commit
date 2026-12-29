@@ -12,6 +12,12 @@ if [ -n "$(git diff --cached --name-only --diff-filter=ACMR -- go.mod go.sum)" ]
 	go mod tidy -diff
 fi
 
+if [ -n "$(git diff --cached --name-only --diff-filter=ACMRD -- web/static web/types package.json package-lock.json \
+	jsconfig.json eslint.config.js .stylelintrc.json .htmlvalidate.json .prettierrc.json .prettierignore)" ]; then
+	echo "pre-commit: проверки веб-клиента"
+	make -s web-lint
+fi
+
 [ -z "$(staged_go | tr -d '\0')" ] && exit 0
 
 echo "pre-commit: формат (gofumpt, goimports) и golangci-lint"

@@ -10,3 +10,6 @@ game_examples/*.siq
 .idea/
 .vscode/
 .DS_Store
+
+# инструменты проверки веб-клиента
+node_modules/

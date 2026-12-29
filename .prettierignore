@@ -1,0 +1,6 @@
+# Генерируется из Go (`make contract`), формат задаёт server/contract_test.go.
+web/types/contract.d.ts
+# Не часть веб-клиента, оформляются вручную.
+docs/
+*.md
+*.yml

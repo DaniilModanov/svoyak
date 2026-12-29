@@ -204,14 +204,19 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, joinResp{RoomID: room.ID, Token: c.Token})
 }
 
+type roomResp struct {
+	Room   game.RoomInfo `json:"room"`
+	Member bool          `json:"member"`
+}
+
 func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
 	room := s.room(w, r)
 	if room == nil {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"room":   room.Info(),
-		"member": room.ClientByToken(r.URL.Query().Get("token")) != nil,
+	writeJSON(w, http.StatusOK, roomResp{
+		Room:   room.Info(),
+		Member: room.ClientByToken(r.URL.Query().Get("token")) != nil,
 	})
 }
 
@@ -446,6 +451,10 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	}
 }
 
+type errorResp struct {
+	Error string `json:"error"`
+}
+
 func writeErr(w http.ResponseWriter, code int, msg string) {
-	writeJSON(w, code, map[string]string{"error": msg})
+	writeJSON(w, code, errorResp{Error: msg})
 }
