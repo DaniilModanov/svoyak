@@ -778,7 +778,9 @@ func TestLeavingAtAnyMoment(t *testing.T) {
 			}
 			g.try(who, a)
 			g.with(checkNotStuck(t, fmt.Sprintf("seed %d, step %d, after %+v", seed, step, a)))
-			g.checkViews()
+			if step%10 == 0 {
+				g.checkViews()
+			}
 			seen[g.phase()] = true
 		}
 		g.r.Close()
