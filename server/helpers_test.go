@@ -119,6 +119,7 @@ const testIPHeader = "Cf-Connecting-Ip"
 
 const (
 	showmanName = "Ведущий"
+	annaName    = "Анна"
 	lockWord    = "тайна"
 	homeA       = "198.51.100.1"
 	homeB       = "198.51.100.2"

@@ -15,11 +15,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"svoyak/game"
 	"svoyak/server"
 	"svoyak/web"
 )
+
+// minOfflineTimeout leaves room for a page reload and a short network drop: the
+// browser itself waits a few seconds before it reconnects.
+const minOfflineTimeout = 10 * time.Second
 
 func main() {
 	addr := flag.String("addr", ":8080", "адрес HTTP-сервера")
@@ -30,8 +35,15 @@ func main() {
 		"заголовок с адресом игрока от прокси или туннеля, например CF-Connecting-IP (по умолчанию заголовкам не верим)")
 	proxies := flag.String("trusted-proxies", "127.0.0.0/8,::1/128",
 		"адреса и подсети прокси через запятую, от которых принимается -client-ip-header")
+	config := game.DefaultConfig()
+	flag.DurationVar(&config.OfflineTimeout, "offline-timeout", config.OfflineTimeout,
+		"сколько ждать отключившегося, прежде чем освободить его место, например 5m или 90s")
 	flag.Parse()
 
+	if config.OfflineTimeout < minOfflineTimeout {
+		log.Fatalf("offline-timeout: %v — слишком мало, нужно не меньше %v: столько занимает перезагрузка страницы",
+			config.OfflineTimeout, minOfflineTimeout)
+	}
 	trusted, err := parseProxies(*proxies)
 	if err != nil {
 		log.Fatal(err)
@@ -46,7 +58,7 @@ func main() {
 		PacksDir:  *packs,
 		UploadDir: *uploads,
 		Static:    static,
-		Game:      game.DefaultConfig(),
+		Game:      config,
 
 		ClientIPHeader: *ipHeader,
 		TrustedProxies: trusted,

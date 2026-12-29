@@ -45,7 +45,7 @@ func frozenConfig() Config {
 	cfg := DefaultConfig()
 	for _, d := range []*time.Duration{
 		&cfg.IntroTime, &cfg.ButtonTime, &cfg.AnswerTime, &cfg.AnswerShowTime,
-		&cfg.WrittenTime, &cfg.FinalStakeTime, &cfg.FinalTime,
+		&cfg.WrittenTime, &cfg.FinalStakeTime, &cfg.FinalTime, &cfg.OfflineTimeout,
 	} {
 		*d = time.Hour
 	}

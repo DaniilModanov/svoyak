@@ -22,6 +22,7 @@ type Config struct {
 	FinalStakeTime time.Duration // ставки в финале
 	FinalTime      time.Duration // письменный ответ в финале
 	FalseStart     time.Duration // блокировка кнопки за фальстарт
+	OfflineTimeout time.Duration // сколько ждать отключившегося, прежде чем освободить его место
 }
 
 // DefaultConfig — тайминги по умолчанию.
@@ -35,6 +36,7 @@ func DefaultConfig() Config {
 		FinalStakeTime: 30 * time.Second,
 		FinalTime:      45 * time.Second,
 		FalseStart:     time.Second,
+		OfflineTimeout: 5 * time.Minute,
 	}
 }
 
@@ -102,6 +104,7 @@ const (
 	ActionRemoveTheme  ActionType = "removeTheme"
 	ActionStake        ActionType = "stake"
 	ActionSetScore     ActionType = "setScore"
+	ActionFreeSeat     ActionType = "freeSeat"
 )
 
 // BidKind — вид ставки в аукционе.
@@ -125,6 +128,10 @@ type Action struct {
 	Kind     BidKind    `json:"kind,omitempty"`
 	Text     string     `json:"text,omitempty"`
 	Correct  bool       `json:"correct,omitempty"`
+	// Name and Online are what the showman saw when freeing a seat. By the time
+	// the action arrives, the player may be back or the seat may be someone else's.
+	Name   string `json:"name,omitempty"`
+	Online bool   `json:"online,omitempty"`
 }
 
 // ---- Представление для клиента ----
@@ -172,13 +179,23 @@ type MeView struct {
 	Role   Role   `json:"role"`
 	Seat   int    `json:"seat"`
 	IsHost bool   `json:"isHost"`
+	// Left is set while the client is without the place they lost.
+	Left *LeftView `json:"left,omitempty"`
+}
+
+// LeftView — какого места лишился клиент, пока его не было.
+type LeftView struct {
+	Role      Role `json:"role"`
+	ByShowman bool `json:"byShowman"` // место освободил ведущий, а не таймаут
+	Score     int  `json:"score"`     // вернётся, если снова сесть за стол
 }
 
 // Person — ведущий или зритель.
 type Person struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Online bool   `json:"online"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Online  bool   `json:"online"`
+	FreesAt int64  `json:"freesAt,omitempty"` // unix ms, когда освободится место отключившегося ведущего
 }
 
 // SeatView — место игрока.
@@ -188,6 +205,7 @@ type SeatView struct {
 	Name        string  `json:"name,omitempty"`
 	Score       int     `json:"score"`
 	Online      bool    `json:"online"`
+	FreesAt     int64   `json:"freesAt,omitempty"` // unix ms, когда освободится место отключившегося
 	IsMe        bool    `json:"isMe"`
 	Tried       bool    `json:"tried"`
 	Participant bool    `json:"participant"`

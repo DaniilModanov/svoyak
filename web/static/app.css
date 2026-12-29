@@ -999,16 +999,23 @@ button.final-theme:hover {
   opacity: 0.6;
 }
 
-.player.offline .name::after {
-  content: ' · не в сети';
-  font-weight: 400;
-  color: var(--muted);
+.player.offline {
+  border-style: dashed;
 }
 
-.player .edit {
-  position: absolute;
-  top: var(--s2);
-  right: var(--s2);
+.player.offline .name,
+.player.offline .score {
+  opacity: 0.6;
+}
+
+.player .offline-mark {
+  font-size: 13px;
+  color: var(--gold);
+}
+
+.player .tools {
+  display: flex;
+  gap: var(--s1);
 }
 
 /* действия */
@@ -1026,6 +1033,13 @@ button.final-theme:hover {
 
 .actions .status-line {
   font-weight: 600;
+}
+
+.actions .notice {
+  padding: var(--s3) var(--s4);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  border: 1px solid var(--accent);
 }
 
 .actions .answer-box {

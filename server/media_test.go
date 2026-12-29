@@ -309,13 +309,18 @@ func TestTricklingClientCutOff(t *testing.T) {
 	if _, err = io.Copy(&got, resp.Body); err == nil {
 		t.Fatalf("got all %d bytes, want the connection dropped after %v", got.Len(), timeouts.MediaTotal)
 	}
-	rest, err := getRange(t, link(storedVideo), fmt.Sprintf("bytes=%d-", got.Len()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeBody(t, rest)
-	if _, err := io.Copy(&got, rest.Body); err != nil {
-		t.Fatal(err)
+	// A busy machine may not send the rest within MediaTotal either; a player
+	// then asks again, and every request must bring something.
+	for got.Len() < len(data) {
+		rest, err := getRange(t, link(storedVideo), fmt.Sprintf("bytes=%d-", got.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := io.Copy(&got, rest.Body)
+		closeBody(t, rest)
+		if n == 0 {
+			t.Fatalf("nothing more after %d bytes: %v", got.Len(), err)
+		}
 	}
 	if !bytes.Equal(got.Bytes(), data) {
 		t.Error("the resumed file differs from the original")

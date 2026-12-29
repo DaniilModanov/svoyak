@@ -57,6 +57,8 @@ type Client struct {
 
 	conns int
 	subs  map[chan struct{}]struct{}
+	away  *away // nil — на связи
+	left  *left // nil — места не лишался
 }
 
 type seat struct {
@@ -156,6 +158,9 @@ func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg Config) *Roo
 	if name == "" {
 		name = "Своя игра"
 	}
+	if cfg.OfflineTimeout <= 0 {
+		cfg.OfflineTimeout = DefaultConfig().OfflineTimeout
+	}
 	return &Room{
 		ID:         randhex.String(secretBytes),
 		Name:       name,
@@ -202,11 +207,12 @@ func (r *Room) Join(name string, role Role, password string) (*Client, error) {
 			r.showmanID = c.ID
 		}
 	case RolePlayer:
-		if i := r.freeSeat(); i >= 0 {
-			r.seats[i] = seat{clientID: c.ID, name: c.Name}
+		if i := r.emptySeat(); i >= 0 {
+			r.takeSeat(c, i)
 		}
 	case RoleViewer: // неизвестная роль — тоже зритель
 	}
+	r.setAway(c) // до первого подключения; не подключится — место тоже освободится
 	r.systemf("%s входит в комнату как %s", c.Name, r.roleLabel(c))
 	r.lastActive = time.Now()
 	r.notify()
@@ -226,6 +232,8 @@ func (r *Room) Subscribe(c *Client) (updates <-chan struct{}, unsubscribe func()
 	r.mu.Lock()
 	c.subs[ch] = struct{}{}
 	c.conns++
+	c.setBack()
+	r.freeOverdue() // права создателя могли ждать, пока кто-нибудь появится
 	r.lastActive = time.Now()
 	r.notify()
 	r.mu.Unlock()
@@ -233,6 +241,9 @@ func (r *Room) Subscribe(c *Client) (updates <-chan struct{}, unsubscribe func()
 		r.mu.Lock()
 		delete(c.subs, ch)
 		c.conns--
+		if c.conns == 0 {
+			r.setAway(c)
+		}
 		r.lastActive = time.Now()
 		r.notify()
 		r.mu.Unlock()
@@ -258,6 +269,9 @@ func (r *Room) Idle(d time.Duration) bool {
 func (r *Room) Close() {
 	r.mu.Lock()
 	r.stopTimer()
+	for _, c := range r.clients {
+		c.setBack()
+	}
 	r.mu.Unlock()
 }
 
@@ -353,7 +367,20 @@ func (r *Room) setTimer(d time.Duration, fn func()) {
 	r.deadline = time.Now().Add(d)
 	r.deadlineDur = d
 	gen := r.gen
-	r.timer = time.AfterFunc(d, func() {
+	r.timer = time.AfterFunc(d, r.timerFunc(
+		func() bool { return r.gen == gen },
+		func() {
+			r.timer = nil
+			r.deadline = time.Time{}
+			fn()
+		},
+	))
+}
+
+// timerFunc wraps fn to run in a timer goroutine, unless the timer turns out
+// to be cancelled by the time it gets the lock.
+func (r *Room) timerFunc(current func() bool, fn func()) func() {
+	return func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		defer func() {
@@ -361,14 +388,13 @@ func (r *Room) setTimer(d time.Duration, fn func()) {
 				r.timerPanicked(v)
 			}
 		}()
-		if r.gen != gen {
+		if !current() {
 			return
 		}
-		r.timer = nil
-		r.deadline = time.Time{}
 		fn()
+		r.freeOverdue()
 		r.notify()
-	})
+	}
 }
 
 // timerPanicked handles a panic recovered in a timer goroutine, which would
@@ -417,7 +443,7 @@ func (r *Room) uniqueName(name string) string {
 	}
 }
 
-func (r *Room) freeSeat() int {
+func (r *Room) emptySeat() int {
 	for i, s := range r.seats {
 		if s.clientID == "" {
 			return i
