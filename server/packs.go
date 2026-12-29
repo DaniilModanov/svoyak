@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"svoyak/game"
+	"svoyak/internal/randhex"
 	"svoyak/siq"
 )
 
@@ -98,7 +99,7 @@ func (ps *PackStore) Get(id string) (*game.Pack, error) {
 
 // Add сохраняет загруженный .siq во временную папку и открывает его.
 func (ps *PackStore) Add(r io.Reader, filename string) (PackInfo, error) {
-	id := "u-" + randomHex(5)
+	id := "u-" + randhex.String(5)
 	path := filepath.Join(ps.uploadDir, id+".siq")
 	f, err := os.Create(path)
 	if err != nil {
@@ -147,6 +148,9 @@ func openEntry(id, path, file string, uploaded bool) *packEntry {
 	return e
 }
 
+// shortHash derives a stable pack ID from a file name. SHA-1 is fine here:
+// the ID only has to be stable and unlikely to collide by accident, it is not
+// a security boundary (anyone can see pack IDs in the list).
 func shortHash(s string) string {
 	h := sha1.Sum([]byte(s))
 	return hex.EncodeToString(h[:5])
