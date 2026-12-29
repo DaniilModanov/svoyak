@@ -13,6 +13,16 @@ class FakeElement extends EventTarget {
   textContent = '';
   value = '';
 
+  attributes = new Map();
+
+  focus() {}
+
+  select() {}
+
+  hasAttribute(name) {
+    return this.attributes.has(name);
+  }
+
   append(child) {
     this.children = [...(this.children ?? []), child];
   }
@@ -48,11 +58,45 @@ class FakeButton extends FakeElement {
   }
 
   closest(selector) {
-    return selector === '[data-ui]' ? this : undefined;
+    if (selector === 'button[data-act="buzz"]') return this.dataset.act === 'buzz' ? this : undefined;
+    return selector === (this.dataset.ui ? '[data-ui]' : 'button[data-act]') ? this : undefined;
   }
 }
 
+/** Проигрыватель: как в iOS, молчит, пока его не запустят или не загрузят внутри жеста. */
+class FakePlayer extends FakeElement {
+  static hasGesture = false;
+  isAllowed = false;
+  paused = true;
+
+  set src(url) {
+    this.attributes.set('src', url);
+  }
+
+  get src() {
+    return this.attributes.get('src');
+  }
+
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+
+  load() {
+    this.isAllowed ||= FakePlayer.hasGesture;
+    this.paused = true;
+  }
+
+  async play() {
+    this.isAllowed ||= FakePlayer.hasGesture;
+    if (!this.isAllowed) throw new Error('NotAllowedError');
+    this.paused = false;
+  }
+}
+
+class FakeVideo extends FakePlayer {}
+
 class FakeEventSource extends EventTarget {
+  static OPEN = 1;
   static CLOSED = 2;
   static opened = [];
   readyState = 1;
@@ -78,7 +122,11 @@ const elements = {
   '#r-actions': new FakeElement(),
   '#r-side': new FakeElement(),
   '#r-feed': new FakeElement(),
+  '#r-me': new FakeElement(),
+  '#soundBtn': new FakeElement(),
 };
+/** Элементы, созданные через document.createElement. */
+const created = {};
 const storage = new Map();
 const listeners = {};
 const server = {
@@ -93,11 +141,20 @@ Object.assign(globalThis, {
   HTMLElement: FakeElement,
   HTMLInputElement: FakeElement,
   HTMLFormElement: FakeForm,
+  HTMLButtonElement: FakeButton,
+  HTMLVideoElement: FakeVideo,
+  scrollTo() {},
   EventSource: FakeEventSource,
   document: {
     title: '',
     querySelector: (selector) => elements[selector],
-    createElement: () => new FakeElement(),
+    visibilityState: 'visible',
+    body: new FakeElement(),
+    createElement(tag) {
+      const Type = { audio: FakePlayer, video: FakeVideo }[tag] ?? FakeElement;
+      created[tag] = new Type();
+      return created[tag];
+    },
     addEventListener(name, listener) {
       listeners[name] = listener;
     },
@@ -107,7 +164,7 @@ Object.assign(globalThis, {
     setItem: (key, value) => storage.set(key, value),
     removeItem: (key) => storage.delete(key),
   },
-  location: { hash: '#/room/r1' },
+  location: { hash: '#/room/r1', href: 'http://192.168.0.5:8080/#/room/r1' },
   addEventListener(name, listener) {
     listeners[name] = listener;
   },
@@ -243,10 +300,99 @@ const gameView = (changes = {}) => ({
 
 async function show(view) {
   await openRoom();
+  push(view);
+}
+
+/** Аня играет: вопрос на табло, кнопки открыты или ещё нет. */
+const questionView = (question = {}) =>
+  gameView({
+    phase: 'question',
+    me: { id: 'a', name: 'Аня', role: 'player', seat: 0, isHost: false },
+    question: {
+      theme: 'Тема',
+      price: 100,
+      kind: 'simple',
+      content: [],
+      reading: false,
+      buttonsOpen: true,
+      answerer: -1,
+      fixed: -1,
+      ...question,
+    },
+  });
+
+/** Подменяет свойства navigator на время теста: в Node он доступен только для чтения. */
+function stubNavigator(context, properties) {
+  for (const [name, value] of Object.entries(properties)) {
+    Object.defineProperty(navigator, name, { configurable: true, value });
+    context.after(() => delete navigator[name]);
+  }
+}
+
+const pointerDown = (target, button = 0) => listeners.pointerdown({ target, button });
+
+/** Click по элементу; возвращает событие, чтобы проверить, отменил ли его обработчик. */
+function click(target, detail) {
+  const event = {
+    target,
+    detail,
+    defaultPrevented: false,
+    preventDefault() {
+      event.defaultPrevented = true;
+    },
+  };
+  listeners.click(event);
+  return event;
+}
+
+const sentActions = () => server.requests.filter((r) => r.method === 'POST').map((r) => JSON.parse(r.body).type);
+
+/** Новое состояние в уже открытый поток. */
+function push(view) {
   const message = new Event('message');
   message.data = JSON.stringify(view);
   FakeEventSource.opened.at(-1).dispatchEvent(message);
 }
+
+// Первым из тех, где есть click: звук разрешает самый первый жест на странице.
+test('один жест разрешает звук всем следующим вопросам', async (t) => {
+  const stage = elements['#r-stage'];
+  let placeholder;
+  stage.querySelectorAll = (tag) => (tag === 'video' && placeholder ? [placeholder] : []);
+  t.after(() => {
+    delete stage.querySelectorAll;
+    FakePlayer.hasGesture = false;
+  });
+  const ask = async (url) => {
+    const slot = Object.assign(new FakePlayer(), {
+      dataset: { src: url },
+      replaceWith(element) {
+        slot.replacement = element;
+      },
+    });
+    placeholder = slot;
+    await show(questionView({ content: [{ kind: 'video', url }] }));
+    await settle();
+    return slot.replacement;
+  };
+
+  const blocked = await ask('/one.mp4');
+  assert.deepEqual([blocked.src, blocked.paused], ['/one.mp4', true]);
+
+  FakePlayer.hasGesture = true;
+  click(new FakeButton({ ui: 'sound' }), 1);
+  FakePlayer.hasGesture = false;
+  await settle();
+  assert.equal(blocked.paused, false);
+  assert.equal(elements['#soundBtn'].hidden, true);
+
+  const next = await ask('/two.mp4');
+  assert.deepEqual([next.src, next.paused], ['/two.mp4', false]);
+
+  placeholder = undefined;
+  await show(gameView());
+  assert.equal(next.hasAttribute('src'), false);
+});
 
 /**
  * Нажимает «Освободить место» и отвечает на вопрос браузера.
@@ -297,4 +443,163 @@ test('без ведущего игра предлагает его место л
   assert.match(elements['#r-actions'].innerHTML, /data-role="showman">Стать ведущим/);
   await show(gameView({ showman: undefined, me, phase: 'gameOver' }));
   assert.doesNotMatch(elements['#r-actions'].innerHTML, /Стать ведущим/);
+});
+
+test('касание жмёт кнопку сразу и один раз, а клавиатура — по click', async () => {
+  await show(questionView());
+  const button = new FakeButton({ act: 'buzz' });
+
+  pointerDown(button);
+  assert.deepEqual(sentActions(), ['buzz']); // палец ещё на экране
+  click(button, 1);
+  assert.deepEqual(sentActions(), ['buzz']);
+
+  // Под пальцем уже форма ответа: отпускание не должно её отправить.
+  pointerDown(button);
+  assert.equal(click(new FakeElement(), 1).defaultPrevented, true);
+  assert.deepEqual(sentActions(), ['buzz', 'buzz']);
+
+  // Enter и программа чтения с экрана присылают только click с detail 0.
+  pointerDown(button); // за этим касанием click не пришёл
+  click(button, 0);
+  assert.equal(sentActions().length, 4);
+
+  pointerDown(button, 2); // правая кнопка мыши
+  pointerDown(Object.assign(new FakeButton({ act: 'buzz' }), { disabled: true }));
+  pointerDown(new FakeElement()); // прокрутка, начатая мимо кнопки
+  assert.equal(sentActions().length, 4);
+  await settle();
+});
+
+test('вибрация различает фальстарт и успех, чужой ответ её не вызывает', async (t) => {
+  const patterns = [];
+  stubNavigator(t, { vibrate: (pattern) => void patterns.push(pattern) });
+  const button = new FakeButton({ act: 'buzz' });
+
+  await show(questionView({ buttonsOpen: false }));
+  server.answers['POST /api/rooms/r1/action'] = [409, { error: 'Фальстарт!' }];
+  pointerDown(button);
+  await settle();
+  assert.deepEqual(patterns, [[60, 60, 60]]);
+
+  server.answers['POST /api/rooms/r1/action'] = [200, { ok: true }];
+  push(questionView());
+  pointerDown(button);
+  push(questionView({ buttonsOpen: false, answerer: 0 }));
+  push(questionView({ buttonsOpen: false, answerer: 0, spoken: 'Кот' }));
+  await settle();
+  assert.deepEqual(patterns, [[60, 60, 60], 120]);
+
+  push(questionView());
+  pointerDown(button);
+  push(questionView({ buttonsOpen: false, answerer: 1 })); // Боря успел раньше
+  push(questionView({ buttonsOpen: false, answerer: 0 }));
+  await settle();
+  assert.equal(patterns.length, 2);
+});
+
+test('экран не гаснет во время игры, а блокировку берут снова после сна', async (t) => {
+  const locks = [];
+  const request = async () => {
+    const lock = {
+      released: false,
+      async release() {
+        lock.released = true;
+      },
+    };
+    locks.push(lock);
+    return lock;
+  };
+  stubNavigator(t, { wakeLock: { request } });
+  t.after(() => {
+    document.visibilityState = 'visible';
+  });
+
+  await show(gameView());
+  await settle();
+  assert.equal(locks.length, 1);
+
+  document.visibilityState = 'hidden';
+  listeners.visibilitychange();
+  locks[0].released = true; // скрытую страницу браузер лишает блокировки сам
+  document.visibilityState = 'visible';
+  listeners.visibilitychange();
+  await settle();
+  assert.equal(locks.length, 2);
+
+  await show(gameView({ phase: 'gameOver' }));
+  await settle();
+  assert.ok(locks.every((lock) => lock.released));
+});
+
+test('без Wake Lock, вибрации и с отказом браузера игра идёт', async (t) => {
+  await show(questionView());
+  pointerDown(new FakeButton({ act: 'buzz' }));
+  await settle();
+  assert.deepEqual(sentActions(), ['buzz']);
+
+  stubNavigator(t, { wakeLock: { request: () => Promise.reject(new Error('режим энергосбережения')) } });
+  await show(questionView());
+  await settle();
+  assert.equal(elements['#toasts'].children.length, 0);
+});
+
+test('после долгого сна поток открывается заново, а короткое отсутствие его не трогает', async (t) => {
+  await show(gameView());
+  const now = Date.now();
+  let shift = 0;
+  t.mock.method(Date, 'now', () => now + shift);
+  t.after(() => {
+    document.visibilityState = 'visible';
+  });
+  const sleep = (time) => {
+    document.visibilityState = 'hidden';
+    listeners.visibilitychange();
+    shift += time;
+    document.visibilityState = 'visible';
+    listeners.visibilitychange();
+  };
+
+  sleep(3000);
+  assert.equal(FakeEventSource.opened.length, 1);
+  elements['#app'].innerHTML = 'экран с введённым текстом';
+  sleep(60_000);
+  assert.equal(FakeEventSource.opened.length, 2);
+  assert.equal(FakeEventSource.opened[0].readyState, FakeEventSource.CLOSED);
+  assert.equal(elements['#app'].innerHTML, 'экран с введённым текстом');
+});
+
+async function clickInvite() {
+  const button = new FakeButton({ ui: 'invite' });
+  pointerDown(button);
+  click(button, 1);
+  await settle();
+}
+
+test('«Пригласить» копирует ссылку и без Clipboard API, а если нельзя — показывает её', async (t) => {
+  await openRoom();
+  const shown = [];
+  globalThis.prompt = (_, url) => void shown.push(url);
+
+  document.execCommand = () => true;
+  await clickInvite();
+  assert.equal(created.textarea.value, location.href);
+  assert.match(elements['#toasts'].children.at(-1).textContent, /скопирована/);
+  assert.deepEqual(shown, []);
+
+  document.execCommand = () => false;
+  await clickInvite();
+  assert.deepEqual(shown, [location.href]);
+
+  const copied = [];
+  stubNavigator(t, { clipboard: { writeText: async (text) => void copied.push(text) } });
+  await clickInvite();
+  assert.deepEqual(copied, [location.href]);
+});
+
+test('на телефоне игрок видит свой счёт над кнопкой, зритель — нет', async () => {
+  await show(questionView());
+  assert.match(elements['#r-me'].innerHTML, /Ваш счёт: <b>300<\/b>/);
+  await show(gameView());
+  assert.equal(elements['#r-me'].innerHTML, '');
 });

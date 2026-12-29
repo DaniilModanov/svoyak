@@ -1018,6 +1018,16 @@ button.final-theme:hover {
   gap: var(--s1);
 }
 
+/* «Пульт» и кнопка звука нужны только телефону, см. конец файла. */
+.remote,
+.sound {
+  display: none;
+}
+
+.actions-body {
+  display: contents;
+}
+
 /* действия */
 .actions {
   grid-area: actions;
@@ -1066,6 +1076,13 @@ button.final-theme:hover {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   cursor: pointer;
+
+  /* Касание кнопки — всегда нажатие: прокрутка, масштаб и выделение с неё не начинаются. */
+  touch-action: none;
+  user-select: none;
+  /* stylelint-disable-next-line property-no-vendor-prefix -- Safari понимает только -webkit-user-select */
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   transition:
     background var(--t-fast) var(--ease-out),
     transform var(--t-fast) var(--ease-out),
@@ -1143,6 +1160,7 @@ button.final-theme:hover {
   flex-direction: column;
   gap: var(--s2);
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .feed .sys {
@@ -1238,13 +1256,74 @@ button.final-theme:hover {
   }
 }
 
-@media (width <= 560px) {
+/* Телефон: узкий экран или повёрнутый набок. Панель действий становится «пультом»:
+   счёт, таймер и кнопка всегда внизу экрана, остальное листается над ней. */
+@media (width <= 560px), (height <= 500px) and (pointer: coarse) {
+  html {
+    /* Поле чата при фокусе не должно оказаться под «пультом». */
+    scroll-padding-bottom: 160px;
+  }
+
   .home {
     padding: var(--s5) var(--s4);
   }
 
+  .home-head .field {
+    width: 100%;
+  }
+
+  /* С телефона чаще входят в игру, чем создают её. */
+  .home-grid > :last-child {
+    order: -1;
+  }
+
+  .card {
+    padding: var(--s4);
+  }
+
+  .join-card {
+    margin: var(--s4);
+  }
+
   .grid-2 {
     grid-template-columns: 1fr;
+  }
+
+  /* Пальцу нужно не меньше 44 px. */
+  .btn,
+  .btn.small {
+    min-height: 44px;
+    min-width: 44px;
+    touch-action: manipulation;
+  }
+
+  .chat-form .input {
+    min-height: 44px;
+  }
+
+  .segmented span {
+    padding: 10px var(--s1);
+  }
+
+  a.hint {
+    padding: var(--s3) 0;
+  }
+
+  /* Внизу сообщение закрыло бы кнопку «Ответить». */
+  .toasts {
+    inset: var(--s2) var(--s2) auto;
+    max-width: none;
+    pointer-events: none;
+  }
+
+  .game {
+    grid-template:
+      'top' auto
+      'stage' auto
+      'players' auto
+      'side' auto
+      'actions' auto / minmax(0, 1fr);
+    align-content: start;
   }
 
   .topbar {
@@ -1252,8 +1331,174 @@ button.final-theme:hover {
     gap: var(--s2);
   }
 
-  .written-row .who {
-    width: 96px;
+  .topbar .brand,
+  .stage-wrap > .timer,
+  .keyboard-hint {
+    display: none;
+  }
+
+  .stage-wrap {
+    padding: var(--s2);
+  }
+
+  .stage {
+    min-height: 32vh;
+    overflow-wrap: anywhere;
+  }
+
+  .stage-title {
+    font-size: 28px;
+  }
+
+  .stage-sub {
+    font-size: 18px;
+    margin: 0;
+  }
+
+  .q-head {
+    margin-bottom: var(--s2);
+  }
+
+  .q-text {
+    font-size: 20px;
+  }
+
+  .q-media,
+  .q-frame {
+    max-height: 40vh;
+  }
+
+  /* Табло: тема строкой, под ней цены; лишние переносятся. */
+  .board {
+    grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+    grid-auto-rows: auto;
+    align-content: start;
+  }
+
+  .board .theme {
+    grid-column: 1 / -1;
+    padding: 6px var(--s2);
+    font-size: 13px;
+  }
+
+  .board .cell {
+    min-height: 32px;
+    font-size: 20px;
+  }
+
+  .board button.cell,
+  button.final-theme {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  .board .cell.blank {
+    display: none;
+  }
+
+  /* В лобби сначала места, потом описание пакета. */
+  .pack-card {
+    order: 1;
+  }
+
+  .pack-card img {
+    max-height: 200px;
+    object-fit: contain;
+  }
+
+  .seat-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: var(--s2);
+  }
+
+  .seat {
+    min-width: 0;
+    min-height: 0;
+    padding: var(--s3);
+  }
+
+  .written-row {
+    flex-wrap: wrap;
+  }
+
+  .written-row .who,
+  .written-row .what {
+    flex: 1 0 100%;
+  }
+
+  .written-row .btn {
+    flex: 1;
+  }
+
+  .result-row {
+    text-align: left;
+  }
+
+  .players {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: var(--s2);
+    padding: 0 var(--s2) var(--s2);
+  }
+
+  .player {
+    min-width: 0;
+    max-width: none;
+    padding: var(--s2);
+    gap: 0;
+  }
+
+  .player .score {
+    font-size: 22px;
+  }
+
+  .player .status {
+    min-height: 0;
+  }
+
+  .player.answering {
+    transform: none;
+  }
+
+  .actions {
+    padding: var(--s2) var(--s3) var(--s3);
+    gap: var(--s2);
+    min-height: 0;
+  }
+
+  .remote {
+    display: block;
+  }
+
+  .remote-line {
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .remote-line b {
+    color: var(--gold);
+  }
+
+  .remote-left {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sound:not([hidden]) {
+    display: inline-flex;
+  }
+
+  .buzz {
+    min-height: 96px;
+    overflow-wrap: anywhere;
+  }
+
+  .inline-form .input {
+    flex: 1 0 100%;
+  }
+
+  .inline-form .btn,
+  .actions .row .btn {
+    flex: 1;
   }
 }
 

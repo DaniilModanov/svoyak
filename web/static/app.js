@@ -116,12 +116,20 @@ const state = {
   homeTimer: undefined,
   /** @type {Map<string, RoomInfo>} */
   rooms: new Map(),
-  /** @type {{ id: string, token: string, events: EventSource } | undefined} */
+  /** @type {{ id: string, token: string, clientId: string, events: EventSource } | undefined} */
   connection: undefined,
   /** Последнее состояние с сервера. @type {View | undefined} */
   view: undefined,
   /** Разница часов: serverNow − Date.now(). */
   clockOffset: 0,
+  /** Когда страницу скрыли: другая вкладка, погасший экран. */
+  hiddenAt: 0,
+  /** Игрок нажал «Ответить» и ещё не знает, успел ли. */
+  hasBuzzed: false,
+  /** Касание кнопки «Ответить» уже отправлено, его click отправлять нельзя. */
+  isPressHandled: false,
+  /** Браузер уже разрешил звук: на странице был жест. */
+  isSoundOn: false,
 };
 
 /**
@@ -239,7 +247,7 @@ function renderHome() {
           <div class="upload-progress" hidden id="uploadProgress"><div></div></div>
           <div class="grid-2">
             <label class="field"><span>Игроков</span>
-              <input class="input" type="number" name="maxPlayers" min="1" max="12" value="3">
+              <input class="input" type="number" inputmode="numeric" name="maxPlayers" min="1" max="12" value="3">
             </label>
             <label class="field"><span>Пароль (необязательно)</span>
               <input class="input" type="text" name="password" maxlength="40" autocomplete="off">
@@ -495,6 +503,9 @@ function closeRoom() {
   state.connection?.events.close();
   state.connection = undefined;
   state.view = undefined;
+  state.hasBuzzed = false;
+  for (const element of Object.values(mediaPlayers)) unload(element);
+  keepAwake();
 }
 
 /**
@@ -507,11 +518,18 @@ function connect(id, token, clientId) {
   <div class="game">
     <header class="topbar" id="r-top"></header>
     <main class="stage-wrap">
-      <div class="timer" aria-hidden="true"><div id="r-timer"></div></div>
+      <div class="timer" aria-hidden="true"><div></div></div>
       <div class="stage" id="r-stage"><div class="center"><p class="stage-sub">Подключение…</p></div></div>
     </main>
     <section class="players" id="r-players" aria-label="Игроки"></section>
-    <section class="actions" id="r-actions" aria-label="Ваши действия"></section>
+    <section class="actions" aria-label="Ваши действия">
+      <div class="remote" aria-hidden="true">
+        <div class="remote-line"><div id="r-me"></div><div class="remote-left" id="r-left"></div></div>
+        <div class="timer"><div></div></div>
+      </div>
+      <button class="btn sound" id="soundBtn" data-ui="sound" ${state.isSoundOn ? 'hidden' : ''}>Включить звук</button>
+      <div class="actions-body" id="r-actions"></div>
+    </section>
     <aside class="side" aria-label="Ведущий и чат">
       <div class="side-head" id="r-side"></div>
       <div class="feed" id="r-feed" aria-live="polite"></div>
@@ -523,16 +541,30 @@ function connect(id, token, clientId) {
     </aside>
   </div>`;
 
+  listen(id, token, clientId);
+}
+
+/**
+ * Открывает поток состояния. Экран не перерисовывает: введённое в поля остаётся.
+ * @param {string} id
+ * @param {string} token
+ * @param {string} clientId
+ */
+function listen(id, token, clientId) {
   // Токен потоку передаёт cookie, которую поставил ответ на запрос комнаты. У каждого
   // участника она своя, поэтому вкладка и после обрыва связи вернётся за своего игрока.
   const events = new EventSource(`/api/rooms/${id}/events?client=${encodeURIComponent(clientId)}`);
-  state.connection = { id, token, events };
+  state.connection = { id, token, clientId, events };
   events.addEventListener('message', (event) => {
     /** @type {View} */
     const view = JSON.parse(event.data);
+    const isNewPhase = state.view?.phase !== view.phase;
     state.view = view;
     state.clockOffset = view.serverNow - Date.now();
     renderRoom(view);
+    if (isNewPhase) showStage();
+    noticeBuzz(view);
+    keepAwake();
   });
   events.addEventListener('error', () => {
     if (events.readyState !== EventSource.CLOSED || state.connection?.events !== events) return;
@@ -552,15 +584,164 @@ addEventListener('pageshow', (event) => {
   openRoom(id, token);
 });
 
-/** @param {Action} action */
+/** Сколько страница должна быть скрыта, чтобы не верить открытому потоку, мс. */
+const LONG_HIDDEN = 10_000;
+
+// Телефон во сне рвёт соединение молча: поток выглядит открытым, но ничего не
+// приносит. Проснулись — открываем новый, не дожидаясь, пока это заметит браузер.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    state.hiddenAt = Date.now();
+    return;
+  }
+  const { connection } = state;
+  if (!connection) return;
+  const { id, token, clientId, events } = connection;
+  if (events.readyState !== EventSource.OPEN || Date.now() - state.hiddenAt > LONG_HIDDEN) {
+    events.close();
+    listen(id, token, clientId);
+  }
+  keepAwake();
+});
+
+/**
+ * @param {Action} action
+ * @returns {Promise<boolean>} принял ли сервер действие
+ */
 async function send(action) {
-  if (!state.connection) return;
+  if (!state.connection) return false;
   const { id, token } = state.connection;
   try {
     await api('POST', `/api/rooms/${id}/action`, { body: action, token });
+    return true;
   } catch (error) {
     toast(errorText(error));
+    return false;
   }
+}
+
+/* ---------- возможности телефона: есть не везде, игра идёт и без них ---------- */
+
+const wake = {
+  /** @type {WakeLockSentinel | undefined} */
+  lock: undefined,
+  isPending: false,
+};
+
+/** Экран нужен, пока открыта комната и игра не закончена. */
+const isScreenNeeded = () =>
+  document.visibilityState === 'visible' && !!state.connection && !!state.view && state.view.phase !== 'gameOver';
+
+/**
+ * Не даёт экрану погаснуть. Скрытая страница блокировку теряет, поэтому функцию
+ * зовут и при возвращении. Без HTTPS и в старых браузерах блокировки нет.
+ */
+async function keepAwake() {
+  if (!isScreenNeeded()) {
+    const { lock } = wake;
+    wake.lock = undefined;
+    await lock?.release();
+    return;
+  }
+  const wakeLock = /** @type {WakeLock | undefined} */ (navigator.wakeLock);
+  if (!wakeLock || wake.isPending || wake.lock?.released === false) return;
+  wake.isPending = true;
+  try {
+    wake.lock = await wakeLock.request('screen');
+  } catch {
+    // Отказ (например, режим энергосбережения): попробуем при следующем обновлении.
+  }
+  wake.isPending = false;
+  if (!isScreenNeeded()) keepAwake(); // пока ждали, из комнаты вышли
+}
+
+/** @param {number | number[]} pattern */
+function vibrate(pattern) {
+  // В Safari вибрации нет, хотя типы DOM обещают её всегда.
+  /** @type {{ vibrate?: Navigator['vibrate'] }} */ (navigator).vibrate?.(pattern);
+}
+
+/** Нажатие игровой кнопки: касание, клавиша или программа чтения с экрана. */
+async function buzz() {
+  const isEarly = !state.view?.question?.buttonsOpen;
+  state.hasBuzzed = true;
+  const isAccepted = await send({ type: 'buzz' });
+  if (isAccepted) return;
+  state.hasBuzzed = false;
+  if (isEarly) vibrate([60, 60, 60]);
+}
+
+/**
+ * Вибрирует, если нажатие оказалось первым.
+ * @param {View} view
+ */
+function noticeBuzz({ me, question }) {
+  const answerer = question?.answerer ?? -1;
+  if (state.hasBuzzed && answerer >= 0 && answerer === me.seat) vibrate(120);
+  if (!question || answerer >= 0) state.hasBuzzed = false;
+}
+
+/**
+ * Проигрыватели вопросов. Они одни на всю игру: iOS разрешает звук не странице,
+ * а элементу, который запустили жестом, и новый на каждый вопрос снова бы молчал.
+ */
+const mediaPlayers = {
+  audio: document.createElement('audio'),
+  video: document.createElement('video'),
+};
+
+/** @param {HTMLMediaElement} element */
+async function play(element) {
+  try {
+    await element.play();
+  } catch {
+    // Жеста ещё не было: остаются «Включить звук» и кнопки проигрывателя.
+  }
+}
+
+/** @param {HTMLMediaElement} element */
+function unload(element) {
+  if (!element.hasAttribute('src')) return;
+  element.removeAttribute('src');
+  element.load(); // без этого файл остаётся открытым
+}
+
+/**
+ * Запускает медиа нового вопроса. Первые аудио и видео играют общие
+ * проигрыватели, остальные — элементы из разметки.
+ * @param {HTMLElement} stage
+ */
+function startMedia(stage) {
+  for (const kind of /** @type {const} */ (['audio', 'video'])) {
+    const [first, ...others] = stage.querySelectorAll(kind);
+    const player = mediaPlayers[kind];
+    if (!first) {
+      unload(player);
+      continue;
+    }
+    player.className = first.className;
+    player.controls = true;
+    if (player instanceof HTMLVideoElement) player.playsInline = true;
+    first.replaceWith(player);
+    player.src = need(first.dataset['src']);
+    play(player);
+    for (const element of others) {
+      element.src = need(element.dataset['src']);
+      play(element);
+    }
+  }
+}
+
+/** Разрешает звук на всю игру. Работает только внутри жеста пользователя. */
+function enableSound() {
+  if (state.isSoundOn) return;
+  state.isSoundOn = true;
+  for (const element of Object.values(mediaPlayers)) {
+    if (!element.hasAttribute('src')) element.load();
+    else if (element.paused && !element.ended) play(element);
+  }
+  const button = find('#soundBtn', HTMLElement);
+  if (button) button.hidden = true;
 }
 
 /**
@@ -589,7 +770,8 @@ function patch(element, html) {
     const input = find('#' + CSS.escape(id), HTMLInputElement, element);
     if (input && value !== '') input.value = value;
   }
-  if (activeId) find('#' + CSS.escape(activeId), HTMLElement, element)?.focus();
+  // Без прокрутки: на телефоне панель действий прилипла к низу, и страница уехала бы от вопроса.
+  if (activeId) find('#' + CSS.escape(activeId), HTMLElement, element)?.focus({ preventScroll: true });
 }
 
 /* ---------- помощники по состоянию ---------- */
@@ -650,12 +832,41 @@ function renderRoom(view) {
   document.title = `${view.room.name} — Свояк`;
   const stage = get('#r-stage', HTMLElement);
   patch(get('#r-top', HTMLElement), topHtml(view));
+  const shown = rendered.get(stage);
   patch(stage, STAGE[view.phase]?.(view) ?? '');
+  if (rendered.get(stage) !== shown) startMedia(stage);
   patch(get('#r-players', HTMLElement), playersHtml(view));
+  patch(get('#r-me', HTMLElement), myScoreHtml(view));
+  const isHadAnswerForm = !!find('#sayText', HTMLInputElement);
   patch(get('#r-actions', HTMLElement), noticeHtml(view) + (ACTIONS[view.phase]?.(view) ?? ''));
+  if (!isHadAnswerForm) focusAnswer();
   patch(get('#r-side', HTMLElement), sideHtml(view));
   renderFeed(view);
   stage.classList.toggle('armed', view.phase === 'question' && !!view.question?.buttonsOpen);
+}
+
+/**
+ * Свой счёт в «пульте» на телефоне: карточки игроков могут быть за экраном.
+ * @param {View} view
+ */
+function myScoreHtml(view) {
+  const me = view.seats[view.me.seat];
+  return me && view.phase !== 'lobby' ? `Ваш счёт: <b>${fmt(me.score)}</b>` : '';
+}
+
+/**
+ * Ставит курсор в поле ответа, когда оно появилось. На телефоне нет: клавиатура
+ * закрыла бы вопрос, а ответ чаще говорят вслух.
+ */
+function focusAnswer() {
+  const input = find('#sayText', HTMLInputElement);
+  if (!input || document.activeElement instanceof HTMLInputElement) return;
+  if (matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true });
+}
+
+/** На телефоне страница листается: новый вопрос не должен остаться за верхним краем. */
+function showStage() {
+  if (!(document.activeElement instanceof HTMLInputElement)) scrollTo({ top: 0 });
 }
 
 /** @param {View} view */
@@ -683,10 +894,10 @@ function contentItemHtml(item) {
       return `<img class="q-media" src="${url}" alt="Изображение к вопросу">`;
     }
     case 'audio': {
-      return `<audio class="q-audio" src="${url}" controls autoplay></audio>`;
+      return `<audio class="q-audio" data-src="${url}" controls></audio>`;
     }
     case 'video': {
-      return `<video class="q-media" src="${url}" controls autoplay playsinline></video>`;
+      return `<video class="q-media" data-src="${url}" controls playsinline></video>`;
     }
     case 'html': {
       return `<iframe class="q-frame" src="${url}" sandbox="allow-scripts" title="Материал вопроса"></iframe>`;
@@ -1162,7 +1373,7 @@ function auctionActions(view) {
   return `<div>${status(title)}</div>
         <form class="inline-form" data-form="bid">
           <label class="sr-only" for="bidAmount">Сумма ставки</label>
-          <input class="input" type="number" id="bidAmount" data-keep min="${min}" step="100" value="${min}" ${allIn ? 'disabled' : ''}>
+          <input class="input" type="number" inputmode="numeric" id="bidAmount" data-keep min="${min}" step="100" value="${min}" ${allIn ? 'disabled' : ''}>
           <button class="btn primary" type="submit" ${allIn ? 'disabled' : ''}>Поставить</button>
           <button class="btn" type="button" ${act({ type: 'bid', kind: 'allin' })} ${canGoAllIn ? '' : 'disabled'}>Ва-банк (${fmt(score)})</button>
           ${canPass ? `<button class="btn ghost" type="button" ${act({ type: 'bid', kind: 'pass' })}>Пас</button>` : ''}
@@ -1208,7 +1419,7 @@ function playerQuestionActions(view) {
     return `${status('Ваш ответ! Скажите его вслух или напишите — ведущий проверит')}
           <form class="inline-form" data-form="say">
             <label class="sr-only" for="sayText">Ваш ответ</label>
-            <input class="input" id="sayText" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off" autofocus>
+            <input class="input" id="sayText" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off">
             <button class="btn primary" type="submit">Отправить</button>
           </form>${spokenHtml(view)}`;
   }
@@ -1217,7 +1428,7 @@ function playerQuestionActions(view) {
   }
   if (q.fixed >= 0) return spokenHtml(view) + status(`Отвечает ${esc(nameOf(view, q.fixed))}`);
   return `${spokenHtml(view)}${buzzHtml(view)}
-        <p class="hint">Пробел — тоже кнопка. Нажатие до того, как рамка табло загорится, — фальстарт и блокировка на секунду.</p>`;
+        <p class="hint"><span class="keyboard-hint">Пробел — тоже кнопка. </span>Нажатие до того, как рамка табло загорится, — фальстарт и блокировка на секунду.</p>`;
 }
 
 /** @param {View} view */
@@ -1228,7 +1439,7 @@ function buzzHtml(view) {
   let label = q.buttonsOpen ? 'Ответить' : 'Ждите — рано жать';
   if (hasTried) label = 'Вы уже отвечали';
   else if (q.answerer >= 0) label = `Отвечает ${nameOf(view, q.answerer)}`;
-  return `<button class="buzz ${!isDisabled && q.buttonsOpen ? 'armed' : ''}" ${act({ type: 'buzz' })} ${isDisabled ? 'disabled' : ''}>${esc(label)}</button>`;
+  return `<button class="buzz ${!isDisabled && q.buttonsOpen ? 'armed' : ''}" id="buzz" ${act({ type: 'buzz' })} ${isDisabled ? 'disabled' : ''}>${esc(label)}</button>`;
 }
 
 /** @param {View} view */
@@ -1264,7 +1475,7 @@ function finalStakeActions(view) {
   return `<div>${status(`Ваш счёт: ${fmt(me.score)}. Ставка от 1 до ${fmt(me.score)}`)}</div>
           <form class="inline-form" data-form="stake">
             <label class="sr-only" for="stakeAmount">Ставка</label>
-            <input class="input" type="number" id="stakeAmount" data-keep min="1" max="${me.score}" value="${me.score}">
+            <input class="input" type="number" inputmode="numeric" id="stakeAmount" data-keep min="1" max="${me.score}" value="${me.score}">
             <button class="btn primary" type="submit">Сделать ставку</button>
           </form>`;
 }
@@ -1308,18 +1519,22 @@ function renderFeed(view) {
 
 /* ---------- таймер ---------- */
 
-function tick() {
-  const bar = find('#r-timer', HTMLElement);
-  if (bar && state.view) {
-    const { deadline, deadlineDur } = state.view;
-    if (deadline && deadlineDur) {
-      const left = Math.max(0, deadline - (Date.now() + state.clockOffset));
-      bar.style.width = `${(left / deadlineDur) * 100}%`;
-      bar.parentElement?.classList.toggle('low', left < 3000);
-    } else {
-      bar.style.width = '0';
-    }
+/** @param {View} view */
+function drawTimer({ deadline, deadlineDur }) {
+  const isRunning = deadline > 0 && deadlineDur > 0;
+  const left = isRunning ? Math.max(0, deadline - (Date.now() + state.clockOffset)) : 0;
+  for (const bar of document.querySelectorAll('.timer > div')) {
+    if (!(bar instanceof HTMLElement)) continue;
+    bar.style.width = isRunning ? `${(left / deadlineDur) * 100}%` : '0';
+    bar.parentElement?.classList.toggle('low', isRunning && left < 3000);
   }
+  const seconds = get('#r-left', HTMLElement);
+  const text = isRunning ? `${Math.ceil(left / 1000)} с` : '';
+  if (seconds.textContent !== text) seconds.textContent = text;
+}
+
+function tick() {
+  if (state.view) drawTimer(state.view);
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
@@ -1341,7 +1556,26 @@ function actionFrom(data) {
   return action;
 }
 
+// Гонку за кнопку честнее решать по касанию, а не по отпусканию пальца, как click.
+// Прокрутку с самой кнопки начать нельзя (touch-action в app.css), поэтому любое
+// касание здесь — нажатие, а прокрутка, начатая в другом месте, кнопку не заденет.
+document.addEventListener('pointerdown', (event) => {
+  state.isPressHandled = false;
+  const button = closest(event, 'button[data-act="buzz"]');
+  if (event.button !== 0 || !(button instanceof HTMLButtonElement) || button.disabled) return;
+  state.isPressHandled = true;
+  buzz();
+});
+
 document.addEventListener('click', (event) => {
+  enableSound();
+  // Click того же касания. Кнопка под пальцем могла уже смениться формой ответа, поэтому
+  // гасим его, куда бы он ни пришёл. У клавиатуры и программ чтения с экрана detail равен 0.
+  if (state.isPressHandled && event.detail > 0) {
+    state.isPressHandled = false;
+    event.preventDefault();
+    return;
+  }
   const ui = closest(event, '[data-ui]');
   if (ui) {
     event.preventDefault();
@@ -1351,7 +1585,8 @@ document.addEventListener('click', (event) => {
   const button = closest(event, 'button[data-act]');
   if (!(button instanceof HTMLButtonElement) || button.disabled || !state.connection) return;
   event.preventDefault();
-  send(actionFrom(button.dataset));
+  if (button.dataset['act'] === 'buzz') buzz();
+  else send(actionFrom(button.dataset));
 });
 
 /** @param {DOMStringMap} data */
@@ -1367,18 +1602,46 @@ function joinFromList(data) {
   joinRoom(id, { userName: name, role: /** @type {Role} */ (data['role']), password });
 }
 
-async function invite() {
-  const url = location.href;
+/**
+ * Копирует текст без Clipboard API: по http его нет, а выделенное поле копируется везде.
+ * @param {string} text
+ */
+function copySelected(text) {
+  const active = document.activeElement;
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.readOnly = true; // иначе на телефоне выскочит клавиатура
+  field.className = 'sr-only';
+  document.body.append(field);
+  field.select();
+  let isCopied = false;
+  try {
+    isCopied = document.execCommand('copy');
+  } catch {
+    // Копирование запрещено: покажем ссылку.
+  }
+  field.remove();
+  if (active instanceof HTMLElement) active.focus({ preventScroll: true });
+  return isCopied;
+}
+
+/** @param {string} text */
+async function copyText(text) {
   // Вне HTTPS и localhost буфера обмена нет, хотя типы DOM обещают его всегда.
   const clipboard = /** @type {Clipboard | undefined} */ (navigator.clipboard);
-  if (!clipboard) return;
+  if (!clipboard) return copySelected(text);
   try {
-    await clipboard.writeText(url);
+    await clipboard.writeText(text);
+    return true;
   } catch {
-    prompt('Скопируйте ссылку на комнату', url);
-    return;
+    return copySelected(text);
   }
-  toast('Ссылка на комнату скопирована', 'info');
+}
+
+async function invite() {
+  const url = location.href;
+  if (await copyText(url)) toast('Ссылка на комнату скопирована', 'info');
+  else prompt('Скопируйте ссылку на комнату', url);
 }
 
 /** @param {DOMStringMap} data */
@@ -1413,6 +1676,7 @@ const UI_ACTIONS = {
   leave() {
     location.hash = '#/';
   },
+  sound: enableSound,
   editScore,
   freeSeat: releaseSeat,
 };
@@ -1472,7 +1736,7 @@ document.addEventListener('keydown', (event) => {
   )
     return;
   event.preventDefault();
-  if (!event.repeat) send({ type: 'buzz' });
+  if (!event.repeat) buzz();
 });
 
 route();
