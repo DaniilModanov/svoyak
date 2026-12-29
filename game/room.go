@@ -209,6 +209,9 @@ func (r *Room) Subscribe(c *Client) (<-chan struct{}, func()) {
 	}
 }
 
+// Pack returns the room's pack. It never changes.
+func (r *Room) Pack() *Pack { return r.pack }
+
 // Idle сообщает, что в комнате никого нет дольше d.
 func (r *Room) Idle(d time.Duration) bool {
 	r.mu.Lock()
