@@ -306,6 +306,10 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	if room == nil {
 		return
 	}
+	if !room.MediaKeyOK(r.URL.Query().Get("k")) {
+		writeErr(w, http.StatusForbidden, "Нет доступа к файлам комнаты")
+		return
+	}
 	p := r.URL.Query().Get("p")
 	data, err := room.Media(p)
 	if err != nil {
