@@ -19,7 +19,12 @@ COVERAGE_MIN := total=87.80 svoyak/game=93.20 svoyak/siq=89.20
 # Системы, под которые проект обязан собираться.
 BUILD_OS := linux darwin windows
 
-.PHONY: check lint go-lint build test fmt fmt-check tidy-check vet golangci-lint web-lint web-test contract vuln fuzz hooks
+.PHONY: check lint go-lint build test fmt fmt-check tidy-check vet golangci-lint web-lint web-test contract vuln fuzz hooks funnel-server
+
+## funnel-server: сервер для игры через Tailscale Funnel; доступ из интернета не открывает (PORT=9000 — другой порт)
+PORT ?= 8080
+funnel-server:
+	@GO="$(GO)" ./scripts/funnel-server.sh $(PORT)
 
 ## check: всё, что должно быть зелёным перед коммитом и в CI
 check: lint vuln build test web-test
