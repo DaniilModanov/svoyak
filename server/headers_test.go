@@ -53,10 +53,33 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
+func TestMediaServedSandboxed(t *testing.T) {
+	_, ts := newTestServer(t, Options{})
+	room := createRoom(t, ts.URL)
+	resp, err := http.Get(ts.URL + "/api/rooms/" + room.RoomID + "/media?p=Images/pic.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Security-Policy"); got != mediaCSP {
+		t.Fatalf("Content-Security-Policy = %q, want %q", got, mediaCSP)
+	}
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q", got)
+	}
+}
+
 func TestMediaCSPSandboxesScripts(t *testing.T) {
 	// The sandbox must not grant allow-same-origin: that would let a pack's
 	// HTML read the client's localStorage.
-	if !strings.HasPrefix(mediaCSP, "sandbox") || strings.Contains(mediaCSP, "allow-same-origin") {
+	// frame-ancestors is left out: against a sandboxed (opaque-origin) document
+	// 'self' may not match the client, which would block the question iframe.
+	if !strings.HasPrefix(mediaCSP, "sandbox") ||
+		strings.Contains(mediaCSP, "allow-same-origin") ||
+		strings.Contains(mediaCSP, "frame-ancestors") {
 		t.Fatalf("mediaCSP = %q", mediaCSP)
 	}
 }

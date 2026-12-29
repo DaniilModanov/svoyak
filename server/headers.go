@@ -20,8 +20,9 @@ const appCSP = "default-src 'self'; " +
 // .svg file opened at /api/rooms/{id}/media would otherwise run its scripts
 // in our origin and could read players' tokens from localStorage. The sandbox
 // gives such a document an opaque origin, the same as the client's
-// <iframe sandbox="allow-scripts">.
-const mediaCSP = "sandbox allow-scripts; frame-ancestors 'self'"
+// <iframe sandbox="allow-scripts">. No frame-ancestors: the client frames
+// these files, and the sandbox alone already isolates them.
+const mediaCSP = "sandbox allow-scripts"
 
 // withSecurityHeaders adds the headers every response needs.
 func withSecurityHeaders(next http.Handler) http.Handler {
