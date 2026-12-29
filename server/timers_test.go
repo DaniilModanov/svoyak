@@ -11,7 +11,7 @@ import (
 // server itself offers, and checks that it does not take anything else.
 func TestCreateRoomWithTimers(t *testing.T) {
 	t.Parallel()
-	_, ts := newTestServer(t, Options{})
+	_, ts := newTestServer(t, &Options{})
 	var packs []PackInfo
 	call(t, http.MethodGet, ts.URL+"/api/packs", nil, &packs)
 	var options game.TimerOptions

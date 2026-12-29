@@ -13,10 +13,14 @@ import (
 
 // This file is about how the server ends. Timeouts.Shutdown limits all of it:
 //
+//  0. Games are put on pause, so that nobody loses a turn while disconnected.
 //  1. New connections are refused, event streams say goodbye and end.
 //  2. Running requests get most of the time to finish. Those that do not (a
 //     slow upload or video) are cut off.
-//  3. Nobody uses rooms and packs any more: timers stop, uploads are deleted.
+//  3. Nobody uses rooms and packs any more: games are saved for the last time,
+//     timers stop, uploads are deleted, except the packs of saved games. A
+//     disk that does not answer is not waited for: what the last round of
+//     saving has written stays, and the rest is left for the next start.
 
 // errStillRunning means that some request did not end even after its
 // connection was closed. Uploads it may be using are left for the next start.
@@ -44,22 +48,39 @@ func (s *Server) shutdown(ctx context.Context, hs *http.Server) error {
 	total := s.opt.Timeouts.Shutdown
 	ctx, cancel := context.WithTimeout(ctx, total)
 	defer cancel()
+	s.suspendRooms()
 	finishRequests(ctx, hs, total*3/4) //nolint:mnd // остаток — на завершение оборванных запросов и уборку
 	s.stop()
-	if err := s.requests.drain(ctx); err != nil {
+	// A stuck request must not take the time of the last save.
+	//nolint:mnd // половина того, что осталось после finishRequests
+	drainCtx, cancelDrain := context.WithTimeout(ctx, total/8)
+	defer cancelDrain()
+	if err := errors.Join(s.requests.drain(drainCtx), s.finishSaving(ctx)); err != nil {
 		return err
 	}
-	<-s.janitorDone
-
-	s.mu.Lock()
-	rooms := s.rooms
-	s.rooms, s.owners = nil, nil
-	s.mu.Unlock()
-	for _, room := range rooms {
-		room.Close()
+	select {
+	case <-s.janitorDone:
+	case <-ctx.Done(): // it may be waiting for the disk too
+		return errSaveStuck
 	}
+	s.closeRooms()
 	s.packs.Close()
 	return nil
+}
+
+func (s *Server) closeRooms() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, room := range s.rooms {
+		room.Close()
+		if s.saves != nil {
+			s.packs.Detach(room.Pack())
+		}
+	}
+	for _, room := range s.closed { // their saves are still there
+		s.packs.Detach(room.Pack())
+	}
+	s.rooms, s.owners, s.closed = nil, nil, nil
 }
 
 // finishRequests lets running requests finish for as long as patience, and

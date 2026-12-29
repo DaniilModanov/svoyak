@@ -11,6 +11,7 @@ import (
 
 var (
 	errPaused       = errors.New("Игра на паузе")
+	errStopping     = errors.New("Сервер останавливается")
 	errTimerGone    = errors.New("Этот таймер уже закончился")
 	errTimeAddedMax = errors.New("Больше времени к этому таймеру не добавить — поставьте паузу")
 	errTimerPreset  = errors.New("Неизвестный набор таймеров")
@@ -176,8 +177,16 @@ func (r *Room) holdTimer() {
 	if t.clock != nil {
 		t.clock.Stop()
 	}
-	t.rest = max(0, time.Until(t.until))
+	t.rest = t.left()
 	t.until = time.Time{}
+}
+
+// left is how much of the timer there is still to go.
+func (t *countdown) left() time.Duration {
+	if t.until.IsZero() {
+		return t.rest
+	}
+	return max(0, time.Until(t.until))
 }
 
 // ---- управление ведущим ----
@@ -200,11 +209,19 @@ func (r *Room) onPause(Action) error {
 	if r.paused {
 		return nil
 	}
+	r.hold()
+	r.systemf("Ведущий ставит игру на паузу")
+	return nil
+}
+
+// hold puts the game on pause, if there is one to pause.
+func (r *Room) hold() {
+	if r.paused || r.inPhase(PhaseLobby, PhaseGameOver) {
+		return
+	}
 	r.holdTimer()
 	r.paused = true
 	r.pausedAt = time.Now()
-	r.systemf("Ведущий ставит игру на паузу")
-	return nil
 }
 
 func (r *Room) onResume(Action) error {

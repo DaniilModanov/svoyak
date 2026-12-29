@@ -26,14 +26,17 @@ type serving struct {
 	result chan error
 }
 
-func serve(t *testing.T, opt Options) *serving {
+func serve(t *testing.T, opt *Options) *serving {
 	t.Helper()
 	s, _ := newTestServer(t, opt)
 	ln := listen(t)
 	ctx, stop := context.WithCancel(t.Context())
 	t.Cleanup(stop)
 	sv := &serving{Server: s, url: "http://" + ln.Addr().String(), stop: stop, result: make(chan error, 1)}
-	go func() { sv.result <- s.Serve(ctx, ln) }()
+	go func() {
+		defer close(sv.result)
+		sv.result <- s.Serve(ctx, ln)
+	}()
 	return sv
 }
 
@@ -63,7 +66,7 @@ func (sv *serving) wait(t *testing.T, limit time.Duration) error {
 func TestShutdownCutsSlowRequests(t *testing.T) {
 	t.Parallel()
 	const limit = 2 * time.Second
-	sv := serve(t, Options{Timeouts: Timeouts{Shutdown: limit}})
+	sv := serve(t, &Options{Timeouts: Timeouts{Shutdown: limit}})
 	big := make([]byte, 32<<20) // more than the sockets hold
 	if _, err := rand.Read(big); err != nil {
 		t.Fatal(err)
@@ -154,7 +157,7 @@ func TestShutdownStopsRooms(t *testing.T) {
 	t.Parallel()
 	cfg := game.DefaultConfig()
 	cfg.IntroTime = 50 * time.Millisecond
-	sv := serve(t, Options{Game: cfg})
+	sv := serve(t, &Options{Game: cfg})
 	pack := testPackBytes(t)
 	if code, _ := uploadPack(t, sv.url, pack); code != http.StatusOK { // no room takes it
 		t.Fatalf("upload: %d", code)
@@ -194,7 +197,7 @@ func TestShutdownStopsRooms(t *testing.T) {
 // connection does not hold the server past the limit, but it is an error.
 func TestShutdownReportsStuckRequest(t *testing.T) {
 	t.Parallel()
-	sv := serve(t, Options{Timeouts: Timeouts{Shutdown: 200 * time.Millisecond}})
+	sv := serve(t, &Options{Timeouts: Timeouts{Shutdown: 200 * time.Millisecond}})
 	sv.requests.enter()
 	sv.stop()
 	if err := sv.wait(t, 5*time.Second); !errors.Is(err, errStillRunning) {
@@ -205,7 +208,7 @@ func TestShutdownReportsStuckRequest(t *testing.T) {
 // TestServeFailure: the server cleans up after a failure too, and reports it.
 func TestServeFailure(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{})
+	s, ts := newTestServer(t, &Options{})
 	if code, _ := uploadPack(t, ts.URL, testPackBytes(t)); code != http.StatusOK {
 		t.Fatalf("upload: %d", code)
 	}

@@ -73,6 +73,9 @@ func (r *Room) Do(c *Client, a Action) error {
 	if !ok {
 		return errUnknownAction
 	}
+	if r.suspended && (a.Type == ActionResume || !worksOnPause(a.Type)) {
+		return errStopping
+	}
 	if r.paused && !worksOnPause(a.Type) {
 		return errPaused
 	}
@@ -642,8 +645,7 @@ func (r *Room) next() error {
 	case PhaseAnswer:
 		r.afterAnswer()
 	case PhaseFinalStake:
-		r.fillMissingStakes()
-		r.startFinalQuestion()
+		r.stakesTimeUp()
 	case PhaseLobby, PhaseChoose, PhaseSecretTransfer, PhaseSecretPrice, PhaseAuction,
 		PhaseWrittenJudge, PhaseFinalRemove, PhaseGameOver:
 		return errWrongPhase
@@ -988,10 +990,12 @@ func (r *Room) openButtons() {
 		return
 	}
 	r.cur.buttonsOpen = true
-	r.setTimer(r.cfg.ButtonTime, func() {
-		r.systemf("Никто не ответил")
-		r.toAnswer()
-	})
+	r.setTimer(r.cfg.ButtonTime, r.nobodyAnswered)
+}
+
+func (r *Room) nobodyAnswered() {
+	r.systemf("Никто не ответил")
+	r.toAnswer()
 }
 
 func (r *Room) buzzCandidates() []int {
@@ -1035,16 +1039,18 @@ func (r *Room) beginAnswer(seat int) {
 		r.setTimer(r.cfg.AnswerTime, nil)
 		return
 	}
-	r.setTimer(r.cfg.AnswerTime, func() {
-		if !r.online(r.showmanID) {
-			// The answer may well have been given; there was nobody to judge it.
-			r.systemf("Ведущего нет — ответ не проверен, счёт не меняется")
-			r.toAnswer()
-			return
-		}
-		r.systemf("%s не успевает ответить", r.seatName(seat))
-		r.rejectAnswer()
-	})
+	r.setTimer(r.cfg.AnswerTime, r.answerTimeUp)
+}
+
+func (r *Room) answerTimeUp() {
+	if !r.online(r.showmanID) {
+		// The answer may well have been given; there was nobody to judge it.
+		r.systemf("Ведущего нет — ответ не проверен, счёт не меняется")
+		r.toAnswer()
+		return
+	}
+	r.systemf("%s не успевает ответить", r.seatName(r.cur.answerer))
+	r.rejectAnswer()
 }
 
 // acceptAnswer засчитывает устный ответ: очки и право выбирать следующий вопрос.
@@ -1251,10 +1257,12 @@ func (r *Room) toFinalStake() {
 	}
 	r.phase = PhaseFinalStake
 	r.systemf("Финальная тема — «%s». Делайте ставки", r.round().Themes[r.fin.theme].Name)
-	r.setTimer(r.cfg.FinalStakeTime, func() {
-		r.fillMissingStakes()
-		r.startFinalQuestion()
-	})
+	r.setTimer(r.cfg.FinalStakeTime, r.stakesTimeUp)
+}
+
+func (r *Room) stakesTimeUp() {
+	r.fillMissingStakes()
+	r.startFinalQuestion()
 }
 
 func (r *Room) fillMissingStakes() {

@@ -16,7 +16,7 @@ import (
 func TestOfflineSeatOverHTTP(t *testing.T) {
 	cfg := game.DefaultConfig()
 	cfg.OfflineTimeout = time.Second
-	_, ts := newTestServer(t, Options{Game: cfg, Timeouts: tinyTimeouts()})
+	_, ts := newTestServer(t, &Options{Game: cfg, Timeouts: tinyTimeouts()})
 	host := createRoom(t, ts.URL)
 	anna := joinRoom(t, ts.URL, host.RoomID, annaName)
 	hostLink, hostCookie := streamAccess(t, ts.URL, host)

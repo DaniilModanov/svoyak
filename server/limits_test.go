@@ -187,7 +187,7 @@ func TestRequestLimits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, ts := newTestServer(t, Options{ClientIPHeader: testIPHeader, Limits: c.limits})
+			_, ts := newTestServer(t, &Options{ClientIPHeader: testIPHeader, Limits: c.limits})
 			room := createLocked(t, ts.URL, lockWord)
 			first, second := caller{ip: homeA}, caller{ip: homeB}
 			for range burst {
@@ -236,7 +236,7 @@ func uploadAs(t *testing.T, who caller, base string, data []byte) (code int, hea
 // once they are spent even the right password waits, so a guesser learns nothing.
 func TestCorrectPasswordIsNotAGuess(t *testing.T) {
 	t.Parallel()
-	_, ts := newTestServer(t, Options{
+	_, ts := newTestServer(t, &Options{
 		ClientIPHeader: testIPHeader, Limits: Limits{Password: Rate{Burst: 1, Every: time.Hour}},
 	})
 	locked, open := createLocked(t, ts.URL, lockWord), createLocked(t, ts.URL, "")
@@ -268,7 +268,7 @@ func TestGroupFitsDefaultLimits(t *testing.T) {
 	for name, who := range map[string]caller{"one home": {ip: homeA}, "no address known": {}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, ts := newTestServer(t, Options{ClientIPHeader: testIPHeader})
+			_, ts := newTestServer(t, &Options{ClientIPHeader: testIPHeader})
 			room := createLocked(t, ts.URL, lockWord)
 			link := ts.URL + "/api/rooms/" + room.RoomID + "/join"
 			for i := range 16 {
@@ -288,7 +288,7 @@ func TestGroupFitsDefaultLimits(t *testing.T) {
 
 func TestActiveRoomLimits(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{
+	s, ts := newTestServer(t, &Options{
 		ClientIPHeader: testIPHeader, RoomIdleTTL: time.Nanosecond,
 		Limits: Limits{Rooms: 3, RoomsPerAddr: 2},
 	})
@@ -329,7 +329,7 @@ func TestActiveRoomLimits(t *testing.T) {
 // TestRefusedRoomKeepsUpload: a refused room must not cost the uploaded pack.
 func TestRefusedRoomKeepsUpload(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{RoomIdleTTL: time.Nanosecond, Limits: Limits{Rooms: 1}})
+	s, ts := newTestServer(t, &Options{RoomIdleTTL: time.Nanosecond, Limits: Limits{Rooms: 1}})
 	createRoom(t, ts.URL)
 	_, info := uploadPack(t, ts.URL, testPackBytes(t))
 	if code := createWith(t, ts.URL, info.ID); code != http.StatusTooManyRequests {
@@ -345,7 +345,7 @@ func TestRefusedRoomKeepsUpload(t *testing.T) {
 // places, and a refused big file still gets a readable answer.
 func TestSimultaneousUploads(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{ClientIPHeader: testIPHeader, Limits: Limits{UploadsPerAddr: 1}})
+	s, ts := newTestServer(t, &Options{ClientIPHeader: testIPHeader, Limits: Limits{UploadsPerAddr: 1}})
 	addr := netip.MustParsePrefix(homeA + "/32")
 	if s.uploading.enter(addr) == nil { // an upload that never ends
 		t.Fatal("first upload refused")

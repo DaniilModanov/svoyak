@@ -55,7 +55,7 @@ func openEvents(ctx context.Context, t *testing.T, link string, cookie *http.Coo
 //
 //nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestEventsOutliveGlobalTimeouts(t *testing.T) {
-	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
+	_, ts := newTestServer(t, &Options{Timeouts: tinyTimeouts()})
 	room := createRoom(t, ts.URL)
 
 	link, cookie := streamAccess(t, ts.URL, room)
@@ -93,7 +93,7 @@ func TestEventsOutliveGlobalTimeouts(t *testing.T) {
 //
 //nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestJSONCallsStillWork(t *testing.T) {
-	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
+	_, ts := newTestServer(t, &Options{Timeouts: tinyTimeouts()})
 	room := createRoom(t, ts.URL)
 	for range 3 {
 		if code := call(t, http.MethodGet, ts.URL+"/api/rooms/"+room.RoomID, nil, nil); code != http.StatusOK {
@@ -107,7 +107,7 @@ func TestJSONCallsStillWork(t *testing.T) {
 //
 //nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestIdleConnectionClosed(t *testing.T) {
-	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
+	_, ts := newTestServer(t, &Options{Timeouts: tinyTimeouts()})
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ts.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestTimeoutsWithDefaults(t *testing.T) {
 //
 //nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestEventsDisconnectNoticed(t *testing.T) {
-	s, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
+	s, ts := newTestServer(t, &Options{Timeouts: tinyTimeouts()})
 	room := createRoom(t, ts.URL)
 	online := func() int {
 		s.mu.RLock()
@@ -179,7 +179,7 @@ func TestEventsDisconnectNoticed(t *testing.T) {
 //
 //nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestSlowUploadAllowed(t *testing.T) {
-	_, ts := newTestServer(t, Options{Timeouts: tinyTimeouts()})
+	_, ts := newTestServer(t, &Options{Timeouts: tinyTimeouts()})
 	pack := testPackBytes(t)
 
 	pr, pw := io.Pipe()

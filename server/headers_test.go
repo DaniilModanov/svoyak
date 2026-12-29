@@ -10,7 +10,7 @@ import (
 
 func newHeadersServer(t *testing.T) *Server {
 	t.Helper()
-	s, err := New(Options{
+	s, err := New(&Options{
 		PacksDir:  t.TempDir(),
 		UploadDir: t.TempDir(),
 		Static:    fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}},
@@ -56,7 +56,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 func TestMediaServedSandboxed(t *testing.T) {
 	t.Parallel()
-	s, ts := newTestServer(t, Options{})
+	s, ts := newTestServer(t, &Options{})
 	room := createRoom(t, ts.URL)
 	code, header := fetch(t, ts.URL+memberLogoURL(t, s, room))
 	if code != http.StatusOK {

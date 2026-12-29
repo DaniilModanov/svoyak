@@ -14,16 +14,18 @@ import (
 
 // Config задаёт тайминги игры.
 type Config struct {
-	IntroTime      time.Duration // заставка раунда
-	ButtonTime     time.Duration // окно для нажатия кнопки после чтения
-	AnswerTime     time.Duration // время на устный ответ
-	AnswerShowTime time.Duration // показ правильного ответа
-	WrittenTime    time.Duration // письменный ответ на «вопрос для всех»
-	FinalStakeTime time.Duration // ставки в финале
-	FinalTime      time.Duration // письменный ответ в финале
-	FalseStart     time.Duration // блокировка кнопки за фальстарт
-	OfflineTimeout time.Duration // сколько ждать отключившегося, прежде чем освободить его место
-	ManualAnswer   bool          // время на устный ответ показывается, но решает ведущий
+	IntroTime      time.Duration `json:"introTime"`      // заставка раунда
+	ButtonTime     time.Duration `json:"buttonTime"`     // окно для нажатия кнопки после чтения
+	AnswerTime     time.Duration `json:"answerTime"`     // время на устный ответ
+	AnswerShowTime time.Duration `json:"answerShowTime"` // показ правильного ответа
+	WrittenTime    time.Duration `json:"writtenTime"`    // письменный ответ на «вопрос для всех»
+	FinalStakeTime time.Duration `json:"finalStakeTime"` // ставки в финале
+	FinalTime      time.Duration `json:"finalTime"`      // письменный ответ в финале
+	FalseStart     time.Duration `json:"falseStart"`     // блокировка кнопки за фальстарт
+	// OfflineTimeout — сколько ждать отключившегося, прежде чем освободить его место.
+	// Это настройка сервера, а не комнаты, поэтому с комнатой она не сохраняется.
+	OfflineTimeout time.Duration `json:"-"`
+	ManualAnswer   bool          `json:"manualAnswer"` // время на устный ответ показывается, но решает ведущий
 }
 
 // DefaultConfig — тайминги по умолчанию.

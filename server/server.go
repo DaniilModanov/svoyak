@@ -30,6 +30,8 @@ const (
 type Options struct {
 	PacksDir    string        // папка с .siq (по умолчанию game_examples)
 	UploadDir   string        // куда сохранять загруженные пакеты
+	SaveDir     string        // куда сохранять игры (saves.go); пусто — не сохранять
+	SaveEvery   time.Duration // как часто записывать изменившиеся игры
 	Static      fs.FS         // веб-клиент
 	Game        game.Config   // тайминги
 	MaxUpload   int64         // предел размера загрузки, байт
@@ -73,14 +75,20 @@ type Server struct {
 	stop        func() // closes stopping, once
 	janitorDone chan struct{}
 	requests    *inflight
+	saves       *roomSaves // nil — games are not saved
 
 	mu     sync.RWMutex
 	rooms  map[string]*game.Room
 	owners map[string]clientAddr // room ID → where it was created from
+	// closed are rooms that are gone, but their saves are not yet: until then
+	// they hold on to their packs. See saves.go.
+	closed map[string]*game.Room
 }
 
-// New создаёт сервер и запускает фоновую уборку комнат и загрузок.
-func New(opt Options) (*Server, error) {
+// New создаёт сервер, возвращает сохранённые комнаты и запускает фоновую уборку
+// комнат и загрузок.
+func New(options *Options) (*Server, error) {
+	opt := *options
 	if opt.MaxUpload == 0 {
 		opt.MaxUpload = 256 << 20
 	}
@@ -95,6 +103,9 @@ func New(opt Options) (*Server, error) {
 	}
 	if opt.TrustedProxies == nil {
 		opt.TrustedProxies = loopbackProxies()
+	}
+	if opt.SaveEvery == 0 {
+		opt.SaveEvery = time.Second
 	}
 	opt.Timeouts = opt.Timeouts.withDefaults()
 	opt.Limits = opt.Limits.withDefaults()
@@ -114,11 +125,13 @@ func New(opt Options) (*Server, error) {
 		media:     newGate(lim.MediaPerAddr, lim.Unpack),
 		rooms:     map[string]*game.Room{},
 		owners:    map[string]clientAddr{},
+		closed:    map[string]*game.Room{},
 	}
 	s.stopping, s.janitorDone, s.requests = make(chan struct{}), make(chan struct{}), newInflight()
 	s.stop = sync.OnceFunc(func() { close(s.stopping) })
 	s.routes()
 	s.handler = withSecurityHeaders(s.mux)
+	s.restoreRooms()
 	go s.janitor()
 	return s, nil
 }
@@ -193,7 +206,7 @@ func (s *Server) receivePack(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		name := part.FileName()
-		if !strings.EqualFold(path.Ext(name), ".siq") {
+		if !strings.EqualFold(path.Ext(name), packExt) {
 			writeErr(w, http.StatusBadRequest, "Нужен файл с расширением .siq")
 			return
 		}
@@ -620,14 +633,22 @@ func (s *Server) sweep(now time.Time) {
 		if room.Idle(s.opt.RoomIdleTTL) {
 			delete(s.rooms, id)
 			delete(s.owners, id)
+			if s.saves != nil {
+				s.closed[id] = room
+			}
 			gone = append(gone, room)
 		}
 	}
 	s.mu.Unlock()
 	for _, room := range gone {
 		room.Close()
-		s.packs.Release(room.Pack())
+		if s.saves == nil {
+			s.packs.Release(room.Pack())
+		}
 		log.Printf("комната %s удалена: пустует", room.ID)
+	}
+	if len(gone) > 0 {
+		s.saveRooms() // deletes the saves, and then the packs
 	}
 	s.packs.Expire(now, s.opt.UploadTTL)
 }
