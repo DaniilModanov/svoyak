@@ -125,6 +125,8 @@ const elements = {
   '#r-me': new FakeElement(),
   '#soundBtn': new FakeElement(),
 };
+/** Переменные CSS, заданные на <html>. */
+const rootStyle = new Map();
 /** Элементы, созданные через document.createElement. */
 const created = {};
 const storage = new Map();
@@ -144,11 +146,14 @@ Object.assign(globalThis, {
   HTMLButtonElement: FakeButton,
   HTMLVideoElement: FakeVideo,
   scrollTo() {},
+  CSS: { escape: (text) => text },
+  visualViewport: new EventTarget(),
   EventSource: FakeEventSource,
   document: {
     title: '',
     querySelector: (selector) => elements[selector],
     visibilityState: 'visible',
+    documentElement: { clientHeight: 640, style: { setProperty: (name, value) => rootStyle.set(name, value) } },
     body: new FakeElement(),
     createElement(tag) {
       const Type = { audio: FakePlayer, video: FakeVideo }[tag] ?? FakeElement;
@@ -329,13 +334,15 @@ function stubNavigator(context, properties) {
   }
 }
 
-const pointerDown = (target, button = 0) => listeners.pointerdown({ target, button });
+const pointerDown = (target, { button = 0, pointerId = 1, isPrimary = true } = {}) =>
+  listeners.pointerdown({ target, button, pointerId, isPrimary });
 
 /** Click по элементу; возвращает событие, чтобы проверить, отменил ли его обработчик. */
-function click(target, detail) {
+function click(target, detail, pointerId) {
   const event = {
     target,
     detail,
+    pointerId,
     defaultPrevented: false,
     preventDefault() {
       event.defaultPrevented = true;
@@ -464,10 +471,37 @@ test('касание жмёт кнопку сразу и один раз, а к�
   click(button, 0);
   assert.equal(sentActions().length, 4);
 
-  pointerDown(button, 2); // правая кнопка мыши
+  pointerDown(button, { button: 2 }); // правая кнопка мыши
   pointerDown(Object.assign(new FakeButton({ act: 'buzz' }), { disabled: true }));
   pointerDown(new FakeElement()); // прокрутка, начатая мимо кнопки
   assert.equal(sentActions().length, 4);
+  await settle();
+});
+
+test('второй палец на кнопке не жмёт её ещё раз', async () => {
+  await show(questionView());
+  const button = new FakeButton({ act: 'buzz' });
+  pointerDown(button, { pointerId: 5 });
+  pointerDown(button, { pointerId: 6, isPrimary: false });
+  click(button, 1, 5);
+  assert.deepEqual(sentActions(), ['buzz']);
+  await settle();
+});
+
+test('второй палец в стороне не пропускает click первого в форму ответа', async () => {
+  await show(questionView());
+  const button = new FakeButton({ act: 'buzz' });
+  // Safari до недавних версий не сообщает в click, чьё это касание.
+  for (const pointerId of [5, undefined]) {
+    pointerDown(button, { pointerId: 5 });
+    pointerDown(new FakeElement(), { pointerId: 6, isPrimary: false });
+    assert.equal(click(new FakeElement(), 1, pointerId).defaultPrevented, true);
+  }
+
+  // Click другого указателя (мыши рядом с сенсорным экраном) — не от этого касания.
+  pointerDown(button, { pointerId: 5 });
+  assert.equal(click(new FakeElement(), 1, 7).defaultPrevented, false);
+  assert.equal(click(new FakeElement(), 1, 5).defaultPrevented, true);
   await settle();
 });
 
@@ -542,6 +576,66 @@ test('без Wake Lock, вибрации и с отказом браузера �
   await show(questionView());
   await settle();
   assert.equal(elements['#toasts'].children.length, 0);
+});
+
+test('перерисовка хранит правку игрока, даже пустую, а нетронутое поле обновляет', async (t) => {
+  const actions = elements['#r-actions'];
+  t.after(() => {
+    delete actions.querySelectorAll;
+    delete actions.querySelector;
+  });
+  const redraw = async (before) => {
+    await show(questionView());
+    const after = Object.assign(new FakeElement(), { id: 'bidAmount', value: '500', defaultValue: '500' });
+    actions.querySelectorAll = () => [Object.assign(new FakeElement(), { id: 'bidAmount', ...before })];
+    actions.querySelector = (selector) => (selector === '#bidAmount' ? after : undefined);
+    push(questionView({ buttonsOpen: false }));
+    return after.value;
+  };
+  assert.equal(await redraw({ value: '', defaultValue: '400' }), '');
+  assert.equal(await redraw({ value: '900', defaultValue: '400' }), '900');
+  assert.equal(await redraw({ value: '400', defaultValue: '400' }), '500');
+});
+
+test('отказ отпустить экран не всплывает ошибкой', async (t) => {
+  const rejected = [];
+  const note = (error) => void rejected.push(error);
+  process.on('unhandledRejection', note);
+  t.after(() => process.off('unhandledRejection', note));
+  let releases = 0;
+  const lock = {
+    released: false,
+    release() {
+      releases++;
+      return Promise.reject(new Error('уже отпущено'));
+    },
+  };
+  stubNavigator(t, { wakeLock: { request: async () => lock } });
+  await show(gameView());
+  await settle();
+  push(gameView({ phase: 'gameOver' }));
+  await settle();
+  assert.equal(releases, 1);
+  assert.deepEqual(rejected, []);
+});
+
+/** Видимая область стала такой; возвращает, насколько поднят «пульт». */
+function lift(viewport) {
+  Object.assign(visualViewport, { scale: 1, offsetTop: 0, ...viewport });
+  visualViewport.dispatchEvent(new Event('resize'));
+  return rootStyle.get('--keyboard');
+}
+
+test('«пульт» поднимается над клавиатурой, если она не сжимает страницу', (t) => {
+  t.after(() => {
+    delete document.activeElement;
+  });
+  assert.equal(lift({ height: 300 }), '0px'); // ничего не вводят
+  document.activeElement = new FakeElement();
+  assert.equal(lift({ height: 300 }), '340px');
+  assert.equal(lift({ height: 300, offsetTop: 340 }), '0px'); // браузер сам сдвинул экран
+  assert.equal(lift({ height: 320, scale: 2 }), '0px'); // это масштаб, а не клавиатура
+  assert.equal(lift({ height: 640 }), '0px');
 });
 
 test('после долгого сна поток открывается заново, а короткое отсутствие его не трогает', async (t) => {

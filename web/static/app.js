@@ -126,8 +126,8 @@ const state = {
   hiddenAt: 0,
   /** Игрок нажал «Ответить» и ещё не знает, успел ли. */
   hasBuzzed: false,
-  /** Касание кнопки «Ответить» уже отправлено, его click отправлять нельзя. */
-  isPressHandled: false,
+  /** Указатель, чьё касание «Ответить» уже отправлено: его click отправлять нельзя. @type {number | undefined} */
+  pressPointer: undefined,
   /** Браузер уже разрешил звук: на странице был жест. */
   isSoundOn: false,
 };
@@ -640,7 +640,11 @@ async function keepAwake() {
   if (!isScreenNeeded()) {
     const { lock } = wake;
     wake.lock = undefined;
-    await lock?.release();
+    try {
+      await lock?.release();
+    } catch {
+      // Браузер уже отпустил экран сам.
+    }
     return;
   }
   const wakeLock = /** @type {WakeLock | undefined} */ (navigator.wakeLock);
@@ -654,6 +658,24 @@ async function keepAwake() {
   wake.isPending = false;
   if (!isScreenNeeded()) keepAwake(); // пока ждали, из комнаты вышли
 }
+
+/** Панели браузера тоже меняют видимую высоту, но меньше, чем клавиатура, px. */
+const MIN_KEYBOARD = 100;
+
+/**
+ * Поднимает «пульт» над клавиатурой там, где она ложится поверх страницы (iOS).
+ * Если страница сжимается сама, перекрытия нет и ничего не меняется.
+ */
+function liftAboveKeyboard() {
+  const viewport = need(visualViewport);
+  const { clientHeight, style } = document.documentElement;
+  const covered = Math.round(clientHeight - viewport.height - viewport.offsetTop);
+  const isTyping = document.activeElement instanceof HTMLInputElement;
+  const isKeyboard = isTyping && viewport.scale === 1 && covered >= MIN_KEYBOARD;
+  style.setProperty('--keyboard', isKeyboard ? `${covered}px` : '0px');
+}
+visualViewport?.addEventListener('resize', liftAboveKeyboard);
+visualViewport?.addEventListener('scroll', liftAboveKeyboard);
 
 /** @param {number | number[]} pattern */
 function vibrate(pattern) {
@@ -761,14 +783,15 @@ function patch(element, html) {
   /** @type {Map<string, string>} */
   const kept = new Map();
   for (const input of element.querySelectorAll('input[data-keep]')) {
-    if (input instanceof HTMLInputElement) kept.set(input.id, input.value);
+    // Нетронутое поле не храним: с сервера могло прийти новое значение.
+    if (input instanceof HTMLInputElement && input.value !== input.defaultValue) kept.set(input.id, input.value);
   }
   const activeId = element.contains(document.activeElement) ? document.activeElement?.id : '';
   element.innerHTML = html;
   rendered.set(element, html);
   for (const [id, value] of kept) {
     const input = find('#' + CSS.escape(id), HTMLInputElement, element);
-    if (input && value !== '') input.value = value;
+    if (input) input.value = value;
   }
   // Без прокрутки: на телефоне панель действий прилипла к низу, и страница уехала бы от вопроса.
   if (activeId) find('#' + CSS.escape(activeId), HTMLElement, element)?.focus({ preventScroll: true });
@@ -1559,20 +1582,32 @@ function actionFrom(data) {
 // Гонку за кнопку честнее решать по касанию, а не по отпусканию пальца, как click.
 // Прокрутку с самой кнопки начать нельзя (touch-action в app.css), поэтому любое
 // касание здесь — нажатие, а прокрутка, начатая в другом месте, кнопку не заденет.
+// Второй палец на экране не жмёт и не отменяет нажатие первого.
 document.addEventListener('pointerdown', (event) => {
-  state.isPressHandled = false;
+  if (!event.isPrimary) return;
+  state.pressPointer = undefined;
   const button = closest(event, 'button[data-act="buzz"]');
   if (event.button !== 0 || !(button instanceof HTMLButtonElement) || button.disabled) return;
-  state.isPressHandled = true;
+  state.pressPointer = event.pointerId;
   buzz();
 });
 
+/**
+ * Click касания, которое уже отправлено по pointerdown. У клавиатуры и программ чтения
+ * с экрана detail равен 0. Старые браузеры не сообщают, чей это click: считаем, что того же касания.
+ * @param {MouseEvent} event
+ */
+function isPressClick(event) {
+  if (state.pressPointer === undefined || event.detail === 0) return false;
+  const { pointerId } = /** @type {Partial<PointerEvent>} */ (event);
+  return !pointerId || pointerId < 0 || pointerId === state.pressPointer;
+}
+
 document.addEventListener('click', (event) => {
   enableSound();
-  // Click того же касания. Кнопка под пальцем могла уже смениться формой ответа, поэтому
-  // гасим его, куда бы он ни пришёл. У клавиатуры и программ чтения с экрана detail равен 0.
-  if (state.isPressHandled && event.detail > 0) {
-    state.isPressHandled = false;
+  // Кнопка под пальцем могла уже смениться формой ответа, поэтому гасим click, куда бы он ни пришёл.
+  if (isPressClick(event)) {
+    state.pressPointer = undefined;
     event.preventDefault();
     return;
   }

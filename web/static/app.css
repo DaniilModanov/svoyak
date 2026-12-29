@@ -1461,7 +1461,9 @@ button.final-theme:hover {
   }
 
   .actions {
-    padding: var(--s2) var(--s3) var(--s3);
+    /* Полоса внизу iPhone и клавиатура, если она ложится поверх страницы (см. app.js). */
+    bottom: var(--keyboard, 0);
+    padding: var(--s2) var(--s3) max(var(--s3), env(safe-area-inset-bottom));
     gap: var(--s2);
     min-height: 0;
   }
