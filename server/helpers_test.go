@@ -3,13 +3,13 @@ package server
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -34,24 +34,45 @@ const testPackXML = `<?xml version="1.0" encoding="utf-8"?>
 // testPNG is served as Images/pic.png from the test pack.
 const testPNG = "\x89PNG\r\n\x1a\nfake image bytes"
 
+// packFile is one zip entry of a test pack.
+type packFile struct {
+	name   string
+	method uint16
+	data   []byte
+}
+
 // writeTestPack writes the test pack as dir/test.siq.
 func writeTestPack(t *testing.T, dir string) {
 	t.Helper()
+	writePack(t, filepath.Join(dir, "test.siq"))
+}
+
+// writePack writes the test pack with more media files added.
+func writePack(t *testing.T, file string, media ...packFile) {
+	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for name, data := range map[string][]byte{"content.xml": []byte(testPackXML), "Images/pic.png": []byte(testPNG)} {
-		w, err := zw.Create(name)
+	// The default level takes seconds per big file under the race detector.
+	zw.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
+		return flate.NewWriter(w, flate.BestSpeed)
+	})
+	files := append([]packFile{
+		{"content.xml", zip.Deflate, []byte(testPackXML)},
+		{"Images/pic.png", zip.Deflate, []byte(testPNG)},
+	}, media...)
+	for _, f := range files {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: f.name, Method: f.method})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := w.Write(data); err != nil {
+		if _, err := w.Write(f.data); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "test.siq"), buf.Bytes(), 0o600); err != nil {
+	if err := os.WriteFile(file, buf.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -141,11 +162,17 @@ func closeBody(t *testing.T, resp *http.Response) {
 // createRoom creates a room on the test pack as its showman.
 func createRoom(t *testing.T, base string) joinResp {
 	t.Helper()
+	return createRoomWith(t, base, "test.siq")
+}
+
+// createRoomWith creates a room playing the library pack with this file name.
+func createRoomWith(t *testing.T, base, packFile string) joinResp {
+	t.Helper()
 	var packs []PackInfo
 	call(t, http.MethodGet, base+"/api/packs", nil, &packs)
 	packID := ""
 	for _, p := range packs {
-		if strings.HasSuffix(p.File, "test.siq") {
+		if p.File == packFile {
 			packID = p.ID
 		}
 	}

@@ -42,7 +42,7 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 	for _, c := range cases {
 		h := get(t, s, c.target)
-		if got := h.Get("X-Content-Type-Options"); got != "nosniff" {
+		if got := h.Get("X-Content-Type-Options"); got != noSniff {
 			t.Errorf("%s: X-Content-Type-Options = %q", c.target, got)
 		}
 		if got := h.Get("Referrer-Policy"); got != "same-origin" {
@@ -65,7 +65,7 @@ func TestMediaServedSandboxed(t *testing.T) {
 	if got := header.Get("Content-Security-Policy"); got != mediaCSP {
 		t.Fatalf("Content-Security-Policy = %q, want %q", got, mediaCSP)
 	}
-	if got := header.Get("X-Content-Type-Options"); got != "nosniff" {
+	if got := header.Get("X-Content-Type-Options"); got != noSniff {
 		t.Fatalf("X-Content-Type-Options = %q", got)
 	}
 }

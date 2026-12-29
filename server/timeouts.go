@@ -16,7 +16,7 @@ type Timeouts struct {
 	Write       time.Duration // whole response (SSE and media override it)
 	Idle        time.Duration // keep-alive wait for the next request
 	Upload      time.Duration // reading an uploaded pack
-	Media       time.Duration // sending one media file
+	Media       time.Duration // no progress in sending a media file; a client stalled longer is dropped
 	StreamWrite time.Duration // one SSE event; a client stalled longer is dropped
 	Ping        time.Duration // SSE heartbeat, also keeps proxies from closing the stream
 }

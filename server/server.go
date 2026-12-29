@@ -3,7 +3,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -364,17 +363,46 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.URL.Query().Get("p")
-	data, err := room.Media(p)
+	f, err := room.Media(r.Context(), p)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-	// Video over a slow link may take minutes: give it more than WriteTimeout.
-	if err := setWriteDeadline(w, time.Now().Add(s.opt.Timeouts.Media)); err != nil {
-		log.Printf("media: write deadline: %v", err)
+	defer func() {
+		if err := f.Close(); err != nil {
+			log.Printf("media: %v", err)
+		}
+	}()
+	// Players ask for one range at a time. A list of ranges jumping back and
+	// forth would unpack a compressed file anew for each of them, so it is
+	// ignored, as RFC 9110 allows: the client gets the whole file.
+	if strings.Contains(r.Header.Get("Range"), ",") {
+		r.Header.Del("Range")
 	}
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	http.ServeContent(w, r, path.Base(p), time.Time{}, bytes.NewReader(data))
+	mw := &mediaWriter{ResponseWriter: w, stall: s.opt.Timeouts.Media}
+	mw.extend()
+	http.ServeContent(mw, r, path.Base(p), time.Time{}, f)
+}
+
+// mediaWriter moves the write deadline with every piece of the file sent. A
+// player reads a long video at the pace it is watched, so there is no limit
+// on the whole response, only on how long the client may accept nothing.
+type mediaWriter struct {
+	http.ResponseWriter
+
+	stall time.Duration
+}
+
+func (w *mediaWriter) Write(p []byte) (int, error) {
+	w.extend()
+	return w.ResponseWriter.Write(p) //nolint:wrapcheck // обёртка прозрачна: ошибку соединения отдаём как есть
+}
+
+func (w *mediaWriter) extend() {
+	if err := setWriteDeadline(w.ResponseWriter, time.Now().Add(w.stall)); err != nil {
+		log.Printf("media: write deadline: %v", err)
+	}
 }
 
 func (s *Server) room(w http.ResponseWriter, r *http.Request) *game.Room {
