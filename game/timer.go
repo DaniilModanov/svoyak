@@ -148,7 +148,7 @@ func (r *Room) stopTimer() {
 // runTimer lets the timer go on from what is left of it.
 func (r *Room) runTimer() {
 	t := r.timer
-	if t == nil || r.paused {
+	if t == nil || r.paused || r.closed {
 		return
 	}
 	t.until = time.Now().Add(t.rest)

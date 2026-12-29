@@ -14,6 +14,7 @@
   --accent: #5b93ff;
   --ok: #33c47a;
   --bad: #f06262;
+  --bad-ink: #2a0505;
   --warn: #ffb547;
   --font-display:
     'Avenir Next Condensed', 'Roboto Condensed', 'Arial Narrow', 'Helvetica Neue', sans-serif-condensed, sans-serif;
@@ -136,7 +137,7 @@ a {
 .btn.bad {
   background: var(--bad);
   border-color: var(--bad);
-  color: #2a0505;
+  color: var(--bad-ink);
 }
 
 .btn.ghost {
@@ -557,6 +558,11 @@ h3 {
   border-radius: var(--r-md);
   background: var(--gold);
   color: var(--gold-ink);
+}
+
+.pause-sign.offline {
+  background: var(--bad);
+  color: var(--bad-ink);
 }
 
 .pause-sign b {

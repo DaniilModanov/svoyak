@@ -20,6 +20,7 @@ type Timeouts struct {
 	MediaTotal  time.Duration // sending one media file, however slowly it is read
 	StreamWrite time.Duration // one SSE event; a client stalled longer is dropped
 	Ping        time.Duration // SSE heartbeat, also keeps proxies from closing the stream
+	Shutdown    time.Duration // the whole graceful shutdown, whatever requests are running
 }
 
 // DefaultTimeouts suits a game played over the internet: JSON calls are
@@ -35,6 +36,8 @@ func DefaultTimeouts() Timeouts {
 		MediaTotal:  time.Hour,
 		StreamWrite: 30 * time.Second,
 		Ping:        20 * time.Second,
+		// Docker kills a container 10 s after asking it to stop.
+		Shutdown: 8 * time.Second,
 	}
 }
 
@@ -51,6 +54,7 @@ func (t Timeouts) withDefaults() Timeouts {
 		{&t.MediaTotal, &d.MediaTotal},
 		{&t.StreamWrite, &d.StreamWrite},
 		{&t.Ping, &d.Ping},
+		{&t.Shutdown, &d.Shutdown},
 	} {
 		if *f.v <= 0 {
 			*f.v = *f.def

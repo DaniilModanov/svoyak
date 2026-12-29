@@ -44,10 +44,10 @@ linters:
     gocritic:
       enabled-tags: [diagnostic, style, performance, experimental, opinionated]
       settings:
-        # Action, Question (до 208 байт) и Options (360 байт, один раз при запуске) передаются по значению, чтобы
+        # Action, Question (до 208 байт) и Options (384 байта, один раз при запуске) передаются по значению, чтобы
         # вызываемый код не мог их изменить; копирование здесь ничего не стоит.
         hugeParam:
-          sizeThreshold: 384
+          sizeThreshold: 392
         rangeValCopy:
           sizeThreshold: 256
     govet:

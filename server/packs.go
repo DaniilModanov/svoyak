@@ -174,6 +174,30 @@ func (ps *PackStore) Expire(now time.Time, ttl time.Duration) {
 	}
 }
 
+// Close closes every pack and deletes all uploads. Nobody may use the store or
+// its packs afterwards.
+func (ps *PackStore) Close() {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	for _, u := range ps.pending {
+		discard(u.entry.pack, u.path)
+	}
+	for p, path := range ps.owned {
+		discard(p, path)
+	}
+	for _, e := range ps.byID {
+		if e.pack == nil {
+			continue
+		}
+		if err := e.pack.Archive.Close(); err != nil {
+			log.Printf("пакеты: закрытие %s: %v", e.info.File, err)
+		}
+	}
+	clear(ps.pending)
+	clear(ps.owned)
+	clear(ps.byID)
+}
+
 func discard(p *game.Pack, path string) {
 	if err := p.Archive.Close(); err != nil {
 		log.Printf("пакеты: закрытие %s: %v", path, err)

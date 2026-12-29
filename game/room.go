@@ -151,6 +151,7 @@ type Room struct {
 	paused     bool
 	pausedAt   time.Time
 	lastActive time.Time
+	closed     bool // комнату убрали: новые таймеры не заводятся
 }
 
 // NewRoom создаёт комнату в лобби. Число мест приводится к допустимому.
@@ -267,9 +268,11 @@ func (r *Room) Idle(d time.Duration) bool {
 	return time.Since(r.lastActive) > d
 }
 
-// Close останавливает таймеры комнаты.
+// Close останавливает таймеры комнаты насовсем: запрос, который ещё держит
+// комнату, новых уже не заведёт.
 func (r *Room) Close() {
 	r.mu.Lock()
+	r.closed = true
 	r.stopTimer()
 	for _, c := range r.clients {
 		c.setBack()

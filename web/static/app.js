@@ -132,7 +132,20 @@ const state = {
   isSoundOn: false,
   /** Когда игру последний раз поставили на паузу или продолжили. */
   pauseChangedAt: 0,
+  /** Меняется, когда уходят с экрана комнаты: ответ на прежний запрос уже не нужен. */
+  visit: 0,
+  /** Почему нет связи с комнатой; сбрасывает первое же состояние с сервера. @type {'stopped' | 'lost' | undefined} */
+  outage: undefined,
+  /** Неудачных подключений подряд. */
+  failures: 0,
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  retryTimer: undefined,
 };
+
+/** Сервер ответил, что такой комнаты у него нет. */
+class GoneError extends Error {}
+
+const OFFLINE_TEXT = 'Нет связи с сервером';
 
 /**
  * Текст ошибки, если сервер (или туннель перед ним) не прислал свой.
@@ -155,7 +168,13 @@ async function api(method, url, { body, token } = {}) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token !== undefined) headers['Authorization'] = `Bearer ${token}`;
-  const response = await fetch(url, { method, headers, body: JSON.stringify(body) });
+  /** @type {Response} */
+  let response;
+  try {
+    response = await fetch(url, { method, headers, body: JSON.stringify(body) });
+  } catch {
+    throw new Error(OFFLINE_TEXT); // текст браузера английский и непонятный
+  }
   /** @type {T & Partial<ErrorResp>} */
   let data;
   try {
@@ -163,6 +182,8 @@ async function api(method, url, { body, token } = {}) {
   } catch {
     data = /** @type {T & Partial<ErrorResp>} */ ({});
   }
+  // 404 без нашего объяснения прислал не сервер, а туннель, за которым его сейчас нет.
+  if (response.status === 404 && data.error) throw new GoneError(data.error);
   if (!response.ok) throw new Error(data.error || statusText(response.status));
   return data;
 }
@@ -511,14 +532,16 @@ async function joinRoom(id, request) {
 
 /** @param {string} id */
 async function renderJoin(id) {
+  const { visit } = state;
   /** @type {RoomResp} */
   let response;
   try {
     response = await api('GET', `/api/rooms/${id}`);
   } catch (error) {
-    renderGone(errorText(error));
+    if (visit === state.visit) noRoom(error, id);
     return;
   }
+  if (visit !== state.visit) return;
   const info = response.room;
   const hasFreeSeat = info.players < info.maxPlayers;
   document.title = `${info.name} — Свояк`;
@@ -550,13 +573,74 @@ async function renderJoin(id) {
 
 /** @param {string} message */
 function renderGone(message) {
-  const title = message === '' ? 'Комната не найдена' : message;
+  const reason =
+    state.outage === 'stopped'
+      ? 'Сервер перезапустили, прежние игры не сохранились.'
+      : 'Возможно, игра закончилась и комната удалена.';
+  closeRoom();
+  renderCard(message, reason);
+}
+
+/**
+ * @param {string} title
+ * @param {string} hint
+ */
+function renderCard(title, hint) {
   app.innerHTML = `
-  <div class="card join-card">
+  <div class="card join-card" role="status">
     <h2>${esc(title)}</h2>
-    <p class="hint">Возможно, игра закончилась и комната удалена.</p>
+    <p class="hint">${esc(hint)}</p>
     <a class="btn primary" href="#/">На главную</a>
   </div>`;
+}
+
+/* ---------- сервер недоступен ---------- */
+
+/** Пауза перед новой попыткой, мс: первая и самая долгая. */
+const RETRY_MIN = 3000;
+const RETRY_MAX = 30_000;
+
+/** @type {Record<'stopped' | 'lost', [string, string]>} */
+const OUTAGES = {
+  stopped: [
+    'Сервер остановлен',
+    'Эту игру уже не продолжить. Когда сервер снова заработает, страница заметит это сама',
+  ],
+  lost: [OFFLINE_TEXT, 'Пробуем подключиться снова'],
+};
+
+/**
+ * Комнату открыть не удалось: её нет или не отвечает сервер.
+ * @param {unknown} error
+ * @param {string} id
+ * @param {string} [token]
+ */
+function noRoom(error, id, token) {
+  if (error instanceof GoneError) renderGone(error.message);
+  else retryLater('lost', id, token);
+}
+
+/**
+ * Говорит, что связи нет, и пробует снова: всё реже и каждый раз в случайный момент,
+ * чтобы все страницы разом не обрушились на только что запущенный сервер.
+ * @param {'stopped' | 'lost'} outage
+ * @param {string} id
+ * @param {string} [token]
+ */
+function retryLater(outage, id, token) {
+  const pause = Math.min(RETRY_MAX, RETRY_MIN * 2 ** state.failures) * (0.5 + Math.random() / 2);
+  state.failures += 1;
+  state.outage ??= outage; // остановленный сервер так и останется остановленным, пока не ответит
+  clearTimeout(state.retryTimer);
+  state.retryTimer = setTimeout(() => openRoom(id, token), pause);
+  const [title, hint] = OUTAGES[state.outage];
+  // Открытую игру не убираем: на экране могут быть итоги или начатый ответ.
+  if (state.connection) {
+    patch(get('#r-link', HTMLElement), `<div class="pause-sign offline"><b>${title}</b><span>${hint}</span></div>`);
+  } else {
+    renderCard(title, `${hint}.`);
+  }
+  keepAwake();
 }
 
 /* ================= игровая комната ================= */
@@ -570,23 +654,32 @@ async function openRoom(id, token = store.token(id)) {
     await renderJoin(id);
     return;
   }
+  const { visit } = state;
   /** @type {RoomResp} */
   let info;
   try {
     info = await api('GET', `/api/rooms/${id}`, { token });
   } catch (error) {
-    renderGone(errorText(error));
+    if (visit === state.visit) noRoom(error, id, token);
     return;
   }
+  if (visit !== state.visit) return;
   if (info.clientId) {
-    connect(id, token, info.clientId);
+    if (state.connection) listen(id, token, info.clientId);
+    else connect(id, token, info.clientId);
     return;
   }
+  closeRoom();
   if (store.token(id) === token) store.clearToken(id);
   await renderJoin(id);
 }
 
 function closeRoom() {
+  state.visit += 1;
+  clearTimeout(state.retryTimer);
+  state.retryTimer = undefined;
+  state.failures = 0;
+  state.outage = undefined;
   state.connection?.events.close();
   state.connection = undefined;
   state.view = undefined;
@@ -608,6 +701,7 @@ function connect(id, token, clientId) {
     <header class="topbar" id="r-top"></header>
     <main class="stage-wrap">
       <div class="timer" aria-hidden="true"><div></div></div>
+      <div id="r-link" role="status"></div>
       <div id="r-pause" role="status"></div>
       <div class="stage" id="r-stage"><div class="center"><p class="stage-sub">Подключение…</p></div></div>
     </main>
@@ -644,9 +738,15 @@ function connect(id, token, clientId) {
 function listen(id, token, clientId) {
   // Токен потоку передаёт cookie, которую поставил ответ на запрос комнаты. У каждого
   // участника она своя, поэтому вкладка и после обрыва связи вернётся за своего игрока.
+  state.connection?.events.close();
   const events = new EventSource(`/api/rooms/${id}/events?client=${encodeURIComponent(clientId)}`);
   state.connection = { id, token, clientId, events };
+  let breaks = 0;
   events.addEventListener('message', (event) => {
+    breaks = 0;
+    state.failures = 0;
+    state.outage = undefined;
+    patch(get('#r-link', HTMLElement), '');
     /** @type {View} */
     const view = JSON.parse(event.data);
     const isNewPhase = state.view?.phase !== view.phase;
@@ -658,10 +758,29 @@ function listen(id, token, clientId) {
     noticeBuzz(view);
     keepAwake();
   });
+  // Сервер прощается, когда его останавливают.
+  events.addEventListener('stop', () => {
+    events.close();
+    retryLater('stopped', id, token);
+  });
   events.addEventListener('error', () => {
-    if (events.readyState !== EventSource.CLOSED || state.connection?.events !== events) return;
-    closeRoom();
-    openRoom(id, token);
+    if (state.connection?.events !== events) return;
+    if (events.readyState === EventSource.CLOSED) {
+      // Сервер отказал. Сразу спрашиваем почему, но один раз: дальше с паузами.
+      if (state.failures > 0) {
+        retryLater('lost', id, token);
+      } else {
+        state.failures = 1;
+        openRoom(id, token);
+      }
+      return;
+    }
+    // Короткий обрыв браузер чинит сам. Не вышло с первого раза — он повторял бы
+    // вечно, молча и у всех одинаково часто, поэтому дальше пробуем сами.
+    breaks += 1;
+    if (breaks < 2) return;
+    events.close();
+    retryLater('lost', id, token);
   });
 }
 
@@ -688,7 +807,7 @@ document.addEventListener('visibilitychange', () => {
     return;
   }
   const { connection } = state;
-  if (!connection) return;
+  if (!connection || state.outage) return; // без связи новая попытка уже назначена
   const { id, token, clientId, events } = connection;
   if (events.readyState !== EventSource.OPEN || Date.now() - state.hiddenAt > LONG_HIDDEN) {
     events.close();
@@ -703,6 +822,10 @@ document.addEventListener('visibilitychange', () => {
  */
 async function send(action) {
   if (!state.connection) return false;
+  if (state.outage) {
+    toast(OUTAGES[state.outage][0]);
+    return false;
+  }
   const { id, token } = state.connection;
   try {
     await api('POST', `/api/rooms/${id}/action`, { body: action, token });
@@ -723,7 +846,11 @@ const wake = {
 
 /** Экран нужен, пока открыта комната и игра не закончена. */
 const isScreenNeeded = () =>
-  document.visibilityState === 'visible' && !!state.connection && !!state.view && state.view.phase !== 'gameOver';
+  document.visibilityState === 'visible' &&
+  !!state.connection &&
+  !state.outage &&
+  !!state.view &&
+  state.view.phase !== 'gameOver';
 
 /**
  * Не даёт экрану погаснуть. Скрытая страница блокировку теряет, поэтому функцию
