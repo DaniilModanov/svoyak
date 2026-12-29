@@ -15,6 +15,15 @@ type viewer struct {
 	showman bool
 }
 
+// nonNil заменяет nil пустым срезом. Клиент ждёт массив в каждом поле без
+// omitempty, а nil в JSON — это null, и отрисовка на нём падает.
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
 // View строит персональное представление состояния для клиента:
 // правильный ответ видит только ведущий, чужие ставки и письменные ответы
 // скрыты до проверки.
@@ -40,7 +49,7 @@ func (r *Room) View(c *Client) View {
 		Secret:    r.secretView(),
 		Written:   r.writtenView(),
 		Final:     r.finalView(),
-		Feed:      append([]FeedEntry(nil), r.feed...),
+		Feed:      append([]FeedEntry{}, r.feed...),
 	}
 	if !r.deadline.IsZero() {
 		v.Deadline = r.deadline.UnixMilli()
@@ -118,7 +127,7 @@ func (r *Room) viewerViews() []Person {
 		}
 	}
 	slices.SortFunc(out, func(a, b Person) int { return strings.Compare(a.Name, b.Name) })
-	return out
+	return nonNil(out)
 }
 
 func (r *Room) packView() PackView {
@@ -132,6 +141,7 @@ func (r *Room) packView() PackView {
 	for i := range pkg.Rounds {
 		v.Rounds = append(v.Rounds, pkg.Rounds[i].Name)
 	}
+	v.Rounds = nonNil(v.Rounds)
 	return v
 }
 
@@ -148,8 +158,10 @@ func (r *Room) roundView() *RoundView {
 				tv.Questions = append(tv.Questions, CellView{Price: q.Price, Played: r.played[[2]int{ti, qi}]})
 			}
 		}
+		tv.Questions = nonNil(tv.Questions)
 		v.Themes = append(v.Themes, tv)
 	}
+	v.Themes = nonNil(v.Themes)
 	return v
 }
 
@@ -166,6 +178,7 @@ func (r *Room) questionView(who viewer) *QuestionView {
 	if r.inPhase(PhaseQuestion, PhaseWritten, PhaseWrittenJudge, PhaseAnswer) {
 		v.Content = cq.content
 	}
+	v.Content = nonNil(v.Content)
 	if who.showman || r.inPhase(PhaseWrittenJudge, PhaseAnswer) {
 		v.Right = cq.question.Right
 		v.Comment = cq.question.Info.Comments
@@ -190,6 +203,7 @@ func (r *Room) auctionView() *AuctionView {
 			v.Bids = append(v.Bids, BidView{Seat: i, Amount: max(b, 0), Pass: b == -1})
 		}
 	}
+	v.Bids = nonNil(v.Bids)
 	return v
 }
 
@@ -197,21 +211,21 @@ func (r *Room) secretView() *SecretView {
 	if r.sec == nil || !r.inPhase(PhaseSecretTransfer, PhaseSecretPrice) {
 		return nil
 	}
-	return &SecretView{Candidates: r.sec.candidates, Options: r.sec.options, Recipient: r.sec.recipient}
+	return &SecretView{Candidates: nonNil(r.sec.candidates), Options: r.sec.options, Recipient: r.sec.recipient}
 }
 
 func (r *Room) writtenView() *WrittenView {
 	if r.wr == nil {
 		return nil
 	}
-	return &WrittenView{Final: r.wr.final, Participants: r.wr.participants}
+	return &WrittenView{Final: r.wr.final, Participants: nonNil(r.wr.participants)}
 }
 
 func (r *Room) finalView() *FinalView {
 	if r.fin == nil {
 		return nil
 	}
-	return &FinalView{Participants: r.fin.participants, Turn: r.fin.turn, Theme: r.fin.theme}
+	return &FinalView{Participants: nonNil(r.fin.participants), Turn: r.fin.turn, Theme: r.fin.theme}
 }
 
 func kindLabel(kind string) string {

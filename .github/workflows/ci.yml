@@ -1,6 +1,6 @@
 # Те же проверки, что и локально: `make check` (формат, go mod tidy, go vet,
-# golangci-lint, govulncheck, тесты под -race) и сборка всех пакетов.
-# Версии линтеров закреплены в Makefile.
+# golangci-lint, проверки веб-клиента, govulncheck, тесты под -race) и сборка
+# всех пакетов. Версии линтеров закреплены в Makefile и package-lock.json.
 name: CI
 
 on:
@@ -27,9 +27,13 @@ jobs:
           cache-dependency-path: |
             go.mod
             Makefile
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
       - name: Build
         run: go build ./...
-      - name: Lint (gofumpt, go mod tidy, go vet, golangci-lint)
+      - name: Lint (gofumpt, go mod tidy, go vet, golangci-lint, веб-клиент)
         run: make lint
       - name: Vulnerabilities (govulncheck)
         run: make vuln
