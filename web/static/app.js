@@ -447,9 +447,10 @@ async function renderJoin(id) {
 
 /** @param {string} message */
 function renderGone(message) {
+  const title = message === '' ? 'Комната не найдена' : message;
   app.innerHTML = `
   <div class="card join-card">
-    <h2>${esc(message)}</h2>
+    <h2>${esc(title)}</h2>
     <p class="hint">Возможно, игра закончилась и комната удалена.</p>
     <a class="btn primary" href="#/">На главную</a>
   </div>`;
