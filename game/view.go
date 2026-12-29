@@ -35,7 +35,7 @@ func (r *Room) View(c *Client) View {
 	v := View{
 		ServerNow: time.Now().UnixMilli(),
 		Room:      r.infoLocked(),
-		Me:        MeView{ID: c.ID, Name: c.Name, Role: r.roleOf(c), Seat: who.seat, IsHost: c.ID == r.hostID},
+		Me:        r.meView(who),
 		Phase:     r.phase,
 		HostID:    r.hostID,
 		Showman:   r.showmanView(),
@@ -60,12 +60,21 @@ func (r *Room) View(c *Client) View {
 
 func (r *Room) inPhase(phases ...Phase) bool { return slices.Contains(phases, r.phase) }
 
+func (r *Room) meView(who viewer) MeView {
+	c := who.client
+	v := MeView{ID: c.ID, Name: c.Name, Role: r.roleOf(c), Seat: who.seat, IsHost: c.ID == r.hostID}
+	if l := c.left; l != nil {
+		v.Left = &LeftView{Role: l.role, ByShowman: l.byShowman, Score: l.score}
+	}
+	return v
+}
+
 func (r *Room) showmanView() *Person {
 	c := r.clients[r.showmanID]
 	if c == nil {
 		return nil
 	}
-	return &Person{ID: c.ID, Name: c.Name, Online: c.conns > 0}
+	return &Person{ID: c.ID, Name: c.Name, Online: c.conns > 0, FreesAt: c.freesAt()}
 }
 
 func (r *Room) seatViews(who viewer) []SeatView {
@@ -86,6 +95,7 @@ func (r *Room) seatView(i int, who viewer) SeatView {
 		Name:        s.name,
 		Score:       s.score,
 		Online:      r.online(s.clientID),
+		FreesAt:     r.clients[s.clientID].freesAt(),
 		IsMe:        i == who.seat,
 		Tried:       s.tried,
 		Participant: slices.Contains(r.participants(), i),

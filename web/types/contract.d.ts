@@ -40,7 +40,8 @@ export type ActionType =
   | 'judgeWritten'
   | 'removeTheme'
   | 'stake'
-  | 'setScore';
+  | 'setScore'
+  | 'freeSeat';
 
 export type BidKind =
   | 'pass'
@@ -96,6 +97,8 @@ export interface Action {
   kind?: BidKind;
   text?: string;
   correct?: boolean;
+  name?: string;
+  online?: boolean;
 }
 
 export interface View {
@@ -138,12 +141,20 @@ export interface MeView {
   role: Role;
   seat: number;
   isHost: boolean;
+  left?: LeftView;
+}
+
+export interface LeftView {
+  role: Role;
+  byShowman: boolean;
+  score: number;
 }
 
 export interface Person {
   id: string;
   name: string;
   online: boolean;
+  freesAt?: number;
 }
 
 export interface SeatView {
@@ -152,6 +163,7 @@ export interface SeatView {
   name?: string;
   score: number;
   online: boolean;
+  freesAt?: number;
   isMe: boolean;
   tried: boolean;
   participant: boolean;

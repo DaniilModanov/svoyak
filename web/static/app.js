@@ -4,8 +4,8 @@
 
 /**
  * @import {
- *   Action, CreateReq, ErrorResp, JoinReq, JoinResp, PackInfo, Phase, Role, RoomInfo, RoomResp,
- *   Content, QuestionView, SeatView, ThemeView, View,
+ *   Action, CreateReq, ErrorResp, JoinReq, JoinResp, LeftView, PackInfo, Person, Phase, Role, RoomInfo,
+ *   RoomResp, Content, QuestionView, SeatView, ThemeView, View,
  * } from '../types/contract.d.ts'
  */
 
@@ -541,6 +541,17 @@ function connect(id, token, clientId) {
   });
 }
 
+// Ушедшую страницу браузер может заморозить ради кнопки «Назад» вместе с открытым
+// потоком, и участник ещё долго числился бы в сети. Поток закрываем сами, а если
+// страницу вернули — подключаемся заново.
+addEventListener('pagehide', () => state.connection?.events.close());
+addEventListener('pageshow', (event) => {
+  if (!event.persisted || !state.connection) return;
+  const { id, token } = state.connection;
+  closeRoom();
+  openRoom(id, token);
+});
+
 /** @param {Action} action */
 async function send(action) {
   if (!state.connection) return;
@@ -641,7 +652,7 @@ function renderRoom(view) {
   patch(get('#r-top', HTMLElement), topHtml(view));
   patch(stage, STAGE[view.phase]?.(view) ?? '');
   patch(get('#r-players', HTMLElement), playersHtml(view));
-  patch(get('#r-actions', HTMLElement), ACTIONS[view.phase]?.(view) ?? '');
+  patch(get('#r-actions', HTMLElement), noticeHtml(view) + (ACTIONS[view.phase]?.(view) ?? ''));
   patch(get('#r-side', HTMLElement), sideHtml(view));
   renderFeed(view);
   stage.classList.toggle('armed', view.phase === 'question' && !!view.question?.buttonsOpen);
@@ -808,26 +819,44 @@ function finalThemesHtml(view) {
       </div>`;
 }
 
-/** @param {boolean} isOnline */
-const onlineHtml = (isOnline) => `<div class="hint">${isOnline ? 'в сети' : 'не в сети'}</div>`;
+/**
+ * «не в сети» и когда освободится место; пустая строка, если участник на связи.
+ * @param {SeatView | Person} who
+ */
+function offlineText({ online: isOnline, freesAt }) {
+  if (isOnline) return '';
+  if (!freesAt) return 'не в сети';
+  const time = new Date(freesAt - state.clockOffset).toLocaleTimeString('ru-RU', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `не в сети, место освободится в ${time}`;
+}
+
+/** @param {SeatView | Person} who */
+const onlineHtml = (who) => `<div class="hint">${offlineText(who) || 'в сети'}</div>`;
 
 /** @param {View} view */
 function showmanSeatHtml(view) {
   if (view.showman) {
-    return `<div class="seat taken showman"><div class="role">Ведущий</div><div class="who">${esc(view.showman.name)}</div>${onlineHtml(view.showman.online)}</div>`;
+    return `<div class="seat taken showman"><div class="role">Ведущий</div><div class="who">${esc(view.showman.name)}</div>${onlineHtml(view.showman)}</div>`;
   }
   return `<div class="seat showman"><div class="role">Ведущий</div><div class="who">Свободно</div>
         <button class="btn small" ${act({ type: 'seat', role: 'showman' })}>Стать ведущим</button></div>`;
 }
 
-/** @param {SeatView} seat */
-function playerSeatHtml(seat) {
+/**
+ * @param {SeatView} seat
+ * @param {View} view
+ */
+function playerSeatHtml(seat, view) {
   const role = `<div class="role">Игрок ${seat.index + 1}</div>`;
   if (seat.empty) {
     return `<div class="seat">${role}<div class="who">Свободно</div>
         <button class="btn small" ${act({ type: 'seat', role: 'player', seat: seat.index })}>Сесть сюда</button></div>`;
   }
-  return `<div class="seat taken">${role}<div class="who">${esc(seat.name)}${seat.isMe ? ' (вы)' : ''}</div>${onlineHtml(seat.online)}</div>`;
+  return `<div class="seat taken">${role}<div class="who">${esc(seat.name)}${seat.isMe ? ' (вы)' : ''}</div>${onlineHtml(seat)}
+        ${isShowman(view) ? `<button class="btn small ghost" data-ui="freeSeat" data-seat="${seat.index}">Освободить место</button>` : ''}</div>`;
 }
 
 /** @param {View} view */
@@ -842,7 +871,7 @@ function lobbyHtml(view) {
     </div>
     <div>
       <h2>Места за столом</h2>
-      <div class="seat-grid">${showmanSeatHtml(view)}${view.seats.map((s) => playerSeatHtml(s)).join('')}</div>
+      <div class="seat-grid">${showmanSeatHtml(view)}${view.seats.map((s) => playerSeatHtml(s, view)).join('')}</div>
       <div class="row" style="margin-top:16px">
         <span class="hint">Зрители: ${viewerNames(view)}</span>
         ${view.me.role === 'viewer' ? '' : `<button class="btn small ghost" ${act({ type: 'seat', role: 'viewer' })}>Стать зрителем</button>`}
@@ -972,6 +1001,15 @@ function playerClasses(seat, { phase, chooser, question, auction }) {
     .join(' ');
 }
 
+/**
+ * Кнопки ведущего на карточке игрока.
+ * @param {SeatView} seat
+ */
+const playerToolsHtml = ({ index, name }) => `<div class="tools">
+        <button class="btn small ghost" data-ui="editScore" data-seat="${index}" aria-label="Изменить счёт игрока ${esc(name)}" title="Изменить счёт">±</button>
+        <button class="btn small ghost" data-ui="freeSeat" data-seat="${index}" aria-label="Освободить место игрока ${esc(name)}" title="Освободить место">✕</button>
+      </div>`;
+
 /** @param {View} view */
 function playersHtml(view) {
   if (view.phase === 'lobby') return '';
@@ -981,7 +1019,8 @@ function playersHtml(view) {
       <div class="name">${esc(s.name)}${s.isMe ? ' (вы)' : ''}</div>
       <div class="score ${s.score < 0 ? 'neg' : ''}">${fmt(s.score)}</div>
       <div class="status">${PLAYER_STATUS[view.phase]?.(s, view) ?? ''}</div>
-      ${isShowman(view) ? `<button class="btn small ghost edit" data-ui="editScore" data-seat="${s.index}" aria-label="Изменить счёт игрока ${esc(s.name)}">±</button>` : ''}
+      ${s.online ? '' : `<div class="offline-mark">${offlineText(s)}</div>`}
+      ${isShowman(view) ? playerToolsHtml(s) : ''}
     </div>`,
     )
     .join('');
@@ -999,6 +1038,42 @@ function answerBox(q) {
 
 /** @param {string} html */
 const status = (html) => `<div class="status-line">${html}</div>`;
+
+/**
+ * Почему вернувшийся участник больше не на своём месте.
+ * @param {LeftView} left
+ */
+function leftText({ role, byShowman, score }) {
+  if (role === 'showman') return 'Вас долго не было, и место ведущего освободилось.';
+  const reason = byShowman ? 'Ведущий освободил ваше место.' : 'Вас долго не было, и ваше место освободилось.';
+  return score === 0 ? reason : `${reason} Ваш счёт ${fmt(score)} сохранён: он вернётся, когда вы сядете за стол.`;
+}
+
+/**
+ * Объявление над действиями: участник лишился места или игра осталась без ведущего.
+ * @param {View} view
+ */
+function noticeHtml(view) {
+  const isPlaying = view.phase !== 'lobby' && view.phase !== 'gameOver';
+  const { left } = view.me;
+  const lines = [];
+  if (left) {
+    const empty = view.seats.find((s) => s.empty);
+    let button = '';
+    if (left.role === 'player') {
+      button = empty
+        ? `<button class="btn primary" ${act({ type: 'seat', role: 'player', seat: empty.index })}>Вернуться за стол</button>`
+        : '<span class="hint">Свободных мест сейчас нет</span>';
+    }
+    lines.push(`<div class="notice row">${status(leftText(left))}${button}</div>`);
+  }
+  if (isPlaying && !view.showman) {
+    lines.push(`<div class="notice row">${status('Ведущий вышел. Без него игра дальше не пойдёт')}
+        <button class="btn" ${act({ type: 'seat', role: 'showman' })}>Стать ведущим</button>
+        ${view.me.role === 'player' ? '<span class="hint">Место игрока и счёт вы потеряете</span>' : ''}</div>`);
+  }
+  return lines.join('');
+}
 
 /**
  * Что показывает панель действий в каждой фазе.
@@ -1199,7 +1274,7 @@ function finalStakeActions(view) {
 /** @param {View} view */
 function showmanNameHtml({ showman }) {
   if (!showman) return '<span class="hint">не назначен</span>';
-  return esc(showman.name) + (showman.online ? '' : ' <span class="hint">· не в сети</span>');
+  return esc(showman.name) + (showman.online ? '' : ` <span class="hint">· ${offlineText(showman)}</span>`);
 }
 
 /** @param {View} view */
@@ -1316,6 +1391,17 @@ function editScore(data) {
   send({ type: 'setScore', seat, amount: Math.round(amount) });
 }
 
+/** @param {DOMStringMap} data */
+function releaseSeat(data) {
+  const seat = Number(data['seat']);
+  const player = need(need(state.view).seats[seat]);
+  const { name = '', online } = player;
+  const effect = 'Игрок станет зрителем и сможет снова сесть на свободное место с тем же счётом.';
+  const who = online ? `Игрок ${name} в сети.` : `Игрок ${name} ${offlineText(player)}.`;
+  // Пока открыт вопрос, игрок мог вернуться: сервер сверит, кого и каким видел ведущий.
+  if (confirm(`${who} Освободить место сейчас?\n\n${effect}`)) send({ type: 'freeSeat', seat, name, online });
+}
+
 /**
  * Кнопки интерфейса (data-ui): действия, которые не уходят на сервер напрямую.
  * @type {Record<string, (data: DOMStringMap) => void>}
@@ -1328,6 +1414,7 @@ const UI_ACTIONS = {
     location.hash = '#/';
   },
   editScore,
+  freeSeat: releaseSeat,
 };
 
 /** @param {HTMLFormElement} form */

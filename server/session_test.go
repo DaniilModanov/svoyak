@@ -114,11 +114,11 @@ func TestTwoPlayersInOneBrowser(t *testing.T) {
 	t.Parallel()
 	_, ts := newTestServer(t, Options{})
 	room := createRoom(t, ts.URL)
-	annaLink, annaCookie := streamAccess(t, ts.URL, joinRoom(t, ts.URL, room.RoomID, "Анна"))
+	annaLink, annaCookie := streamAccess(t, ts.URL, joinRoom(t, ts.URL, room.RoomID, annaName))
 	borisLink, borisCookie := streamAccess(t, ts.URL, joinRoom(t, ts.URL, room.RoomID, "Борис"))
 
 	for range 2 { // the second time is a reconnect: same URL, same cookies
-		for link, name := range map[string]string{annaLink: "Анна", borisLink: "Борис"} {
+		for link, name := range map[string]string{annaLink: annaName, borisLink: "Борис"} {
 			code, view := getStream(t, link, nil, annaCookie, borisCookie)
 			if code != http.StatusOK || view.Me.Name != name {
 				t.Errorf("%s: status %d, connected as %q", name, code, view.Me.Name)

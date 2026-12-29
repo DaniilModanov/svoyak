@@ -30,6 +30,7 @@ func contractTypes() []reflect.Type {
 		reflect.TypeFor[game.View](),
 		reflect.TypeFor[game.RoomInfo](),
 		reflect.TypeFor[game.MeView](),
+		reflect.TypeFor[game.LeftView](),
 		reflect.TypeFor[game.Person](),
 		reflect.TypeFor[game.SeatView](),
 		reflect.TypeFor[game.PackView](),

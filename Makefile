@@ -11,9 +11,10 @@ GOVULNCHECK_VERSION := v1.11.0
 GOLANGCI_LINT := $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 GOVULNCHECK := $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 
-# Минимальное покрытие тестами, %: уровень на момент SAN-9, поэтому любое снижение
-# роняет `make test`. Покрытие выросло — подними порог; ниже 80 для game и siq нельзя.
-COVERAGE_MIN := total=80.00 svoyak/game=81.10 svoyak/siq=89.20
+# Минимальное покрытие тестами, %: уровень на момент SAN-22, поэтому снижение роняет
+# `make test`. У game запас в полпроцента: в её тестах есть случайные игры.
+# Покрытие выросло — подними порог; ниже 80 для game и siq нельзя.
+COVERAGE_MIN := total=85.00 svoyak/game=90.50 svoyak/siq=89.20
 
 # Системы, под которые проект обязан собираться.
 BUILD_OS := linux darwin windows

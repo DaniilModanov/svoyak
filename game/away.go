@@ -1,0 +1,148 @@
+package game
+
+import (
+	"slices"
+	"time"
+)
+
+// This file decides when an absent participant loses their place. What that
+// does to the game in progress is in flow.go (vacate).
+
+// away is set while a participant has no connection open.
+type away struct {
+	timer *time.Timer
+	until time.Time // when the place is freed
+	// overdue: the time is up. The place is freed at once, or as soon as
+	// seatHeld allows it.
+	overdue bool
+}
+
+// left is what a participant who lost their place gets back on return.
+type left struct {
+	role      Role
+	byShowman bool // freed by hand, not by the timeout
+	score     int
+	tried     *current // the question they have already answered, if any
+}
+
+// setAway starts the countdown for a participant with no open connections.
+func (r *Room) setAway(c *Client) {
+	a := &away{until: time.Now().Add(r.cfg.OfflineTimeout)}
+	c.away = a
+	// c.away changes on return, so a timer that has fired but was waiting for
+	// the lock while the participant came back does nothing.
+	a.timer = time.AfterFunc(r.cfg.OfflineTimeout, r.timerFunc(
+		func() bool { return c.away == a },
+		func() { a.overdue = true },
+	))
+}
+
+func (c *Client) setBack() {
+	if c.away != nil {
+		c.away.timer.Stop()
+		c.away = nil
+	}
+}
+
+func (c *Client) overdue() bool { return c != nil && c.away != nil && c.away.overdue }
+
+// freesAt is when the participant's place is freed, unix ms. 0 — they are
+// online, or the place is held for them past the timeout.
+func (c *Client) freesAt() int64 {
+	if c.away == nil || c.away.overdue {
+		return 0
+	}
+	return c.away.until.UnixMilli()
+}
+
+// freeOverdue frees the places of everyone who has been away for too long.
+// It runs after everything that changes the state: a place held in one phase
+// may be freed in the next.
+func (r *Room) freeOverdue() {
+	if c := r.clients[r.showmanID]; c.overdue() {
+		r.showmanID = ""
+		c.left = &left{role: RoleShowman}
+		r.systemf("%s не возвращается — место ведущего свободно", c.Name)
+	}
+	for i := range r.seats {
+		if r.clients[r.seats[i].clientID].overdue() && !r.seatHeld(i) {
+			r.systemf("%s не возвращается — место свободно", r.seatName(i))
+			r.freeSeat(i)
+		}
+	}
+	r.replaceHost()
+}
+
+// seatHeld reports that the game is not waiting for this player, and freeing
+// the seat now would only take away what they have already played for: an
+// answer that is to be judged, or a line in the results.
+func (r *Room) seatHeld(i int) bool {
+	switch r.phase {
+	case PhaseWritten:
+		return r.isWrittenParticipant(i) && r.seats[i].answerSet
+	case PhaseWrittenJudge:
+		return r.isWrittenParticipant(i)
+	case PhaseAnswer:
+		return r.fin != nil
+	case PhaseGameOver:
+		return true
+	case PhaseLobby, PhaseRoundIntro, PhaseChoose, PhaseSecretTransfer, PhaseSecretPrice, PhaseAuction,
+		PhaseQuestion, PhaseFinalRemove, PhaseFinalStake:
+	}
+	return false
+}
+
+// freeSeat takes the seat from its player, who stays in the room as a viewer.
+func (r *Room) freeSeat(i int) *left {
+	s := r.seats[i]
+	l := &left{role: RolePlayer, score: s.score}
+	if s.tried {
+		l.tried = r.cur
+	}
+	r.clients[s.clientID].left = l
+	r.vacate(i)
+	return l
+}
+
+// takeSeat puts a participant in a free seat. A player who lost their seat
+// during this game gets the score back.
+func (r *Room) takeSeat(c *Client, i int) {
+	s := seat{clientID: c.ID, name: c.Name}
+	if l := c.left; l != nil && l.role == RolePlayer {
+		s.score = l.score
+		s.tried = l.tried != nil && l.tried == r.cur
+	}
+	c.left = nil
+	r.seats[i] = s
+	if r.phase != PhaseLobby {
+		r.ensureChooser() // everyone had left, and there was nobody to choose
+	}
+}
+
+// resetScores starts the count anew, also for those who may yet return.
+func (r *Room) resetScores() {
+	for i := range r.seats {
+		r.seats[i].score = 0
+	}
+	for _, c := range r.clients {
+		if c.left != nil {
+			c.left.score = 0
+		}
+	}
+}
+
+// replaceHost passes the creator's rights (starting a new game) on, if the
+// creator has been away for too long: to the showman or else to a player.
+func (r *Room) replaceHost() {
+	if !r.clients[r.hostID].overdue() {
+		return
+	}
+	ids := []string{r.showmanID}
+	for _, s := range r.seats {
+		ids = append(ids, s.clientID)
+	}
+	if i := slices.IndexFunc(ids, r.online); i >= 0 {
+		r.hostID = ids[i]
+		r.systemf("Новую игру теперь может начать %s", r.clients[r.hostID].Name)
+	}
+}
