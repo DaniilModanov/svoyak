@@ -277,8 +277,10 @@ test('ушедшая страница закрывает поток, а возв
   assert.equal(stream.readyState, FakeEventSource.CLOSED);
 
   storage.set('svoyak:room:r1', 'token-of-boris');
+  elements['#app'].innerHTML = 'экран с введённым текстом';
   listeners.pageshow({ persisted: true });
   await settle();
+  assert.equal(elements['#app'].innerHTML, 'экран с введённым текстом');
   assert.equal(server.requests.at(-1).headers.Authorization, `Bearer ${TOKEN}`);
   assert.equal(FakeEventSource.opened.length, 2);
 });
@@ -1227,9 +1229,6 @@ test('первый запрос принят, а повтор потерялся
   await finish(1, 'lost');
   assert.deepEqual(toasts(), []);
   assert.match(actionsHtml(), SAY_LOCKED);
-  // Сервер упал и забыл ответ: состояние без него снова открывает поле.
-  push({ ...questionView({ answerer: 0, buttonsOpen: false }), timerId: 4 });
-  assert.doesNotMatch(actionsHtml(), /readonly/);
 });
 
 test('оба запроса потерялись — ошибка одна, и поле открыто', async (t) => {
@@ -1249,6 +1248,172 @@ test('повтор потерялся раньше, чем пришло, что 
   assert.match(actionsHtml(), SAY_LOCKED);
   pushAccepted('Каир');
   assert.match(actionsHtml(), /value="Каир" readonly/);
+});
+
+/* ---------- отправка ответа: все сочетания ---------- */
+
+/** Ход Ани: она ещё может отправить ответ. */
+const turnView = ({ timerId = 4, ...question } = {}) => ({
+  ...questionView({ answerer: 0, buttonsOpen: false, ...question }),
+  timerId,
+});
+/** Тот же ход: ответ уже на сервере или ещё нет. */
+const sameTurn = (isTaken) => (isTaken ? turnView({ timerId: 0, spoken: 'Каир' }) : turnView());
+
+/** Что могло случиться в игре, пока запрос был в пути. isTaken — сервер принял ответ. */
+const EVENTS = {
+  'тот же ход': { view: sameTurn },
+  'новый ход в том же вопросе': { view: () => turnView({ timerId: 9 }) },
+  'новый вопрос': { view: () => turnView({ timerId: 9, theme: 'Реки' }) },
+  пауза: { view: (isTaken) => paused(sameTurn(isTaken), { timerId: isTaken ? 0 : 4 }) },
+  переподключение: { view: sameTurn, isReconnect: true },
+  'решение ведущего': { view: () => ({ ...questionView(), timerId: 9 }) },
+};
+
+/** Чем закончился запрос и принял ли сервер ответ. */
+const OUTCOMES = [
+  ['в пути', false],
+  ['в пути', true],
+  ['принят', true],
+  ['отклонён', false],
+  ['не дошёл', false],
+  ['не дошёл', true],
+  ['завис', false],
+  ['завис', true],
+];
+
+/** Аня отправила «Каир». Часы и запросы действий — в руках теста. */
+async function startSaying(t) {
+  const { fetch } = globalThis;
+  const { setImmediate: soon } = globalThis;
+  await typeAnswer(t, 'Каир');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', (url, options) =>
+    options.method === 'GET'
+      ? fetch(url, options)
+      : new Promise((resolve, reject) => void calls.push({ resolve, reject, body: JSON.parse(options.body) })),
+  );
+  const pass = async (ms = 0) => {
+    t.mock.timers.tick(ms);
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => void soon(resolve));
+  };
+  const before = elements['#toasts'].children.length;
+  pressSubmit('say');
+  return { calls, pass, toasts: () => elements['#toasts'].children.slice(before).map((toast) => toast.textContent) };
+}
+
+/** Присылает состояние; поле на странице есть, только пока оно есть в разметке. */
+function deliver(view) {
+  push(view);
+  if (!actionsHtml().includes('id="sayText"')) delete elements['#sayText'];
+}
+
+async function happen({ view, isReconnect }, isTaken, pass) {
+  if (isReconnect) {
+    const stream = FakeEventSource.opened.at(-1);
+    stream.readyState = FakeEventSource.CLOSED;
+    stream.dispatchEvent(new Event('error'));
+    await pass();
+    assert.notEqual(FakeEventSource.opened.at(-1), stream);
+  }
+  deliver(view(isTaken));
+}
+
+const ENDINGS = {
+  принят: ({ resolve }) => resolve(Response.json({ ok: true })),
+  отклонён: ({ resolve }) => resolve(Response.json({ error: 'Отказ' }, { status: 409 })),
+  'не дошёл': ({ reject }) => reject(new TypeError('Failed to fetch')),
+};
+
+async function conclude(outcome, call, pass) {
+  ENDINGS[outcome]?.(call);
+  await pass(outcome === 'завис' ? 4000 : 0);
+}
+
+/** В этом состоянии Аня может ответить, и поле открыто: следующий ответ уходит с номером своего хода. */
+async function checkCanSay(view, calls, pass) {
+  const input = elements['#sayText'];
+  assert.match(actionsHtml(), /<form/);
+  assert.doesNotMatch(actionsHtml(), /readonly|Отправляем/);
+  assert.equal(input.value, view.timerId === 4 ? 'Каир' : '', 'текст этого хода цел, а прошлого — убран');
+  if (view.paused) return;
+  input.value = 'Ещё раз';
+  const sentBefore = calls.length;
+  pressSubmit('say');
+  assert.deepEqual(
+    calls.slice(sentBefore).map(({ body }) => body),
+    [{ type: 'say', text: 'Ещё раз', timer: view.timerId }],
+  );
+  assert.match(actionsHtml(), SAY_LOCKED);
+  await pass();
+}
+
+const isMyTurn = ({ question }) => question.answerer === 0 && !question.spoken;
+
+for (const [outcome, isTaken] of OUTCOMES) {
+  for (const [name, event] of Object.entries(EVENTS)) {
+    for (const order of ['до', 'после', 'никогда']) {
+      const title = `запрос ${outcome}${isTaken ? ', ответ на сервере' : ''}; ${name}; состояние ${order}`;
+      test(`отправка ответа: ${title}`, async (t) => {
+        const { calls, pass, toasts } = await startSaying(t);
+        const streams = FakeEventSource.opened.length;
+        assert.match(actionsHtml(), SAY_LOCKED);
+        let last = turnView();
+        const arrive = async () => {
+          await happen(event, isTaken, pass);
+          last = event.view(isTaken);
+        };
+
+        if (order === 'до') await arrive();
+        const isStillMyAnswer = last.timerId === 4; // ход не сменился и ответа в состоянии нет
+        await conclude(outcome, calls[0], pass);
+        if (order === 'после') await arrive();
+        if (order === 'никогда' && outcome === 'принят') {
+          await pass(3999);
+          assert.match(actionsHtml(), SAY_LOCKED, 'ответ принят: поле не отпирают, а спрашивают сервер');
+          await pass(1);
+          assert.equal(FakeEventSource.opened.length, streams + 1);
+          await arrive();
+        }
+        // Опоздавшая неудача «вечного» запроса: до срока ожидания, а у зависшего — после.
+        if (outcome === 'в пути' || outcome === 'завис') calls[0].reject(new TypeError('Failed to fetch'));
+        await pass();
+        await pass(4000);
+
+        const isOwnError = outcome !== 'принят' && isStillMyAnswer;
+        const isOverBeforeError = outcome === 'в пути' && last.timerId !== 4;
+        assert.equal(toasts().length, isOwnError && !isOverBeforeError ? 1 : 0, toasts().join('; '));
+        if (isMyTurn(last)) await checkCanSay(last, calls, pass);
+        else assert.doesNotMatch(actionsHtml(), /<form/);
+      });
+    }
+  }
+}
+
+test('принятый ответ не показан: поток открывают снова, всё реже, а забытый сервером ответ можно повторить', async (t) => {
+  const { calls, pass, toasts } = await startSaying(t);
+  calls[0].resolve(Response.json({ ok: true }));
+  await pass();
+  deliver(turnView()); // это состояние сервер отправил ещё до ответа
+  assert.match(actionsHtml(), SAY_LOCKED);
+
+  const opened = FakeEventSource.opened.length;
+  for (const [index, pause] of [4000, 8000, 16_000, 30_000, 30_000].entries()) {
+    await pass(pause - 1);
+    assert.equal(FakeEventSource.opened.length, opened + index);
+    await pass(1);
+    assert.equal(FakeEventSource.opened.length, opened + index + 1);
+    assert.equal(FakeEventSource.opened.at(-2).readyState, FakeEventSource.CLOSED);
+  }
+  assert.deepEqual(toasts(), []);
+
+  deliver(turnView()); // новый поток говорит: ответа нет
+  assert.match(toasts()[0], /Отправьте его ещё раз/);
+  await checkCanSay(turnView(), calls, pass);
+  deliver(sameTurn(true));
+  await pass(60_000);
+  assert.equal(FakeEventSource.opened.length, opened + 5);
 });
 
 /** Ответ Ани отправлен и ждёт ведущего. */

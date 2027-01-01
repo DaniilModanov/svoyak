@@ -118,8 +118,13 @@ const store = {
 };
 
 /** Изменяемое состояние клиента. */
-/** Такого timerId не бывает. */
-const NO_TIMER = -1;
+/**
+ * Отправка ответа в один ход: ход — это timerId, пока отвечать нам. Запись живёт, пока состояние с сервера
+ * показывает этот же ход; сменился ход или виден принятый ответ — её нет, и запоздавшим запросам менять нечего.
+ * open — можно отправить (снова), pending — последняя попытка в пути, accepted — сервер ответ принял,
+ * но в состоянии его ещё нет, checking — то же, и поток открыт заново: первое же состояние из него решит.
+ * @typedef {{ timer: number, attempts: number, status: 'open' | 'pending' | 'accepted' | 'checking' }} Answer
+ */
 
 const state = {
   /** @type {ReturnType<typeof setInterval> | undefined} */
@@ -140,12 +145,8 @@ const state = {
   hiddenAt: 0,
   /** Игрок нажал «Ответить» и ещё не знает, успел ли. */
   hasBuzzed: false,
-  /** Последняя попытка отправить ответ ещё в пути: поле и кнопка заперты. */
-  isSaying: false,
-  /** Номер последней попытки; прежние на экран уже не влияют. */
-  sayAttempt: 0,
-  /** timerId, ответ для которого сервер принял, но в состоянии его ещё не видно. */
-  saidTimer: NO_TIMER,
+  /** Отправка ответа в этот ход; нет записи — ещё не отправляли. @type {Answer | undefined} */
+  answer: undefined,
   /** Браузер уже разрешил звук: на странице был жест. */
   isSoundOn: false,
   /** Когда игру последний раз поставили на паузу или продолжили. */
@@ -789,7 +790,7 @@ function closeRoom() {
   state.connection = undefined;
   state.view = undefined;
   state.hasBuzzed = false;
-  forgetAnswer();
+  state.answer = undefined;
   state.pauseChangedAt = 0;
   heldMedia.clear();
   for (const element of Object.values(mediaPlayers)) unload(element);
@@ -845,6 +846,7 @@ function listen(id, token, clientId) {
   // Токен потоку передаёт cookie, которую поставил ответ на запрос комнаты. У каждого
   // участника она своя, поэтому вкладка и после обрыва связи вернётся за своего игрока.
   state.connection?.events.close();
+  if (state.answer?.status === 'accepted') state.answer.status = 'checking';
   const events = new EventSource(`/api/rooms/${id}/events?client=${encodeURIComponent(clientId)}`);
   state.connection = { id, token, clientId, events };
   let breaks = 0;
@@ -893,12 +895,11 @@ function listen(id, token, clientId) {
 
 // Ушедшую страницу браузер может заморозить ради кнопки «Назад» вместе с открытым
 // потоком, и участник ещё долго числился бы в сети. Поток закрываем сами, а если
-// страницу вернули — подключаемся заново.
+// страницу вернули — подключаемся заново. Экран при этом остаётся: в поле может быть начатый ответ.
 addEventListener('pagehide', () => state.connection?.events.close());
 addEventListener('pageshow', (event) => {
   if (!event.persisted || !state.connection) return;
   const { id, token } = state.connection;
-  closeRoom();
   openRoom(id, token);
 });
 
@@ -1980,7 +1981,7 @@ function answererText(view) {
 function sayHtml(view) {
   const { spoken } = need(view.question);
   if (!spoken) {
-    const isShut = isAnswerLocked(view);
+    const isShut = isAnswerLocked();
     return `${status('Ваш ответ! Скажите его вслух или напишите — ведущий проверит')}
           <form class="inline-form" data-form="say">
             <label class="sr-only" for="sayText">Ваш ответ</label>
@@ -2390,78 +2391,102 @@ function sendChat() {
 const inputText = (selector) => get(selector, HTMLInputElement).value.trim();
 
 /**
- * Сколько ждать сервер, прежде чем отпереть поле, мс. По плохой связи запрос может висеть
- * минутами, а время на ответ идёт. Дошли оба — сервер возьмёт первый.
+ * Сколько ждать ответа на запрос, прежде чем отпереть поле, или состояния с принятым ответом, прежде
+ * чем спросить его снова, мс. По плохой связи запрос может висеть минутами, а время на ответ идёт.
+ * Дошли обе попытки — сервер возьмёт первую.
  */
 const SAY_WAIT = 4000;
 
-/**
- * Ответ в пути или уже у сервера, хотя состояние с ним ещё не пришло.
- * @param {View} view
- */
-const isAnswerLocked = (view) => state.isSaying || state.saidTimer === view.timerId;
+/** Поле заперто: ответ в пути или уже принят. */
+const isAnswerLocked = () => !!state.answer && state.answer.status !== 'open';
 
-/** Что бы ни стало с отправленными запросами, на экран это больше не влияет. */
-function forgetAnswer() {
-  state.sayAttempt += 1;
-  state.isSaying = false;
-  state.saidTimer = NO_TIMER;
+/**
+ * Ход, в который пользователь может отправить ответ.
+ * @param {View | undefined} view
+ */
+function answerTurn(view) {
+  const q = view?.question;
+  return q && !q.spoken && q.answerer >= 0 && q.answerer === view.me.seat ? view.timerId : undefined;
 }
 
 /**
- * Состояние с сервера главнее ответов на запросы: в нём виден принятый ответ.
+ * Сверяет отправку ответа с новым состоянием; state.view ещё прежнее.
  * @param {View} view
  */
-function noticeAnswer({ question, me }) {
-  state.saidTimer = NO_TIMER;
-  if (question?.spoken && question.answerer === me.seat) forgetAnswer();
+function noticeAnswer(view) {
+  const turn = answerTurn(view);
+  const before = answerTurn(state.view);
+  // Один ход сменился другим без промежуточного состояния: начатое относилось к прежнему вопросу.
+  const input = find('#sayText', HTMLInputElement);
+  if (input && turn !== undefined && before !== undefined && turn !== before) input.value = '';
+  const { answer } = state;
+  if (!answer) return;
+  if (answer.timer !== turn) {
+    state.answer = undefined;
+  } else if (answer.status === 'checking') {
+    answer.status = 'open'; // сервер упал сразу после приёма и ответа не помнит
+    toast('Ответ не сохранился на сервере. Отправьте его ещё раз');
+  }
 }
 
-/** @param {boolean} isSaying */
-function setSaying(isSaying) {
-  state.isSaying = isSaying;
+/**
+ * @param {Answer} answer
+ * @param {Answer['status']} next
+ */
+function setAnswer(answer, next) {
+  answer.status = next;
   if (state.view) renderActions(state.view);
 }
 
 /**
+ * Ждёт состояние с принятым ответом. Не пришло — открывает поток заново, всё реже, пока оно не придёт.
+ * @param {Answer} answer
+ * @param {number} [pause]
+ */
+function awaitAnswer(answer, pause = SAY_WAIT) {
+  setTimeout(() => {
+    if (state.answer !== answer || answer.status === 'open' || !state.connection) return;
+    const { id, token, clientId } = state.connection;
+    if (!state.outage) listen(id, token, clientId); // без связи новая попытка уже назначена
+    awaitAnswer(answer, Math.min(pause * 2, RETRY_MAX));
+  }, pause);
+}
+
+/**
  * Отправляет устный ответ. Не дошёл — текст остаётся в поле, и его можно отправить снова.
- * Прежний запрос при этом может быть ещё жив: экран меняет только последняя попытка,
- * а от прежней важно одно — что сервер ответ принял.
+ * Прежний запрос при этом может быть ещё жив: его неудача уже не важна, а то, что он принят, — важно.
  */
 async function sayAnswer() {
-  if (!state.connection || !state.view || isAnswerLocked(state.view)) return;
+  const timer = answerTurn(state.view);
+  if (timer === undefined || !state.connection || isAnswerLocked()) return;
   const text = inputText('#sayText');
   if (!text) {
     toast('Напишите ответ');
     return;
   }
-  const { visit } = state;
-  const { timerId: timer } = state.view;
-  state.sayAttempt += 1;
-  const attempt = state.sayAttempt;
-  /** @param {string} [problem] */
-  const finish = (problem) => {
-    if (attempt !== state.sayAttempt) return;
-    if (problem && state.saidTimer !== timer) toast(problem);
-    setSaying(false);
+  const answer = (state.answer ??= { timer, attempts: 0, status: 'open' });
+  const attempt = ++answer.attempts;
+  /** @param {string} problem */
+  const fail = (problem) => {
+    if (state.answer !== answer || attempt !== answer.attempts || answer.status !== 'pending') return;
+    toast(problem);
+    setAnswer(answer, 'open');
   };
-  setSaying(true);
-  const unlock = setTimeout(() => {
-    const isOpen = !!find('#sayText', HTMLInputElement); // время могло и выйти
-    finish(isOpen ? 'Сервер не отвечает. Попробуйте отправить ещё раз' : undefined);
-  }, SAY_WAIT);
-  let problem;
+  setAnswer(answer, 'pending');
+  const unlock = setTimeout(() => fail('Сервер не отвечает. Попробуйте отправить ещё раз'), SAY_WAIT);
   try {
     await perform({ type: 'say', text, timer });
   } catch (error) {
-    if (!(error instanceof AnswerSentError)) problem = errorText(error);
+    if (!(error instanceof AnswerSentError)) {
+      fail(errorText(error));
+      return;
+    }
+  } finally {
+    clearTimeout(unlock);
   }
-  clearTimeout(unlock);
-  if (!problem && visit === state.visit) {
-    state.saidTimer = timer;
-    if (state.view) renderActions(state.view);
-  }
-  finish(problem);
+  if (state.answer !== answer || answer.status === 'accepted' || answer.status === 'checking') return;
+  setAnswer(answer, 'accepted');
+  awaitAnswer(answer);
 }
 
 /**
