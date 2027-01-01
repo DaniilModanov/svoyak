@@ -12,13 +12,16 @@ const STATIC = path.join(import.meta.dirname, '../static');
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' };
 
 /** Путь к Chrome: CHROME_PATH или обычные места; undefined — браузера нет. */
-export const chromePath = [
-  process.env.CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-  String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
-].find((file) => file && existsSync(file));
+export const chromePath =
+  process.env.CHROME_PATH ||
+  [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+  ].find((file) => existsSync(file));
+
+const HINT = 'Путь к Chrome можно задать в CHROME_PATH';
 
 const picture = (width, height) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
@@ -87,17 +90,21 @@ function devtoolsUrl(chrome) {
       const url = /ws:\/\/\S+/.exec(log)?.[0];
       if (url) resolve(url);
     });
-    chrome.on('error', reject);
-    chrome.on('exit', (code) => reject(new Error(`Chrome закрылся (${code}): ${log}`)));
+    chrome.on('error', (cause) => {
+      reject(new Error(`Chrome не запустился: ${cause.message}. ${HINT}`, { cause }));
+    });
+    chrome.on('exit', (code, signal) => {
+      reject(new Error(`Chrome закрылся при запуске (${code ?? signal}). ${HINT}\n${log}`));
+    });
   });
 }
 
 /** Подключается к Chrome и возвращает сокет и функцию, которая шлёт команды первой вкладке. */
-async function connect(url) {
-  const socket = new WebSocket(url);
+async function connect(chrome) {
+  const socket = new WebSocket(await devtoolsUrl(chrome));
   await new Promise((resolve, reject) => {
     socket.addEventListener('open', resolve);
-    socket.addEventListener('error', reject);
+    socket.addEventListener('error', () => reject(new Error('Chrome не принял подключение')));
   });
   const waiting = new Map();
   let lastId = 0;
@@ -109,8 +116,17 @@ async function connect(url) {
     if (error) reject(new Error(error.message));
     else resolve(result);
   });
+  // Chrome закрылся — ответов больше не будет.
+  socket.addEventListener('close', () => {
+    for (const { reject } of waiting.values()) reject(new Error('Chrome закрылся'));
+    waiting.clear();
+  });
   const send = (method, values, sessionId) =>
     new Promise((resolve, reject) => {
+      if (socket.readyState !== WebSocket.OPEN) {
+        reject(new Error('Chrome закрылся'));
+        return;
+      }
       lastId += 1;
       waiting.set(lastId, { resolve, reject });
       socket.send(JSON.stringify({ id: lastId, sessionId, method, params: values }));
@@ -118,14 +134,48 @@ async function connect(url) {
   const { targetInfos } = await send('Target.getTargets');
   const { targetId } = targetInfos.find(({ type }) => type === 'page');
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-  return { socket, call: (method, values) => send(method, values, sessionId) };
+  const call = (method, values) => send(method, values, sessionId);
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  return { socket, call };
 }
 
-/** Открывает вкладку. */
-export async function openPage() {
+/** Завершает Chrome, даже если он уже закрылся, не запустился или не слушается, и удаляет его папку. */
+async function stop(chrome, profile) {
+  if (chrome.pid !== undefined && chrome.exitCode === null && chrome.signalCode === null) {
+    const exited = new Promise((resolve) => {
+      chrome.on('exit', resolve);
+    });
+    chrome.kill();
+    const force = setTimeout(() => chrome.kill('SIGKILL'), 3000);
+    await exited;
+    clearTimeout(force);
+  }
+  // Без этого труба к вспомогательным процессам Chrome не даёт Node закончить работу.
+  chrome.stderr?.destroy();
+  await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+}
+
+/** Ждёт готовности не дольше timeout мс. */
+async function within(timeout, ready) {
+  let timer;
+  const late = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Chrome не ответил за ${timeout} мс. ${HINT}`)), timeout);
+  });
+  try {
+    return await Promise.race([ready, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Запускает Chrome и подключается к нему. Не вышло — не оставляет ни процесса, ни папки. */
+async function launch(executable, timeout) {
+  if (!executable || !existsSync(executable)) {
+    throw new Error(`Chrome не найден${executable ? `: ${executable}` : ''}. ${HINT}`);
+  }
   const profile = await mkdtemp(path.join(tmpdir(), 'svoyak-chrome-'));
   const chrome = spawn(
-    chromePath,
+    executable,
     [
       '--headless=new',
       '--remote-debugging-port=0',
@@ -138,11 +188,29 @@ export async function openPage() {
     ],
     { stdio: ['ignore', 'ignore', 'pipe'] },
   );
-  const { socket, call } = await connect(await devtoolsUrl(chrome));
-  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  try {
+    const { socket, call } = await within(timeout, connect(chrome));
+    return {
+      pid: chrome.pid,
+      call,
+      async close() {
+        socket.close();
+        await stop(chrome, profile);
+      },
+    };
+  } catch (error) {
+    await stop(chrome, profile);
+    throw error;
+  }
+}
 
+/** Открывает вкладку. */
+export async function openPage({ executable = chromePath, timeout = 20_000 } = {}) {
+  const { pid, call, close } = await launch(executable, timeout);
   return {
+    pid,
     call,
+    close,
     /** Выполняет функцию на странице и возвращает её результат. */
     async run(task, ...values) {
       const { result, exceptionDetails } = await call('Runtime.evaluate', {
@@ -156,17 +224,6 @@ export async function openPage() {
     async resize({ width, height, isPhone = false }) {
       await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: isPhone });
       await call('Emulation.setTouchEmulationEnabled', { enabled: isPhone });
-    },
-    async close() {
-      const exited = new Promise((resolve) => {
-        chrome.on('exit', resolve);
-      });
-      chrome.kill();
-      await exited;
-      // Без этого сокет и труба к вспомогательным процессам Chrome не дают Node закончить работу.
-      socket.close();
-      chrome.stderr.destroy();
-      await rm(profile, { recursive: true, force: true, maxRetries: 5 });
     },
   };
 }
