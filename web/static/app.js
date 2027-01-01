@@ -813,7 +813,7 @@ function connect(id, token, clientId) {
       <div class="stage" id="r-stage"><div class="center"><p class="stage-sub">Подключение…</p></div></div>
     </main>
     <section class="players" id="r-players" aria-label="Игроки"></section>
-    <section class="actions" aria-label="Ваши действия">
+    <section class="actions" id="r-panel" aria-label="Ваши действия">
       <div class="remote" aria-hidden="true">
         <div class="remote-line"><div id="r-me"></div><div class="remote-left" id="r-left"></div></div>
         <div class="timer"><div></div></div>
@@ -832,6 +832,8 @@ function connect(id, token, clientId) {
       </form>
     </aside>
   </div>`;
+  frameSize.disconnect();
+  for (const selector of FRAME.keys()) frameSize.observe(get(selector, HTMLElement));
 
   listen(id, token, clientId);
 }
@@ -1010,6 +1012,23 @@ function liftAboveKeyboard() {
 visualViewport?.addEventListener('resize', liftAboveKeyboard);
 visualViewport?.addEventListener('scroll', liftAboveKeyboard);
 
+/** Что занимает экран телефона кроме окна вопроса: шапка и панель действий. */
+const FRAME = new Map([
+  ['#r-top', '--top'],
+  ['#r-panel', '--panel'],
+]);
+
+/**
+ * На узком экране страница листается, и сама сетка не знает, сколько места осталось окну
+ * вопроса над прилипшей панелью. Сообщаем CSS высоту того, что его занимает.
+ */
+const frameSize = new ResizeObserver(() => {
+  for (const [selector, name] of FRAME) {
+    const element = find(selector, HTMLElement);
+    if (element) document.documentElement.style.setProperty(name, `${element.offsetHeight}px`);
+  }
+});
+
 /** @param {number | number[]} pattern */
 function vibrate(pattern) {
   // В Safari вибрации нет, хотя типы DOM обещают её всегда.
@@ -1150,7 +1169,7 @@ const rendered = new WeakMap();
 
 /**
  * Заменяет разметку области, только если она изменилась, сохраняя введённые
- * значения и фокус. Так медиа в вопросе не перезапускается.
+ * значения, фокус и место, до которого дочитали. Так медиа в вопросе не перезапускается.
  * @param {HTMLElement} element
  * @param {string} html
  */
@@ -1163,8 +1182,13 @@ function patch(element, html) {
     if (input instanceof HTMLInputElement && input.value !== input.defaultValue) kept.set(input.id, input.value);
   }
   const activeId = element.contains(document.activeElement) ? document.activeElement?.id : '';
+  const scrolled = [...element.querySelectorAll('[data-scroll]')].map(({ id, scrollTop }) => ({ id, scrollTop }));
   element.innerHTML = html;
   rendered.set(element, html);
+  for (const { id, scrollTop } of scrolled) {
+    const area = find('#' + CSS.escape(id), HTMLElement, element);
+    if (area) area.scrollTop = scrollTop;
+  }
   for (const [id, value] of kept) {
     const input = find('#' + CSS.escape(id), HTMLInputElement, element);
     if (input) input.value = value;
@@ -1315,6 +1339,22 @@ function topHtml(view) {
     <button class="btn small" data-ui="leave">Выйти</button>`;
 }
 
+/**
+ * Длинному тексту — шрифт поменьше, чтобы реже приходилось листать.
+ * @param {string | undefined} text
+ * @param {number} limit
+ */
+const longClass = (text = '', limit = 0) => (text.length > limit ? ' long' : '');
+
+/**
+ * Всё, что в окне вопроса под темой и ценой. Не поместилось — листается, в том числе с клавиатуры.
+ * В id — фаза: перерисовка той же фазы не сбивает прокрутку, а следующая начинается с первой строки.
+ * @param {View} view
+ * @param {string} html
+ */
+const questionBodyHtml = ({ phase }, html) =>
+  `<div class="q-body" id="q-${phase}" data-scroll tabindex="0" role="region" aria-label="Вопрос">${html}</div>`;
+
 /** @param {Content} item */
 function contentItemHtml(item) {
   const url = esc(item.url);
@@ -1322,7 +1362,7 @@ function contentItemHtml(item) {
     case 'text': {
       return item.placement === 'replic'
         ? `<p class="q-replic">${esc(item.text)}</p>`
-        : `<p class="q-text">${esc(item.text).replaceAll('\n', '<br>')}</p>`;
+        : `<p class="q-text${longClass(item.text, 200)}">${esc(item.text).replaceAll('\n', '<br>')}</p>`;
     }
     case 'image': {
       return `<img class="q-media" src="${url}" alt="Изображение к вопросу">`;
@@ -1356,6 +1396,13 @@ function questionHeadHtml(q, priceLabel = q.price ? fmt(q.price) : '') {
       <span class="theme-name">${esc(q.theme)}</span>
       <span class="row">${q.kindLabel ? `<span class="q-kind">${esc(q.kindLabel)}</span>` : ''}<span class="price">${esc(priceLabel)}</span></span>
     </div>`;
+}
+
+/** @param {QuestionView} q */
+function answerTextHtml(q) {
+  const answer = rightAnswer(q) || '—';
+  return `<div class="answer-label">Правильный ответ</div>
+        <div class="answer-text${longClass(answer, 60)}">${answer}</div>`;
 }
 
 /** @param {View} view */
@@ -1393,22 +1440,22 @@ const STAGE = {
   auction: auctionHtml,
   question(view) {
     const q = need(view.question);
-    return questionHeadHtml(q) + `<div class="q-body">${contentHtml(q.content)}</div>`;
+    return questionHeadHtml(q) + questionBodyHtml(view, contentHtml(q.content));
   },
   written(view) {
-    return writtenHeadHtml(view) + `<div class="q-body">${contentHtml(need(view.question).content)}</div>`;
+    return writtenHeadHtml(view) + questionBodyHtml(view, contentHtml(need(view.question).content));
   },
   writtenJudge: writtenJudgeHtml,
   answer(view) {
     const q = need(view.question);
     return (
       questionHeadHtml(q) +
-      `<div class="q-body">
-        <div class="answer-label">Правильный ответ</div>
-        <div class="answer-text">${rightAnswer(q) || '—'}</div>
+      questionBodyHtml(
+        view,
+        `${answerTextHtml(q)}
         ${q.answerContent?.length ? contentHtml(q.answerContent) : ''}
-        ${q.comment ? `<p class="q-replic">${esc(q.comment)}</p>` : ''}
-      </div>`
+        ${q.comment ? `<p class="q-replic">${esc(q.comment)}</p>` : ''}`,
+      )
     );
   },
   finalRemove: finalThemesHtml,
@@ -1696,11 +1743,11 @@ function writtenJudgeHtml(view) {
   });
   return (
     writtenHeadHtml(view) +
-    `<div class="q-body">
-    <div class="answer-label">Правильный ответ</div>
-    <div class="answer-text">${rightAnswer(need(view.question))}</div>
-    <div class="written-list">${rows.join('')}</div>
-  </div>`
+    questionBodyHtml(
+      view,
+      `${answerTextHtml(need(view.question))}
+    <div class="written-list">${rows.join('')}</div>`,
+    )
   );
 }
 
@@ -1793,6 +1840,20 @@ function answerBox(q) {
     ${q.comment ? `<div class="hint">${esc(q.comment)}</div>` : ''}</div>`;
 }
 
+/**
+ * Что ведущему читать, пока он решает. Места мало — листается эта часть, а кнопки остаются на виду.
+ * Отправленный ответ первый, и с каждым новым чтение начинается с него, поэтому он в id.
+ * @param {View} view
+ */
+function notesHtml(view) {
+  const q = need(view.question);
+  const html = sentAnswerHtml(view) + answerBox(q);
+  const id = `notes-${q.spoken ? q.answerer : 'none'}`;
+  return (
+    html && `<div class="notes" id="${id}" data-scroll tabindex="0" role="region" aria-label="Ответы">${html}</div>`
+  );
+}
+
 /** @param {string} html */
 const status = (html) => `<div class="status-line">${html}</div>`;
 
@@ -1872,7 +1933,7 @@ const ACTIONS = {
   written: writtenActions,
   writtenJudge(view) {
     return isShowman(view)
-      ? `${answerBox(need(view.question))}${status('Отметьте каждый ответ на табло: верно или неверно')}`
+      ? `${notesHtml(view)}${status('Отметьте каждый ответ на табло: верно или неверно')}`
       : status('Ведущий проверяет ответы');
   },
   answer(view) {
@@ -1952,11 +2013,14 @@ function showmanControls(view) {
  * Отправленный ответ у ведущего: таймера больше нет, игра стоит, пока он не решит.
  * @param {View} view
  */
-const sentAnswerHtml = (view) => (need(view.question).spoken ? `<div class="to-judge">${spokenHtml(view)}</div>` : '');
+function sentAnswerHtml(view) {
+  const { spoken } = need(view.question);
+  return spoken ? `<div class="to-judge${longClass(spoken, 90)}">${spokenHtml(view)}</div>` : '';
+}
 
 /** @param {View} view */
 const showmanQuestionActions = (view) =>
-  `${answerBox(need(view.question))}${sentAnswerHtml(view)}<div class="row">${showmanControls(view)}<button class="btn small ghost" ${act({ type: 'skip' })}>Показать ответ</button></div>`;
+  `${notesHtml(view)}<div class="row">${showmanControls(view)}<button class="btn small ghost" ${act({ type: 'skip' })}>Показать ответ</button></div>`;
 
 /** @param {View} view */
 function viewerQuestionActions(view) {
@@ -2031,7 +2095,7 @@ function writtenActions(view) {
   const { final: isFinal, participants } = need(view.written);
   if (isShowman(view)) {
     const done = participants.filter((index) => view.seats[index]?.answerSet).length;
-    return `${answerBox(q)}<div class="row">${status(`Ответили ${done} из ${participants.length}`)}<button class="btn" ${act({ type: 'next' })}>Завершить приём ответов</button></div>`;
+    return `${notesHtml(view)}<div class="row">${status(`Ответили ${done} из ${participants.length}`)}<button class="btn" ${act({ type: 'next' })}>Завершить приём ответов</button></div>`;
   }
   if (!participants.includes(view.me.seat)) return status('Участники пишут ответы');
   const me = need(view.seats[view.me.seat]);

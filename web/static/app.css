@@ -478,9 +478,14 @@ h3 {
   display: grid;
   grid-template:
     'top top' auto
-    'stage side' minmax(0, 1fr)
+    'stage side' minmax(var(--stage-min), 1fr)
     'players side' auto
-    'actions side' auto / minmax(0, 1fr) 320px;
+    'actions side' auto / minmax(0, 1fr) clamp(260px, 25vw, 320px);
+
+  /* Меньше окно вопроса не сжимается: сначала листаются заметки ведущего в панели, потом страница. */
+  --stage-min: 285px;
+
+  min-height: 560px;
 }
 
 .topbar {
@@ -531,7 +536,6 @@ h3 {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
 }
 
 .timer {
@@ -548,11 +552,16 @@ h3 {
   background: var(--gold);
 }
 
+.stage-wrap > .timer {
+  margin-bottom: var(--s2);
+}
+
 .timer.low > div {
   background: var(--bad);
 }
 
 .pause-sign {
+  margin-bottom: var(--s2);
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -592,6 +601,7 @@ h3 {
   padding: var(--s5);
   display: flex;
   flex-direction: column;
+  container-type: inline-size; /* шрифт вопроса считается от ширины окна, а не браузера */
   transition:
     box-shadow var(--t-mid) var(--ease-out),
     border-color var(--t-mid) var(--ease-out);
@@ -741,11 +751,13 @@ h3 {
   justify-content: space-between;
   gap: var(--s3);
   align-items: baseline;
-  flex-wrap: wrap;
-  margin-bottom: var(--s4);
+  flex: none;
+  margin-bottom: var(--s3);
 }
 
 .q-head .theme-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 700;
   text-transform: uppercase;
   color: var(--muted);
@@ -760,6 +772,10 @@ h3 {
   white-space: nowrap;
 }
 
+.q-head .row {
+  flex: none;
+}
+
 .q-kind {
   display: inline-block;
   padding: var(--s1) var(--s3);
@@ -770,24 +786,51 @@ h3 {
   font-size: 14px;
 }
 
+/* Окно вопроса листается здесь, под темой и ценой: они всегда на виду.
+   Сжимаются только картинки, видео и HTML-вставки; остальное держит свою высоту. */
 .q-body {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: var(--s4);
+  gap: var(--s3);
   align-items: center;
-  justify-content: center;
+  justify-content: safe center; /* не поместилось — начало у верхнего края, а не за ним */
   text-align: center;
   min-height: 0;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+
+  /* Тень у края, за которым есть ещё текст: полосу прокрутки macOS и телефоны прячут.
+     Заслонки едут вместе с текстом и закрывают тень, когда листать дальше некуда. */
+  background:
+    linear-gradient(var(--board) 40%, transparent) top / 100% 48px no-repeat local,
+    linear-gradient(transparent, var(--board) 60%) bottom / 100% 48px no-repeat local,
+    linear-gradient(rgb(0 0 0 / 55%), transparent) top / 100% 16px no-repeat scroll,
+    linear-gradient(transparent, rgb(0 0 0 / 55%)) bottom / 100% 16px no-repeat scroll;
+}
+
+.q-body > * {
+  flex: none;
+  max-width: 100%;
+}
+
+.q-body:focus-visible,
+.notes:focus-visible {
+  outline-offset: -3px;
 }
 
 .q-text {
-  font-size: clamp(22px, 2.6vw, 36px);
+  font-size: clamp(20px, 3.4cqi, 36px);
   line-height: 1.35;
   font-weight: 600;
   max-width: 32em;
   margin: 0;
   text-wrap: balance;
+}
+
+.q-text.long {
+  max-width: 44em;
+  font-size: clamp(18px, 2.4cqi, 24px);
 }
 
 .q-replic {
@@ -796,26 +839,32 @@ h3 {
   margin: 0;
 }
 
-.q-media {
-  max-height: 52vh;
-  max-width: 100%;
+/* Берёт место, которое осталось от текста. Осталось совсем мало — окно листается. */
+.q-body > .q-media {
+  flex: 0 1 auto;
+  min-height: 96px;
   height: auto;
   width: auto;
   border-radius: var(--r-md);
-  object-fit: contain;
-  background: #0a1440;
+  object-fit: scale-down; /* мелкую картинку min-height не растянет */
 }
 
 .q-audio {
   width: min(480px, 100%);
 }
 
-.q-frame {
+.q-body > .q-frame {
+  flex: 1 1 480px;
+  min-height: 96px;
   width: 100%;
-  height: 50vh;
   border: 0;
   border-radius: var(--r-md);
   background: #fff;
+}
+
+/* Длинный текст листается в любом случае — картинку под ним незачем ужимать до предела. */
+.q-body:has(> .q-text.long) > :is(.q-media, .q-frame) {
+  min-height: 160px;
 }
 
 .spoken {
@@ -837,7 +886,7 @@ h3 {
 .to-judge .spoken {
   background: var(--bg);
   border: 2px solid var(--accent);
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
 }
 
@@ -850,10 +899,15 @@ h3 {
 
 .answer-text {
   font-family: var(--font-display);
-  font-size: clamp(28px, 4vw, 52px);
+  font-size: clamp(26px, 5cqi, 52px);
+  line-height: 1.2;
   color: var(--gold);
   font-weight: 800;
   text-wrap: balance;
+}
+
+.answer-text.long {
+  font-size: clamp(20px, 3cqi, 32px);
 }
 
 /* аукцион, ставки, финал */
@@ -1031,8 +1085,9 @@ button.final-theme:hover {
   grid-area: players;
   display: flex;
   gap: var(--s3);
-  padding: 0 var(--s4) var(--s3);
+  padding: 6px var(--s4) var(--s3); /* сверху — запас: отвечающая карточка приподнята */
   overflow-x: auto;
+  min-height: max-content;
 }
 
 .player {
@@ -1109,9 +1164,18 @@ button.final-theme:hover {
   color: var(--gold);
 }
 
+/* Кнопки ведущего сбоку: под счётом они отнимали бы высоту у окна вопроса. */
 .player .tools {
+  position: absolute;
+  inset: var(--s2) var(--s2) var(--s2) auto;
   display: flex;
+  flex-direction: column;
+  justify-content: center;
   gap: var(--s1);
+}
+
+.player:has(.tools) {
+  padding-right: 52px;
 }
 
 /* «Пульт» и кнопка звука нужны только телефону, см. конец файла. */
@@ -1121,17 +1185,55 @@ button.final-theme:hover {
 }
 
 .actions-body {
-  display: contents;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--s2);
+}
+
+.actions-body > * {
+  flex: none;
+}
+
+/* ответ игрока и правильный ответ — рядом, чтобы сравнить; не помещаются — листаются */
+.actions-body > .notes {
+  flex: 0 1 auto;
+  min-height: 48px;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.notes > * {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Длинному ответу игрока — больше ширины: его ведущий должен прочитать целиком. */
+.notes > .to-judge.long {
+  flex: 3 1 260px;
 }
 
 /* пауза и «+10 секунд» у ведущего */
 .host-controls {
   display: flex;
+  align-items: center;
   gap: var(--s2);
 }
 
 .host-controls:empty {
   display: none;
+}
+
+/* Рядом с заметками и кнопками решения — столбиком: так панель ниже, а окно вопроса выше. */
+.actions:has(.notes) > .host-controls {
+  flex-direction: column;
+  justify-content: center;
 }
 
 .host-controls .btn {
@@ -1146,10 +1248,8 @@ button.final-theme:hover {
   border-top: 1px solid var(--line);
   background: var(--surface);
   display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  min-height: 88px;
-  justify-content: center;
+  gap: var(--s4);
+  min-height: 0;
 }
 
 .actions .status-line {
@@ -1381,6 +1481,59 @@ button.final-theme:hover {
 }
 
 /* ---------- адаптив ---------- */
+
+/* Низкое окно: отступы меньше, чтобы место досталось вопросу. */
+@media (height <= 760px) and (width > 960px) {
+  .topbar {
+    padding-block: 6px;
+  }
+
+  .stage-wrap {
+    padding-block: var(--s2);
+  }
+
+  .stage {
+    padding: var(--s3) var(--s4);
+  }
+
+  .q-head {
+    margin-bottom: var(--s1);
+  }
+
+  .player {
+    padding-block: 6px;
+    gap: 0;
+  }
+
+  .players,
+  .actions {
+    padding-bottom: var(--s2);
+  }
+
+  .actions {
+    padding-top: var(--s2);
+  }
+
+  .notes > .answer-box,
+  .notes .spoken {
+    padding: var(--s1) var(--s3);
+  }
+
+  .notes .spoken {
+    font-size: 16px;
+    line-height: 1.35;
+  }
+
+  .notes .long .spoken {
+    font-size: 15px;
+  }
+
+  /* Кто ждёт решения, уже сказано в самом ответе. */
+  .actions-body:has(.to-judge) .status-line {
+    display: none;
+  }
+}
+
 @media (width <= 960px) {
   .home-grid,
   .lobby {
@@ -1392,10 +1545,28 @@ button.final-theme:hover {
     min-height: 100dvh;
     grid-template:
       'top' auto
-      'stage' minmax(60vh, auto)
+      'stage' auto
       'players' auto
       'actions' auto
       'side' auto / 1fr;
+
+    /* Сколько видно между шапкой и панелью; svh не скачет, когда прячется адресная строка. */
+    --stage-min: 240px;
+    --room: max(var(--stage-min), calc(100svh - var(--top, 56px) - var(--panel, 200px)));
+  }
+
+  .stage-wrap {
+    min-height: 60vh;
+  }
+
+  /* Окно вопроса растёт вместе с ним, но не дальше панели. */
+  .stage-wrap:has(.q-body) {
+    min-height: min(60vh, var(--room));
+    max-height: var(--room);
+  }
+
+  .notes {
+    max-height: 26svh;
   }
 
   .side {
@@ -1486,6 +1657,7 @@ button.final-theme:hover {
   }
 
   .game {
+    height: auto;
     grid-template:
       'top' auto
       'stage' auto
@@ -1507,11 +1679,11 @@ button.final-theme:hover {
   }
 
   .stage-wrap {
+    min-height: 32vh;
     padding: var(--s2);
   }
 
   .stage {
-    min-height: 32vh;
     overflow-wrap: anywhere;
   }
 
@@ -1526,15 +1698,6 @@ button.final-theme:hover {
 
   .q-head {
     margin-bottom: var(--s2);
-  }
-
-  .q-text {
-    font-size: 20px;
-  }
-
-  .q-media,
-  .q-frame {
-    max-height: 40vh;
   }
 
   /* Табло: тема строкой, под ней цены; лишние переносятся. */
@@ -1627,6 +1790,11 @@ button.final-theme:hover {
     gap: 0;
   }
 
+  .player .tools {
+    position: static;
+    flex-direction: row;
+  }
+
   .player .score {
     font-size: 22px;
   }
@@ -1643,8 +1811,29 @@ button.final-theme:hover {
     /* Полоса внизу iPhone и клавиатура, если она ложится поверх страницы (см. app.js). */
     bottom: var(--keyboard, 0);
     padding: var(--s2) var(--s3) max(var(--s3), env(safe-area-inset-bottom));
+    flex-direction: column;
     gap: var(--s2);
-    min-height: 0;
+  }
+
+  .actions:has(.notes) > .host-controls {
+    flex-direction: row;
+  }
+
+  .actions-body:has(.to-judge) .status-line {
+    display: none;
+  }
+
+  .notes {
+    max-height: 20svh;
+  }
+
+  .notes > * {
+    flex-basis: 100%;
+  }
+
+  .notes > .answer-box,
+  .notes .spoken {
+    padding: var(--s1) var(--s3);
   }
 
   .remote {
@@ -1686,6 +1875,38 @@ button.final-theme:hover {
   .actions .row .btn {
     flex: 1 0 auto;
     max-width: 100%;
+  }
+}
+
+/* Телефон набок: сверху вниз всё не помещается, поэтому панель стоит сбоку от вопроса. */
+@media (width >= 600px) and (height <= 500px) and (pointer: coarse) {
+  .game {
+    grid-template:
+      'top top' auto
+      'stage actions' auto
+      'players actions' auto
+      'side actions' auto / minmax(0, 1fr) 320px;
+
+    --room: max(var(--stage-min), calc(100svh - var(--top, 56px)));
+  }
+
+  .stage-wrap {
+    min-height: var(--room);
+  }
+
+  .stage-wrap:has(.q-body) {
+    min-height: var(--room);
+  }
+
+  .actions {
+    align-self: end;
+    max-height: calc(100svh - var(--top, 56px));
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .notes {
+    max-height: none;
   }
 }
 
