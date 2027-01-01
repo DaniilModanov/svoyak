@@ -179,7 +179,8 @@ type Action struct {
 	// the action arrives, the player may be back or the seat may be someone else's.
 	Name   string `json:"name,omitempty"`
 	Online bool   `json:"online,omitempty"`
-	// Timer is the timerId the showman saw when adding time.
+	// Timer is the timerId the showman saw when adding time, or the player when
+	// sending an answer: one that was held up on the way is not for a later question.
 	Timer int `json:"timer,omitempty"`
 }
 

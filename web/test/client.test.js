@@ -1100,6 +1100,93 @@ test('ведущий видит, что таймер ответа игру не 
   assert.match(elements['#r-actions'].innerHTML, /решаете вы/);
 });
 
+/** Аня отвечает и набрала текст; возвращает поле. */
+async function typeAnswer(t, text) {
+  const input = Object.assign(new FakeElement(), { id: 'sayText', value: text, defaultValue: '' });
+  elements['#sayText'] = input;
+  t.after(() => delete elements['#sayText']);
+  await show({ ...questionView({ answerer: 0, buttonsOpen: false }), timerId: 4 });
+  return input;
+}
+
+const actionsHtml = () => elements['#r-actions'].innerHTML;
+const SAY_LOCKED = /id="sayText"[^>]*readonly[^]*<button [^>]*disabled>Отправляем…/;
+
+test('ответ уходит один раз, и пока он в пути, поле заперто', async (t) => {
+  const input = await typeAnswer(t, ' ');
+  await submitForm('say');
+  assert.deepEqual(sentActions(), []);
+  assert.equal(lastToast(), 'Напишите ответ');
+
+  input.value = ' Каир ';
+  const isSent = submitForm('say');
+  assert.match(actionsHtml(), SAY_LOCKED);
+  await Promise.all([isSent, submitForm('say')]); // второй Enter
+  assert.deepEqual(sentBodies(), [{ type: 'say', text: 'Каир', timer: 4 }]);
+});
+
+test('ответ не дошёл или отклонён — поле снова открыто, а текст в нём', async (t) => {
+  const input = await typeAnswer(t, 'Каир');
+  server.answers['POST /api/rooms/r1/action'] = [409, { error: 'Игра на паузе' }];
+  await submitForm('say');
+  assert.equal(lastToast(), 'Игра на паузе');
+  assert.doesNotMatch(actionsHtml(), /readonly|Отправляем/);
+  assert.equal(input.value, 'Каир');
+
+  t.mock.method(globalThis, 'fetch', () => Promise.reject(new TypeError('Failed to fetch')));
+  await submitForm('say');
+  assert.match(lastToast(), /Нет связи/);
+  assert.doesNotMatch(actionsHtml(), /readonly|Отправляем/);
+  assert.equal(input.value, 'Каир');
+});
+
+test('зависший запрос не держит поле запертым', async (t) => {
+  await typeAnswer(t, 'Каир');
+  const pass = stopClock(t);
+  const requests = t.mock.method(globalThis, 'fetch', () => new Promise(() => {}));
+  pressSubmit('say');
+  await pass(3999);
+  assert.match(actionsHtml(), SAY_LOCKED);
+  await pass(1);
+  assert.match(lastToast(), /ещё раз/);
+  assert.doesNotMatch(actionsHtml(), /readonly/);
+  pressSubmit('say');
+  assert.equal(requests.mock.callCount(), 2);
+
+  // Этот дошёл, пропало только подтверждение: жаловаться не на что.
+  delete elements['#sayText'];
+  push(questionView({ answerer: 0, buttonsOpen: false, spoken: 'Каир' }));
+  const toasts = elements['#toasts'].children.length;
+  await pass(4000);
+  assert.equal(elements['#toasts'].children.length, toasts);
+  assert.match(actionsHtml(), /Ответ отправлен/);
+});
+
+/** Ответ Ани отправлен и ждёт ведущего. */
+const sentView = (changes = {}) => ({
+  ...questionView({ answerer: 0, buttonsOpen: false, spoken: '<Каир>' }),
+  showman: { id: 'host', name: 'Ведущий', online: true },
+  ...changes,
+});
+
+test('отправленный ответ: игрок ждёт ведущего, а ведущий видит, что решать ему', async () => {
+  await show(sentView());
+  assert.match(actionsHtml(), /Ответ отправлен, ждём ведущего[^]*value="&lt;Каир&gt;" readonly/);
+  assert.doesNotMatch(actionsHtml(), /<form|не в сети/);
+  assert.match(elements['#r-players'].innerHTML, /ждёт решения/);
+  push(sentView({ showman: { id: 'host', name: 'Ведущий', online: false } }));
+  assert.match(actionsHtml(), /Ведущий не в сети\. Очки за ожидание не снимаются/);
+
+  push(sentView({ me: { id: 'host', name: 'Ведущий', role: 'showman', seat: -1, isHost: true } }));
+  assert.match(actionsHtml(), /class="to-judge"[^]*«&lt;Каир&gt;»[^]*Аня ждёт вашего решения[^]*>Верно/);
+  assert.match(elements['#r-host'].innerHTML, /disabled>\+10 секунд/);
+
+  push(sentView({ me: { id: 'b', name: 'Боря', role: 'player', seat: 1, isHost: false } }));
+  assert.match(actionsHtml(), /<button class="buzz "[^>]*disabled>Ответ ждёт ведущего/);
+  push(sentView({ me: { id: 'v', name: 'Зоя', role: 'viewer', seat: -1, isHost: false } }));
+  assert.match(actionsHtml(), /Аня: ответ ждёт ведущего/);
+});
+
 const RESULTS = [
   {
     place: 1,
@@ -1248,10 +1335,14 @@ async function openHome(t, keyRequired) {
   await settle();
 }
 
-async function submitForm(name) {
+function pressSubmit(name) {
   const form = new FakeForm();
   form.dataset.form = name;
   listeners.submit({ target: form, preventDefault() {} });
+}
+
+async function submitForm(name) {
+  pressSubmit(name);
   await settle();
 }
 

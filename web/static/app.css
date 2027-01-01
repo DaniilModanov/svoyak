@@ -824,6 +824,21 @@ h3 {
   background: var(--surface);
   border: 1px solid var(--line);
   font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* Отправленный ответ: прочитать можно, изменить нельзя. */
+.sent {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+/* Ответ, который ждёт ведущего: таймера уже нет, и его легко не заметить. */
+.to-judge .spoken {
+  background: var(--bg);
+  border: 2px solid var(--accent);
+  font-size: 20px;
+  font-weight: 600;
 }
 
 .answer-label {

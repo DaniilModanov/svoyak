@@ -137,6 +137,8 @@ const state = {
   hiddenAt: 0,
   /** Игрок нажал «Ответить» и ещё не знает, успел ли. */
   hasBuzzed: false,
+  /** Ответ игрока в пути: поле и кнопка заперты, чтобы не отправить его дважды. */
+  isSaying: false,
   /** Браузер уже разрешил звук: на странице был жест. */
   isSoundOn: false,
   /** Когда игру последний раз поставили на паузу или продолжили. */
@@ -776,6 +778,7 @@ function closeRoom() {
   state.connection = undefined;
   state.view = undefined;
   state.hasBuzzed = false;
+  state.isSaying = false;
   state.pauseChangedAt = 0;
   heldMedia.clear();
   for (const element of Object.values(mediaPlayers)) unload(element);
@@ -1219,11 +1222,16 @@ function renderRoom(view) {
   patch(get('#r-me', HTMLElement), myScoreHtml(view));
   const isHadAnswerForm = !!find('#sayText', HTMLInputElement);
   patch(get('#r-host', HTMLElement), hostControlsHtml(view));
-  patch(get('#r-actions', HTMLElement), noticeHtml(view) + frozen(view, ACTIONS[view.phase]?.(view) ?? ''));
+  renderActions(view);
   if (!isHadAnswerForm) focusAnswer();
   patch(get('#r-side', HTMLElement), sideHtml(view));
   renderFeed(view);
   stage.classList.toggle('armed', view.phase === 'question' && !!view.question?.buttonsOpen && !view.paused);
+}
+
+/** @param {View} view */
+function renderActions(view) {
+  patch(get('#r-actions', HTMLElement), noticeHtml(view) + frozen(view, ACTIONS[view.phase]?.(view) ?? ''));
 }
 
 /**
@@ -1695,7 +1703,7 @@ const PLAYER_STATUS = {
   },
   question(s, view) {
     const q = need(view.question);
-    if (q.answerer === s.index) return 'отвечает';
+    if (q.answerer === s.index) return q.spoken ? 'ждёт решения' : 'отвечает';
     if (q.fixed === s.index) return 'отвечает после чтения';
     return s.tried ? 'уже отвечал' : '';
   },
@@ -1916,37 +1924,71 @@ function showmanControls(view) {
     return `${status('Идёт чтение вопроса')}<button class="btn" ${act({ type: 'openButtons' })}>${q.fixed >= 0 ? 'Дать слово игроку' : 'Открыть кнопки'}</button>`;
   }
   if (q.answerer < 0) return status('Кнопки открыты — ждём нажатия');
-  return `${status(`Отвечает ${esc(nameOf(view, q.answerer))}`)}${view.timerManual ? '<span class="hint">Время не ограничивает ответ — решаете вы</span>' : ''}
+  const name = esc(nameOf(view, q.answerer));
+  return `${status(q.spoken ? `${name} ждёт вашего решения` : `Отвечает ${name}`)}${view.timerManual ? '<span class="hint">Время не ограничивает ответ — решаете вы</span>' : ''}
           <button class="btn ok" ${act({ type: 'judge', correct: true })}>Верно +${fmt(q.price)}</button>
           <button class="btn bad" ${act({ type: 'judge', correct: false })}>Неверно${q.noRisk ? '' : ` −${fmt(q.price)}`}</button>`;
 }
 
+/**
+ * Отправленный ответ у ведущего: таймера больше нет, игра стоит, пока он не решит.
+ * @param {View} view
+ */
+const sentAnswerHtml = (view) => (need(view.question).spoken ? `<div class="to-judge">${spokenHtml(view)}</div>` : '');
+
 /** @param {View} view */
 const showmanQuestionActions = (view) =>
-  `${answerBox(need(view.question))}${spokenHtml(view)}<div class="row">${showmanControls(view)}<button class="btn small ghost" ${act({ type: 'skip' })}>Показать ответ</button></div>`;
+  `${answerBox(need(view.question))}${sentAnswerHtml(view)}<div class="row">${showmanControls(view)}<button class="btn small ghost" ${act({ type: 'skip' })}>Показать ответ</button></div>`;
 
 /** @param {View} view */
 function viewerQuestionActions(view) {
   const { answerer } = need(view.question);
-  return spokenHtml(view) + status(answerer >= 0 ? `Отвечает ${esc(nameOf(view, answerer))}` : 'Идёт вопрос');
+  return spokenHtml(view) + status(answerer >= 0 ? answererText(view) : 'Идёт вопрос');
+}
+
+/**
+ * Кто отвечает и чего ждёт игра; для тех, кто не отвечает и не ведёт.
+ * @param {View} view
+ */
+function answererText(view) {
+  const { answerer, spoken } = need(view.question);
+  const name = esc(nameOf(view, answerer));
+  return spoken ? `${name}: ответ ждёт ведущего` : `Отвечает ${name}`;
+}
+
+/**
+ * Поле ответа. Отправленный ответ изменить нельзя, поэтому вместо поля — он сам.
+ * @param {View} view
+ */
+function sayHtml(view) {
+  const { spoken } = need(view.question);
+  if (!spoken) {
+    return `${status('Ваш ответ! Скажите его вслух или напишите — ведущий проверит')}
+          <form class="inline-form" data-form="say">
+            <label class="sr-only" for="sayText">Ваш ответ</label>
+            <input class="input" id="sayText" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off"${state.isSaying ? ' readonly' : ''}>
+            <button class="btn primary" type="submit"${state.isSaying ? ' disabled>Отправляем…' : '>Отправить'}</button>
+          </form>`;
+  }
+  const { showman } = view;
+  const isAway = showman && !showman.online;
+  return `${status('Ответ отправлен, ждём ведущего')}
+          <label class="sr-only" for="sentText">Отправленный ответ</label>
+          <input class="input sent" id="sentText" value="${esc(spoken)}" readonly>
+          ${isAway ? `<p class="hint">Ведущий ${offlineText(showman)}. Очки за ожидание не снимаются.</p>` : ''}`;
 }
 
 /** @param {View} view */
 function playerQuestionActions(view) {
   const q = need(view.question);
   const { seat } = view.me;
-  if (q.answerer === seat) {
-    return `${status('Ваш ответ! Скажите его вслух или напишите — ведущий проверит')}
-          <form class="inline-form" data-form="say">
-            <label class="sr-only" for="sayText">Ваш ответ</label>
-            <input class="input" id="sayText" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off">
-            <button class="btn primary" type="submit">Отправить</button>
-          </form>${spokenHtml(view)}`;
-  }
+  if (q.answerer === seat) return sayHtml(view);
   if (q.fixed === seat) {
     return spokenHtml(view) + status('Вы отвечаете на этот вопрос, когда закончится чтение');
   }
-  if (q.fixed >= 0) return spokenHtml(view) + status(`Отвечает ${esc(nameOf(view, q.fixed))}`);
+  if (q.fixed >= 0) {
+    return spokenHtml(view) + status(q.spoken ? answererText(view) : `Отвечает ${esc(nameOf(view, q.fixed))}`);
+  }
   return `${spokenHtml(view)}${buzzHtml(view)}
         <p class="hint"><span class="keyboard-hint">Пробел — тоже кнопка. </span>Нажатие до того, как рамка табло загорится, — фальстарт и блокировка на секунду.</p>`;
 }
@@ -1958,6 +2000,7 @@ function buzzHtml(view) {
   const isDisabled = hasTried || q.answerer >= 0 || view.paused;
   let label = q.buttonsOpen ? 'Ответить' : 'Ждите — рано жать';
   if (hasTried) label = 'Вы уже отвечали';
+  else if (q.spoken) label = 'Ответ ждёт ведущего';
   else if (q.answerer >= 0) label = `Отвечает ${nameOf(view, q.answerer)}`;
   else if (view.paused) label = 'Пауза';
   return `<button class="buzz ${!isDisabled && q.buttonsOpen ? 'armed' : ''}" id="buzz" ${act({ type: 'buzz' })} ${isDisabled ? 'disabled' : ''}>${esc(label)}</button>`;
@@ -2329,6 +2372,40 @@ function sendChat() {
 const inputText = (selector) => get(selector, HTMLInputElement).value.trim();
 
 /**
+ * Сколько ждать сервер, прежде чем отпереть поле, мс. По плохой связи запрос может висеть
+ * минутами, а время на ответ идёт. Дошли оба — сервер возьмёт первый.
+ */
+const SAY_WAIT = 4000;
+
+/** @param {boolean} isSaying */
+function setSaying(isSaying) {
+  state.isSaying = isSaying;
+  if (state.view) renderActions(state.view);
+}
+
+/** Отправляет устный ответ. Не дошёл — текст остаётся в поле, и его можно отправить снова. */
+async function sayAnswer() {
+  if (state.isSaying || !state.view) return;
+  const text = inputText('#sayText');
+  if (!text) {
+    toast('Напишите ответ');
+    return;
+  }
+  const { visit } = state;
+  const { timerId: timer } = state.view;
+  setSaying(true);
+  const unlock = setTimeout(() => {
+    if (visit !== state.visit) return;
+    // Ответ мог дойти, а затеряться только подтверждение: тогда поля на экране уже нет.
+    if (find('#sayText', HTMLInputElement)) toast('Сервер не отвечает. Попробуйте отправить ещё раз');
+    setSaying(false);
+  }, SAY_WAIT);
+  await send({ type: 'say', text, timer });
+  clearTimeout(unlock);
+  if (visit === state.visit) setSaying(false);
+}
+
+/**
  * Обработчики форм (data-form).
  * @type {Record<string, (form: HTMLFormElement) => void>}
  */
@@ -2340,7 +2417,7 @@ const FORMS = {
   bid: () => send({ type: 'bid', kind: 'raise', amount: Number(inputText('#bidAmount')) }),
   stake: () => send({ type: 'stake', amount: Number(inputText('#stakeAmount')) }),
   written: () => send({ type: 'writeAnswer', text: inputText('#writtenAnswer') }),
-  say: () => send({ type: 'say', text: inputText('#sayText') }),
+  say: sayAnswer,
 };
 
 document.addEventListener('submit', (event) => {

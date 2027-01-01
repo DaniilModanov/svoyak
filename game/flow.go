@@ -41,6 +41,9 @@ var (
 	errBidTooHigh    = errors.New("Ставка больше вашего счёта")
 	errUnknownBid    = errors.New("Неизвестная ставка")
 	errAlreadyTried  = errors.New("Вы уже отвечали на этот вопрос")
+	errAnswerEmpty   = errors.New("Напишите ответ")
+	errAnswerSent    = errors.New("Ответ уже отправлен, изменить его нельзя")
+	errAnswerLate    = errors.New("Ответ не принят: сейчас отвечаете не вы")
 	errFalseStart    = errors.New("Фальстарт! Кнопка заблокирована на секунду")
 	errRemoveTheme   = errors.New("Эту тему убрать нельзя")
 	errStakeRange    = errors.New("Ставка должна быть от 1 до вашего счёта")
@@ -218,12 +221,31 @@ func (r *Room) onBuzz(by actor, _ Action) error {
 	return r.buzz(by.seat)
 }
 
+// onSay takes the answer of the player who has the floor, once. From then on
+// the game waits for the showman's verdict: the timer is gone, and if it has
+// fired but is still waiting for the lock, it does nothing.
 func (r *Room) onSay(by actor, a Action) error {
-	if r.phase != PhaseQuestion || by.seat < 0 || r.cur.answerer != by.seat {
-		return errWrongPhase
+	text := clip(strings.TrimSpace(a.Text), maxAnswerLen)
+	switch {
+	case r.phase != PhaseQuestion || by.seat < 0 || r.cur.answerer != by.seat:
+		return errAnswerLate
+	case r.answerWaits():
+		return errAnswerSent
+	case a.Timer != 0 && r.timer != nil && a.Timer != r.timer.id:
+		return errAnswerLate // it was on its way since an earlier question
+	case text == "":
+		return errAnswerEmpty
 	}
-	r.cur.spoken = clip(strings.TrimSpace(a.Text), maxAnswerLen)
+	r.stopTimer()
+	r.cur.spoken = text
 	return nil
+}
+
+// answerWaits: an answer has been sent, and only the showman can move the game
+// on: by a verdict, by showing the right answer or by freeing the seat. If they
+// leave for good, whoever takes their place sees the answer and decides.
+func (r *Room) answerWaits() bool {
+	return r.phase == PhaseQuestion && r.cur != nil && r.cur.answerer >= 0 && r.cur.spoken != ""
 }
 
 func (r *Room) onWriteAnswer(by actor, a Action) error {
@@ -1043,9 +1065,10 @@ func (r *Room) beginAnswer(seat int) {
 	r.setTimer(r.cfg.AnswerTime, r.answerTimeUp)
 }
 
+// answerTimeUp: the player has sent nothing, or the timer would have been stopped.
 func (r *Room) answerTimeUp() {
 	if !r.online(r.showmanID) {
-		// The answer may well have been given; there was nobody to judge it.
+		// The answer may well have been given aloud; there was nobody to judge it.
 		r.systemf("Ведущего нет — ответ не проверен, счёт не меняется")
 		r.toAnswer()
 		return
