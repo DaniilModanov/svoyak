@@ -581,7 +581,11 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := room.Do(c, a); err != nil {
-		writeErr(w, http.StatusConflict, err.Error())
+		resp := errorResp{Error: err.Error()}
+		if errors.Is(err, game.ErrAnswerSent) {
+			resp.Code = codeAnswerSent
+		}
+		writeJSON(w, http.StatusConflict, resp)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -748,8 +752,12 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	}
 }
 
+// codeAnswerSent — ответ этого игрока на вопрос уже принят раньше.
+const codeAnswerSent = "answerSent"
+
 type errorResp struct {
 	Error string `json:"error"`
+	Code  string `json:"code,omitempty"` // для отказов, которые клиент отличает от остальных
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {

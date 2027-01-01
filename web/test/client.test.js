@@ -1162,6 +1162,95 @@ test('зависший запрос не держит поле запертым'
   assert.match(actionsHtml(), /Ответ отправлен/);
 });
 
+/**
+ * Аня отправила «Каир», за 4 секунды ответа нет, и она отправляет «Каир!».
+ * Возвращает, как закончить каждую из двух попыток, и сколько было сообщений об ошибке.
+ */
+async function retryAnswer(t) {
+  const input = await typeAnswer(t, 'Каир');
+  const pass = stopClock(t);
+  const attempts = [];
+  t.mock.method(globalThis, 'fetch', () => new Promise((resolve, reject) => void attempts.push({ resolve, reject })));
+  pressSubmit('say');
+  await pass(4000);
+  input.value = 'Каир!';
+  pressSubmit('say');
+  assert.equal(attempts.length, 2);
+  assert.match(actionsHtml(), SAY_LOCKED);
+  const before = elements['#toasts'].children.length;
+  const finish = (index, outcome) => {
+    const { resolve, reject } = attempts[index];
+    if (outcome === 'lost') reject(new TypeError('Failed to fetch'));
+    else if (outcome === 'taken') resolve(Response.json({ ok: true }));
+    else resolve(Response.json({ error: 'Ответ уже отправлен', code: 'answerSent' }, { status: 409 }));
+    return pass();
+  };
+  return { finish, pass, toasts: () => elements['#toasts'].children.slice(before).map((toast) => toast.textContent) };
+}
+
+/** Сервер показал, какой ответ он принял. */
+function pushAccepted(spoken) {
+  delete elements['#sayText'];
+  push(questionView({ answerer: 0, buttonsOpen: false, spoken }));
+}
+
+for (const first of ['taken', 'lost']) {
+  test(`опоздавший первый запрос (${first}) не мешает повтору, который ещё в пути`, async (t) => {
+    const { finish, toasts } = await retryAnswer(t);
+    await finish(0, first);
+    assert.match(actionsHtml(), SAY_LOCKED);
+    assert.deepEqual(toasts(), []);
+
+    await finish(1, first === 'taken' ? 'refused' : 'taken');
+    assert.match(actionsHtml(), SAY_LOCKED, 'ответ у сервера, ждём состояние');
+    pushAccepted(first === 'taken' ? 'Каир' : 'Каир!');
+    assert.match(actionsHtml(), first === 'taken' ? /value="Каир" readonly/ : /value="Каир!" readonly/);
+    assert.deepEqual(toasts(), []);
+  });
+
+  test(`первый запрос (${first}), закончившийся после повтора, ничего не меняет`, async (t) => {
+    const { finish, pass, toasts } = await retryAnswer(t);
+    await finish(1, first === 'taken' ? 'refused' : 'taken');
+    pushAccepted('Каир');
+    const html = actionsHtml();
+    await finish(0, first);
+    await pass(4000);
+    assert.equal(actionsHtml(), html);
+    assert.match(html, /Ответ отправлен, ждём ведущего[^]*value="Каир" readonly/);
+    assert.deepEqual(toasts(), []);
+  });
+}
+
+test('первый запрос принят, а повтор потерялся — это не ошибка', async (t) => {
+  const { finish, toasts } = await retryAnswer(t);
+  await finish(0, 'taken');
+  await finish(1, 'lost');
+  assert.deepEqual(toasts(), []);
+  assert.match(actionsHtml(), SAY_LOCKED);
+  // Сервер упал и забыл ответ: состояние без него снова открывает поле.
+  push({ ...questionView({ answerer: 0, buttonsOpen: false }), timerId: 4 });
+  assert.doesNotMatch(actionsHtml(), /readonly/);
+});
+
+test('оба запроса потерялись — ошибка одна, и поле открыто', async (t) => {
+  const { finish, toasts } = await retryAnswer(t);
+  await finish(0, 'lost');
+  await finish(1, 'lost');
+  assert.deepEqual(toasts(), ['Нет связи с сервером']);
+  assert.doesNotMatch(actionsHtml(), /readonly/);
+});
+
+test('повтор потерялся раньше, чем пришло, что первый запрос принят: поле запирается', async (t) => {
+  const { finish, toasts } = await retryAnswer(t);
+  await finish(1, 'lost');
+  assert.deepEqual(toasts(), ['Нет связи с сервером']);
+  assert.doesNotMatch(actionsHtml(), /readonly/);
+  await finish(0, 'taken');
+  assert.match(actionsHtml(), SAY_LOCKED);
+  pushAccepted('Каир');
+  assert.match(actionsHtml(), /value="Каир" readonly/);
+});
+
 /** Ответ Ани отправлен и ждёт ведущего. */
 const sentView = (changes = {}) => ({
   ...questionView({ answerer: 0, buttonsOpen: false, spoken: '<Каир>' }),

@@ -118,6 +118,9 @@ const store = {
 };
 
 /** Изменяемое состояние клиента. */
+/** Такого timerId не бывает. */
+const NO_TIMER = -1;
+
 const state = {
   /** @type {ReturnType<typeof setInterval> | undefined} */
   homeTimer: undefined,
@@ -137,8 +140,12 @@ const state = {
   hiddenAt: 0,
   /** Игрок нажал «Ответить» и ещё не знает, успел ли. */
   hasBuzzed: false,
-  /** Ответ игрока в пути: поле и кнопка заперты, чтобы не отправить его дважды. */
+  /** Последняя попытка отправить ответ ещё в пути: поле и кнопка заперты. */
   isSaying: false,
+  /** Номер последней попытки; прежние на экран уже не влияют. */
+  sayAttempt: 0,
+  /** timerId, ответ для которого сервер принял, но в состоянии его ещё не видно. */
+  saidTimer: NO_TIMER,
   /** Браузер уже разрешил звук: на странице был жест. */
   isSoundOn: false,
   /** Когда игру последний раз поставили на паузу или продолжили. */
@@ -155,6 +162,9 @@ const state = {
 
 /** Сервер ответил, что такой комнаты у него нет. */
 class GoneError extends Error {}
+
+/** Ответ этого игрока на вопрос уже у сервера: дошла прежняя попытка. */
+class AnswerSentError extends Error {}
 
 /** Сервер не принял ключ хозяина. */
 class HostKeyError extends Error {}
@@ -207,6 +217,7 @@ async function api(method, url, { body, token, isHost = false } = {}) {
   }
   // 404 без нашего объяснения прислал не сервер, а туннель, за которым его сейчас нет.
   if (response.status === 404 && data.error) throw new GoneError(data.error);
+  if (data.code === 'answerSent') throw new AnswerSentError(data.error);
   if (response.status === 401) throw new HostKeyError(data.error || 'Нужен ключ хозяина');
   if (!response.ok) throw new Error(data.error || statusText(response.status));
   return data;
@@ -778,7 +789,7 @@ function closeRoom() {
   state.connection = undefined;
   state.view = undefined;
   state.hasBuzzed = false;
-  state.isSaying = false;
+  forgetAnswer();
   state.pauseChangedAt = 0;
   heldMedia.clear();
   for (const element of Object.values(mediaPlayers)) unload(element);
@@ -846,6 +857,7 @@ function listen(id, token, clientId) {
     const view = JSON.parse(event.data);
     const isNewPhase = state.view?.phase !== view.phase;
     if ((state.view?.paused ?? false) !== view.paused) state.pauseChangedAt = Date.now();
+    noticeAnswer(view);
     state.view = view;
     state.clockOffset = view.serverNow - Date.now();
     renderRoom(view);
@@ -912,18 +924,23 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /**
+ * Отправляет действие; отказ и обрыв связи — исключение.
+ * @param {Action} action
+ */
+async function perform(action) {
+  if (state.outage) throw new Error(OUTAGES[state.outage][0]);
+  const { id, token } = need(state.connection);
+  await api('POST', `/api/rooms/${id}/action`, { body: action, token });
+}
+
+/**
  * @param {Action} action
  * @returns {Promise<boolean>} принял ли сервер действие
  */
 async function send(action) {
   if (!state.connection) return false;
-  if (state.outage) {
-    toast(OUTAGES[state.outage][0]);
-    return false;
-  }
-  const { id, token } = state.connection;
   try {
-    await api('POST', `/api/rooms/${id}/action`, { body: action, token });
+    await perform(action);
     return true;
   } catch (error) {
     toast(errorText(error));
@@ -1963,11 +1980,12 @@ function answererText(view) {
 function sayHtml(view) {
   const { spoken } = need(view.question);
   if (!spoken) {
+    const isShut = isAnswerLocked(view);
     return `${status('Ваш ответ! Скажите его вслух или напишите — ведущий проверит')}
           <form class="inline-form" data-form="say">
             <label class="sr-only" for="sayText">Ваш ответ</label>
-            <input class="input" id="sayText" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off"${state.isSaying ? ' readonly' : ''}>
-            <button class="btn primary" type="submit"${state.isSaying ? ' disabled>Отправляем…' : '>Отправить'}</button>
+            <input class="input" id="sayText" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off"${isShut ? ' readonly' : ''}>
+            <button class="btn primary" type="submit"${isShut ? ' disabled>Отправляем…' : '>Отправить'}</button>
           </form>`;
   }
   const { showman } = view;
@@ -2377,15 +2395,41 @@ const inputText = (selector) => get(selector, HTMLInputElement).value.trim();
  */
 const SAY_WAIT = 4000;
 
+/**
+ * Ответ в пути или уже у сервера, хотя состояние с ним ещё не пришло.
+ * @param {View} view
+ */
+const isAnswerLocked = (view) => state.isSaying || state.saidTimer === view.timerId;
+
+/** Что бы ни стало с отправленными запросами, на экран это больше не влияет. */
+function forgetAnswer() {
+  state.sayAttempt += 1;
+  state.isSaying = false;
+  state.saidTimer = NO_TIMER;
+}
+
+/**
+ * Состояние с сервера главнее ответов на запросы: в нём виден принятый ответ.
+ * @param {View} view
+ */
+function noticeAnswer({ question, me }) {
+  state.saidTimer = NO_TIMER;
+  if (question?.spoken && question.answerer === me.seat) forgetAnswer();
+}
+
 /** @param {boolean} isSaying */
 function setSaying(isSaying) {
   state.isSaying = isSaying;
   if (state.view) renderActions(state.view);
 }
 
-/** Отправляет устный ответ. Не дошёл — текст остаётся в поле, и его можно отправить снова. */
+/**
+ * Отправляет устный ответ. Не дошёл — текст остаётся в поле, и его можно отправить снова.
+ * Прежний запрос при этом может быть ещё жив: экран меняет только последняя попытка,
+ * а от прежней важно одно — что сервер ответ принял.
+ */
 async function sayAnswer() {
-  if (state.isSaying || !state.view) return;
+  if (!state.connection || !state.view || isAnswerLocked(state.view)) return;
   const text = inputText('#sayText');
   if (!text) {
     toast('Напишите ответ');
@@ -2393,16 +2437,31 @@ async function sayAnswer() {
   }
   const { visit } = state;
   const { timerId: timer } = state.view;
+  state.sayAttempt += 1;
+  const attempt = state.sayAttempt;
+  /** @param {string} [problem] */
+  const finish = (problem) => {
+    if (attempt !== state.sayAttempt) return;
+    if (problem && state.saidTimer !== timer) toast(problem);
+    setSaying(false);
+  };
   setSaying(true);
   const unlock = setTimeout(() => {
-    if (visit !== state.visit) return;
-    // Ответ мог дойти, а затеряться только подтверждение: тогда поля на экране уже нет.
-    if (find('#sayText', HTMLInputElement)) toast('Сервер не отвечает. Попробуйте отправить ещё раз');
-    setSaying(false);
+    const isOpen = !!find('#sayText', HTMLInputElement); // время могло и выйти
+    finish(isOpen ? 'Сервер не отвечает. Попробуйте отправить ещё раз' : undefined);
   }, SAY_WAIT);
-  await send({ type: 'say', text, timer });
+  let problem;
+  try {
+    await perform({ type: 'say', text, timer });
+  } catch (error) {
+    if (!(error instanceof AnswerSentError)) problem = errorText(error);
+  }
   clearTimeout(unlock);
-  if (visit === state.visit) setSaying(false);
+  if (!problem && visit === state.visit) {
+    state.saidTimer = timer;
+    if (state.view) renderActions(state.view);
+  }
+  finish(problem);
 }
 
 /**

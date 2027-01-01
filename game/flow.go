@@ -42,12 +42,15 @@ var (
 	errUnknownBid    = errors.New("Неизвестная ставка")
 	errAlreadyTried  = errors.New("Вы уже отвечали на этот вопрос")
 	errAnswerEmpty   = errors.New("Напишите ответ")
-	errAnswerSent    = errors.New("Ответ уже отправлен, изменить его нельзя")
 	errAnswerLate    = errors.New("Ответ не принят: сейчас отвечаете не вы")
 	errFalseStart    = errors.New("Фальстарт! Кнопка заблокирована на секунду")
 	errRemoveTheme   = errors.New("Эту тему убрать нельзя")
 	errStakeRange    = errors.New("Ставка должна быть от 1 до вашего счёта")
 )
+
+// ErrAnswerSent refuses a second answer of the same player. To someone who was
+// only repeating a request it means that the first one has arrived.
+var ErrAnswerSent = errors.New("Ответ уже отправлен, изменить его нельзя")
 
 const (
 	maxChatLen   = 500 // символов в сообщении чата
@@ -230,7 +233,7 @@ func (r *Room) onSay(by actor, a Action) error {
 	case r.phase != PhaseQuestion || by.seat < 0 || r.cur.answerer != by.seat:
 		return errAnswerLate
 	case r.answerWaits():
-		return errAnswerSent
+		return ErrAnswerSent
 	case a.Timer != 0 && r.timer != nil && a.Timer != r.timer.id:
 		return errAnswerLate // it was on its way since an earlier question
 	case text == "":
