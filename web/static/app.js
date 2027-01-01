@@ -118,6 +118,14 @@ const store = {
 };
 
 /** Изменяемое состояние клиента. */
+/**
+ * Отправка ответа в один ход: ход — это timerId, пока отвечать нам. Запись живёт, пока состояние с сервера
+ * показывает этот же ход; сменился ход или виден принятый ответ — её нет, и запоздавшим запросам менять нечего.
+ * open — можно отправить (снова), pending — последняя попытка в пути, accepted — сервер ответ принял,
+ * но в состоянии его ещё нет, checking — то же, и поток открыт заново: первое же состояние из него решит.
+ * @typedef {{ timer: number, attempts: number, status: 'open' | 'pending' | 'accepted' | 'checking' }} Answer
+ */
+
 const state = {
   /** @type {ReturnType<typeof setInterval> | undefined} */
   homeTimer: undefined,
@@ -137,6 +145,8 @@ const state = {
   hiddenAt: 0,
   /** Игрок нажал «Ответить» и ещё не знает, успел ли. */
   hasBuzzed: false,
+  /** Отправка ответа в этот ход; нет записи — ещё не отправляли. @type {Answer | undefined} */
+  answer: undefined,
   /** Браузер уже разрешил звук: на странице был жест. */
   isSoundOn: false,
   /** Когда игру последний раз поставили на паузу или продолжили. */
@@ -153,6 +163,9 @@ const state = {
 
 /** Сервер ответил, что такой комнаты у него нет. */
 class GoneError extends Error {}
+
+/** Ответ этого игрока на вопрос уже у сервера: дошла прежняя попытка. */
+class AnswerSentError extends Error {}
 
 /** Сервер не принял ключ хозяина. */
 class HostKeyError extends Error {}
@@ -205,6 +218,7 @@ async function api(method, url, { body, token, isHost = false } = {}) {
   }
   // 404 без нашего объяснения прислал не сервер, а туннель, за которым его сейчас нет.
   if (response.status === 404 && data.error) throw new GoneError(data.error);
+  if (data.code === 'answerSent') throw new AnswerSentError(data.error);
   if (response.status === 401) throw new HostKeyError(data.error || 'Нужен ключ хозяина');
   if (!response.ok) throw new Error(data.error || statusText(response.status));
   return data;
@@ -776,6 +790,7 @@ function closeRoom() {
   state.connection = undefined;
   state.view = undefined;
   state.hasBuzzed = false;
+  state.answer = undefined;
   state.pauseChangedAt = 0;
   heldMedia.clear();
   for (const element of Object.values(mediaPlayers)) unload(element);
@@ -831,6 +846,7 @@ function listen(id, token, clientId) {
   // Токен потоку передаёт cookie, которую поставил ответ на запрос комнаты. У каждого
   // участника она своя, поэтому вкладка и после обрыва связи вернётся за своего игрока.
   state.connection?.events.close();
+  if (state.answer?.status === 'accepted') state.answer.status = 'checking';
   const events = new EventSource(`/api/rooms/${id}/events?client=${encodeURIComponent(clientId)}`);
   state.connection = { id, token, clientId, events };
   let breaks = 0;
@@ -843,6 +859,7 @@ function listen(id, token, clientId) {
     const view = JSON.parse(event.data);
     const isNewPhase = state.view?.phase !== view.phase;
     if ((state.view?.paused ?? false) !== view.paused) state.pauseChangedAt = Date.now();
+    noticeAnswer(view);
     state.view = view;
     state.clockOffset = view.serverNow - Date.now();
     renderRoom(view);
@@ -878,12 +895,11 @@ function listen(id, token, clientId) {
 
 // Ушедшую страницу браузер может заморозить ради кнопки «Назад» вместе с открытым
 // потоком, и участник ещё долго числился бы в сети. Поток закрываем сами, а если
-// страницу вернули — подключаемся заново.
+// страницу вернули — подключаемся заново. Экран при этом остаётся: в поле может быть начатый ответ.
 addEventListener('pagehide', () => state.connection?.events.close());
 addEventListener('pageshow', (event) => {
   if (!event.persisted || !state.connection) return;
   const { id, token } = state.connection;
-  closeRoom();
   openRoom(id, token);
 });
 
@@ -909,18 +925,23 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /**
+ * Отправляет действие; отказ и обрыв связи — исключение.
+ * @param {Action} action
+ */
+async function perform(action) {
+  if (state.outage) throw new Error(OUTAGES[state.outage][0]);
+  const { id, token } = need(state.connection);
+  await api('POST', `/api/rooms/${id}/action`, { body: action, token });
+}
+
+/**
  * @param {Action} action
  * @returns {Promise<boolean>} принял ли сервер действие
  */
 async function send(action) {
   if (!state.connection) return false;
-  if (state.outage) {
-    toast(OUTAGES[state.outage][0]);
-    return false;
-  }
-  const { id, token } = state.connection;
   try {
-    await api('POST', `/api/rooms/${id}/action`, { body: action, token });
+    await perform(action);
     return true;
   } catch (error) {
     toast(errorText(error));
@@ -1219,11 +1240,16 @@ function renderRoom(view) {
   patch(get('#r-me', HTMLElement), myScoreHtml(view));
   const isHadAnswerForm = !!find('#sayText', HTMLInputElement);
   patch(get('#r-host', HTMLElement), hostControlsHtml(view));
-  patch(get('#r-actions', HTMLElement), noticeHtml(view) + frozen(view, ACTIONS[view.phase]?.(view) ?? ''));
+  renderActions(view);
   if (!isHadAnswerForm) focusAnswer();
   patch(get('#r-side', HTMLElement), sideHtml(view));
   renderFeed(view);
   stage.classList.toggle('armed', view.phase === 'question' && !!view.question?.buttonsOpen && !view.paused);
+}
+
+/** @param {View} view */
+function renderActions(view) {
+  patch(get('#r-actions', HTMLElement), noticeHtml(view) + frozen(view, ACTIONS[view.phase]?.(view) ?? ''));
 }
 
 /**
@@ -1695,7 +1721,7 @@ const PLAYER_STATUS = {
   },
   question(s, view) {
     const q = need(view.question);
-    if (q.answerer === s.index) return 'отвечает';
+    if (q.answerer === s.index) return q.spoken ? 'ждёт решения' : 'отвечает';
     if (q.fixed === s.index) return 'отвечает после чтения';
     return s.tried ? 'уже отвечал' : '';
   },
@@ -1916,37 +1942,72 @@ function showmanControls(view) {
     return `${status('Идёт чтение вопроса')}<button class="btn" ${act({ type: 'openButtons' })}>${q.fixed >= 0 ? 'Дать слово игроку' : 'Открыть кнопки'}</button>`;
   }
   if (q.answerer < 0) return status('Кнопки открыты — ждём нажатия');
-  return `${status(`Отвечает ${esc(nameOf(view, q.answerer))}`)}${view.timerManual ? '<span class="hint">Время не ограничивает ответ — решаете вы</span>' : ''}
+  const name = esc(nameOf(view, q.answerer));
+  return `${status(q.spoken ? `${name} ждёт вашего решения` : `Отвечает ${name}`)}${view.timerManual ? '<span class="hint">Время не ограничивает ответ — решаете вы</span>' : ''}
           <button class="btn ok" ${act({ type: 'judge', correct: true })}>Верно +${fmt(q.price)}</button>
           <button class="btn bad" ${act({ type: 'judge', correct: false })}>Неверно${q.noRisk ? '' : ` −${fmt(q.price)}`}</button>`;
 }
 
+/**
+ * Отправленный ответ у ведущего: таймера больше нет, игра стоит, пока он не решит.
+ * @param {View} view
+ */
+const sentAnswerHtml = (view) => (need(view.question).spoken ? `<div class="to-judge">${spokenHtml(view)}</div>` : '');
+
 /** @param {View} view */
 const showmanQuestionActions = (view) =>
-  `${answerBox(need(view.question))}${spokenHtml(view)}<div class="row">${showmanControls(view)}<button class="btn small ghost" ${act({ type: 'skip' })}>Показать ответ</button></div>`;
+  `${answerBox(need(view.question))}${sentAnswerHtml(view)}<div class="row">${showmanControls(view)}<button class="btn small ghost" ${act({ type: 'skip' })}>Показать ответ</button></div>`;
 
 /** @param {View} view */
 function viewerQuestionActions(view) {
   const { answerer } = need(view.question);
-  return spokenHtml(view) + status(answerer >= 0 ? `Отвечает ${esc(nameOf(view, answerer))}` : 'Идёт вопрос');
+  return spokenHtml(view) + status(answerer >= 0 ? answererText(view) : 'Идёт вопрос');
+}
+
+/**
+ * Кто отвечает и чего ждёт игра; для тех, кто не отвечает и не ведёт.
+ * @param {View} view
+ */
+function answererText(view) {
+  const { answerer, spoken } = need(view.question);
+  const name = esc(nameOf(view, answerer));
+  return spoken ? `${name}: ответ ждёт ведущего` : `Отвечает ${name}`;
+}
+
+/**
+ * Поле ответа. Отправленный ответ изменить нельзя, поэтому вместо поля — он сам.
+ * @param {View} view
+ */
+function sayHtml(view) {
+  const { spoken } = need(view.question);
+  if (!spoken) {
+    const isShut = isAnswerLocked();
+    return `${status('Ваш ответ! Скажите его вслух или напишите — ведущий проверит')}
+          <form class="inline-form" data-form="say">
+            <label class="sr-only" for="sayText">Ваш ответ</label>
+            <input class="input" id="sayText" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off"${isShut ? ' readonly' : ''}>
+            <button class="btn primary" type="submit"${isShut ? ' disabled>Отправляем…' : '>Отправить'}</button>
+          </form>`;
+  }
+  const { showman } = view;
+  const isAway = showman && !showman.online;
+  return `${status('Ответ отправлен, ждём ведущего')}
+          <label class="sr-only" for="sentText">Отправленный ответ</label>
+          <input class="input sent" id="sentText" value="${esc(spoken)}" readonly>
+          ${isAway ? `<p class="hint">Ведущий ${offlineText(showman)}. Очки за ожидание не снимаются.</p>` : ''}`;
 }
 
 /** @param {View} view */
 function playerQuestionActions(view) {
   const q = need(view.question);
   const { seat } = view.me;
-  if (q.answerer === seat) {
-    return `${status('Ваш ответ! Скажите его вслух или напишите — ведущий проверит')}
-          <form class="inline-form" data-form="say">
-            <label class="sr-only" for="sayText">Ваш ответ</label>
-            <input class="input" id="sayText" data-keep maxlength="200" placeholder="Ваш ответ" autocomplete="off">
-            <button class="btn primary" type="submit">Отправить</button>
-          </form>${spokenHtml(view)}`;
-  }
+  if (q.answerer === seat) return sayHtml(view);
   if (q.fixed === seat) {
     return spokenHtml(view) + status('Вы отвечаете на этот вопрос, когда закончится чтение');
   }
-  if (q.fixed >= 0) return spokenHtml(view) + status(`Отвечает ${esc(nameOf(view, q.fixed))}`);
+  if (q.fixed >= 0) {
+    return spokenHtml(view) + status(q.spoken ? answererText(view) : `Отвечает ${esc(nameOf(view, q.fixed))}`);
+  }
   return `${spokenHtml(view)}${buzzHtml(view)}
         <p class="hint"><span class="keyboard-hint">Пробел — тоже кнопка. </span>Нажатие до того, как рамка табло загорится, — фальстарт и блокировка на секунду.</p>`;
 }
@@ -1958,6 +2019,7 @@ function buzzHtml(view) {
   const isDisabled = hasTried || q.answerer >= 0 || view.paused;
   let label = q.buttonsOpen ? 'Ответить' : 'Ждите — рано жать';
   if (hasTried) label = 'Вы уже отвечали';
+  else if (q.spoken) label = 'Ответ ждёт ведущего';
   else if (q.answerer >= 0) label = `Отвечает ${nameOf(view, q.answerer)}`;
   else if (view.paused) label = 'Пауза';
   return `<button class="buzz ${!isDisabled && q.buttonsOpen ? 'armed' : ''}" id="buzz" ${act({ type: 'buzz' })} ${isDisabled ? 'disabled' : ''}>${esc(label)}</button>`;
@@ -2329,6 +2391,105 @@ function sendChat() {
 const inputText = (selector) => get(selector, HTMLInputElement).value.trim();
 
 /**
+ * Сколько ждать ответа на запрос, прежде чем отпереть поле, или состояния с принятым ответом, прежде
+ * чем спросить его снова, мс. По плохой связи запрос может висеть минутами, а время на ответ идёт.
+ * Дошли обе попытки — сервер возьмёт первую.
+ */
+const SAY_WAIT = 4000;
+
+/** Поле заперто: ответ в пути или уже принят. */
+const isAnswerLocked = () => !!state.answer && state.answer.status !== 'open';
+
+/**
+ * Ход, в который пользователь может отправить ответ.
+ * @param {View | undefined} view
+ */
+function answerTurn(view) {
+  const q = view?.question;
+  return q && !q.spoken && q.answerer >= 0 && q.answerer === view.me.seat ? view.timerId : undefined;
+}
+
+/**
+ * Сверяет отправку ответа с новым состоянием; state.view ещё прежнее.
+ * @param {View} view
+ */
+function noticeAnswer(view) {
+  const turn = answerTurn(view);
+  const before = answerTurn(state.view);
+  // Один ход сменился другим без промежуточного состояния: начатое относилось к прежнему вопросу.
+  const input = find('#sayText', HTMLInputElement);
+  if (input && turn !== undefined && before !== undefined && turn !== before) input.value = '';
+  const { answer } = state;
+  if (!answer) return;
+  if (answer.timer !== turn) {
+    state.answer = undefined;
+  } else if (answer.status === 'checking') {
+    answer.status = 'open'; // сервер упал сразу после приёма и ответа не помнит
+    toast('Ответ не сохранился на сервере. Отправьте его ещё раз');
+  }
+}
+
+/**
+ * @param {Answer} answer
+ * @param {Answer['status']} next
+ */
+function setAnswer(answer, next) {
+  answer.status = next;
+  if (state.view) renderActions(state.view);
+}
+
+/**
+ * Ждёт состояние с принятым ответом. Не пришло — открывает поток заново, всё реже, пока оно не придёт.
+ * @param {Answer} answer
+ * @param {number} [pause]
+ */
+function awaitAnswer(answer, pause = SAY_WAIT) {
+  setTimeout(() => {
+    if (state.answer !== answer || answer.status === 'open' || !state.connection) return;
+    const { id, token, clientId } = state.connection;
+    if (!state.outage) listen(id, token, clientId); // без связи новая попытка уже назначена
+    awaitAnswer(answer, Math.min(pause * 2, RETRY_MAX));
+  }, pause);
+}
+
+/**
+ * Отправляет устный ответ. Не дошёл — текст остаётся в поле, и его можно отправить снова.
+ * Прежний запрос при этом может быть ещё жив: его неудача уже не важна, а то, что он принят, — важно.
+ */
+async function sayAnswer() {
+  const timer = answerTurn(state.view);
+  if (timer === undefined || !state.connection || isAnswerLocked()) return;
+  const text = inputText('#sayText');
+  if (!text) {
+    toast('Напишите ответ');
+    return;
+  }
+  const answer = (state.answer ??= { timer, attempts: 0, status: 'open' });
+  const attempt = ++answer.attempts;
+  /** @param {string} problem */
+  const fail = (problem) => {
+    if (state.answer !== answer || attempt !== answer.attempts || answer.status !== 'pending') return;
+    toast(problem);
+    setAnswer(answer, 'open');
+  };
+  setAnswer(answer, 'pending');
+  const unlock = setTimeout(() => fail('Сервер не отвечает. Попробуйте отправить ещё раз'), SAY_WAIT);
+  try {
+    await perform({ type: 'say', text, timer });
+  } catch (error) {
+    if (!(error instanceof AnswerSentError)) {
+      fail(errorText(error));
+      return;
+    }
+  } finally {
+    clearTimeout(unlock);
+  }
+  if (state.answer !== answer || answer.status === 'accepted' || answer.status === 'checking') return;
+  setAnswer(answer, 'accepted');
+  awaitAnswer(answer);
+}
+
+/**
  * Обработчики форм (data-form).
  * @type {Record<string, (form: HTMLFormElement) => void>}
  */
@@ -2340,7 +2501,7 @@ const FORMS = {
   bid: () => send({ type: 'bid', kind: 'raise', amount: Number(inputText('#bidAmount')) }),
   stake: () => send({ type: 'stake', amount: Number(inputText('#stakeAmount')) }),
   written: () => send({ type: 'writeAnswer', text: inputText('#writtenAnswer') }),
-  say: () => send({ type: 'say', text: inputText('#sayText') }),
+  say: sayAnswer,
 };
 
 document.addEventListener('submit', (event) => {

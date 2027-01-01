@@ -124,12 +124,14 @@ func (r *Room) seatHeld(i int) bool {
 		return r.isWrittenParticipant(i) && r.seats[i].answerSet
 	case PhaseWrittenJudge:
 		return r.isWrittenParticipant(i)
+	case PhaseQuestion:
+		return r.answerWaits() && r.cur.answerer == i
 	case PhaseAnswer:
 		return r.fin != nil
 	case PhaseGameOver:
 		return true
 	case PhaseLobby, PhaseRoundIntro, PhaseChoose, PhaseSecretTransfer, PhaseSecretPrice, PhaseAuction,
-		PhaseQuestion, PhaseFinalRemove, PhaseFinalStake:
+		PhaseFinalRemove, PhaseFinalStake:
 	}
 	return false
 }

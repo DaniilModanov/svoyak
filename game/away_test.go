@@ -740,6 +740,9 @@ func checkNotStuck(t *testing.T, when string) func(r *Room) {
 			refs = append(refs, r.auc.leader)
 		}
 		if r.phase == PhaseQuestion {
+			if r.timer == nil && !r.answerWaits() {
+				t.Fatalf("%s: nothing moves the question on: %+v", when, r.cur)
+			}
 			refs = append(refs, r.cur.fixed, r.cur.answerer)
 		}
 		for _, i := range refs {
@@ -773,7 +776,8 @@ func TestLeavingAtAnyMoment(t *testing.T) {
 		for step := range 220 {
 			a := randomAction(rng, g)
 			who := g.host
-			if a.Type == ActionSeat || a.Type == ActionStake || a.Type == ActionWriteAnswer || a.Type == ActionBuzz {
+			if a.Type == ActionSeat || a.Type == ActionStake || a.Type == ActionWriteAnswer || a.Type == ActionBuzz ||
+				a.Type == ActionSay {
 				who = g.players[rng.IntN(3)]
 			}
 			when := fmt.Sprintf("seed %d, step %d, after %+v", seed, step, a)
@@ -825,7 +829,12 @@ func randomAction(rng *rand.Rand, g *game) Action {
 			{Type: ActionBid, Kind: BidPass},
 			{Type: ActionBid, Kind: BidAllIn},
 		},
-		PhaseQuestion:     {{Type: ActionOpenButtons}, {Type: ActionBuzz}, {Type: ActionJudge, Correct: rng.IntN(2) == 0}},
+		PhaseQuestion: {
+			{Type: ActionOpenButtons},
+			{Type: ActionBuzz},
+			{Type: ActionSay, Text: "x"},
+			{Type: ActionJudge, Correct: rng.IntN(2) == 0},
+		},
 		PhaseWritten:      {{Type: ActionWriteAnswer, Text: "x"}},
 		PhaseWrittenJudge: {{Type: ActionJudgeWritten, Seat: seat, Correct: rng.IntN(2) == 0}},
 		PhaseAnswer:       {{Type: ActionNext}},

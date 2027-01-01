@@ -461,8 +461,10 @@ func (r *Room) cell(ti, qi int) (q *siq.Question, theme string) {
 	return &rd.Themes[ti].Questions[qi], rd.Themes[ti].Name
 }
 
+// restoreTimer: earlier versions let the timer go on after the answer had been
+// sent. In their saves it is there, but must not go off.
 func (r *Room) restoreTimer(t *savedCountdown) {
-	if t == nil {
+	if t == nil || r.answerWaits() {
 		return
 	}
 	r.timer = &countdown{id: r.timerID, full: t.Full, added: t.Added, rest: max(0, t.Rest), fn: r.timeUp()}
@@ -505,7 +507,7 @@ func (r *Room) consistent() bool {
 	if r.inPhase(PhaseLobby, PhaseGameOver) {
 		return true
 	}
-	timed := r.inPhase(PhaseRoundIntro, PhaseQuestion, PhaseWritten, PhaseAnswer, PhaseFinalStake)
+	timed := r.inPhase(PhaseRoundIntro, PhaseQuestion, PhaseWritten, PhaseAnswer, PhaseFinalStake) && !r.answerWaits()
 	return r.round() != nil && (!timed || r.timer != nil) && r.phaseConsistent()
 }
 

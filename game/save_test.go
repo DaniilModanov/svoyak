@@ -59,12 +59,10 @@ func (g *game) restore(data []byte) {
 }
 
 // connect brings everybody online.
-func (g *game) connect() (off map[*Client]func()) {
-	off = map[*Client]func(){}
+func (g *game) connect() {
 	for _, c := range append([]*Client{g.host}, g.players...) {
-		_, off[c] = g.r.Subscribe(c)
+		g.r.Subscribe(c)
 	}
-	return off
 }
 
 // ---- every stage ----
@@ -73,6 +71,7 @@ func (g *game) connect() (off map[*Client]func()) {
 const (
 	choosing     = "choosing"
 	reading      = "reading"
+	answering    = "answer"
 	auctionStage = "auction after a bid"
 )
 
@@ -185,7 +184,7 @@ func (g *game) seen() []View {
 func TestRestoredTimers(t *testing.T) {
 	t.Parallel()
 	phases := timedPhases()
-	manual := phases["answer"]
+	manual := phases[answering]
 	phases["manual answer"] = func(t *testing.T) *game {
 		t.Helper()
 		g := manual(t)
@@ -255,7 +254,8 @@ func (g *game) restartAfterMove(rng *rand.Rand, step int) {
 	g.t.Helper()
 	a := randomAction(rng, g)
 	who := g.host
-	if a.Type == ActionSeat || a.Type == ActionStake || a.Type == ActionWriteAnswer || a.Type == ActionBuzz {
+	if a.Type == ActionSeat || a.Type == ActionStake || a.Type == ActionWriteAnswer || a.Type == ActionBuzz ||
+		a.Type == ActionSay {
 		who = g.players[rng.IntN(3)]
 	}
 	g.try(who, a)
@@ -484,7 +484,8 @@ func TestRestoreRefusesDamage(t *testing.T) {
 		"reading, no timer":    {reading, func(s *Saved) { s.Timer = nil }},
 		"no such theme":        {reading, func(s *Saved) { s.Question.Theme = 7 }},
 		"no such question":     {reading, func(s *Saved) { s.Question.Index = -1 }},
-		"no such answerer":     {"answer", func(s *Saved) { s.Question.Answerer = 7 }},
+		"no such answerer":     {answering, func(s *Saved) { s.Question.Answerer = 7 }},
+		"silence, no timer":    {answering, func(s *Saved) { s.Timer = nil }},
 		"answer without timer": {"right answer", func(s *Saved) { s.Timer = nil }},
 		"nobody to give to":    {"secret transfer", func(s *Saved) { s.Secret.Candidates = nil }},
 		"secret to nobody":     {"secret price", func(s *Saved) { s.Secret.Recipient = -1 }},

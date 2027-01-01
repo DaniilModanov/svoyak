@@ -72,10 +72,10 @@ func TestGameSurvivesKill(t *testing.T) {
 		p = startIn(t, bin, p.uploads, p.saves)
 		for token, before := range want {
 			got := p.state(t, room, token)
-			if !got.Paused || got.TimeLeft <= 0 {
-				t.Errorf("%v: paused = %v, %d ms left", sig, got.Paused, got.TimeLeft)
+			if !got.Paused {
+				t.Errorf("%v: the game goes on without the showman", sig)
 			}
-			got.Paused, got.TimeLeft = false, 0
+			got.Paused = false
 			if !reflect.DeepEqual(got, before) {
 				t.Errorf("%v: after restart\n%+v\nbefore\n%+v", sig, got, before)
 			}

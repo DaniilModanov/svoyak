@@ -152,7 +152,7 @@ func timedPhases() map[string]func(t *testing.T) *game {
 		},
 		reading:            ask(""),
 		"buttons":          ask("", open),
-		"answer":           ask("", open, Action{Type: ActionBuzz}),
+		answering:          ask("", open, Action{Type: ActionBuzz}),
 		"own question":     ask(siq.QForYourself, open),
 		"right answer":     ask("", Action{Type: ActionSkip}),
 		"question for all": ask(siq.QForAll),
@@ -565,8 +565,10 @@ func TestConcurrentPause(t *testing.T) {
 	}
 	spam(g.host, func(i int) Action { return Action{Type: ActionPick, Question: i % 40} })
 	spam(g.host, func(int) Action { return Action{Type: ActionOpenButtons} })
+	spam(g.host, func(i int) Action { return Action{Type: ActionJudge, Correct: i%2 == 0} })
 	for i, c := range g.players {
 		spam(c, func(int) Action { return Action{Type: ActionBuzz} })
+		spam(c, func(int) Action { return Action{Type: ActionSay, Text: rightAnswer} })
 		wg.Go(func() { g.comeAndGo(c, i) })
 	}
 	wg.Wait()

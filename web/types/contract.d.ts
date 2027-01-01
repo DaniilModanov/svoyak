@@ -90,6 +90,7 @@ export interface HostResp {
 
 export interface ErrorResp {
   error: string;
+  code?: string;
 }
 
 export interface PackInfo {
