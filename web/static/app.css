@@ -1678,9 +1678,14 @@ button.final-theme:hover {
   }
 
   .inline-form .btn,
-  .host-controls .btn,
-  .actions .row .btn {
+  .host-controls .btn {
     flex: 1;
+  }
+
+  /* Не уже своей надписи: кнопке не хватило места рядом с текстом — она уходит на новую строку. */
+  .actions .row .btn {
+    flex: 1 0 auto;
+    max-width: 100%;
   }
 }
 
