@@ -483,7 +483,7 @@ h3 {
     'actions side' auto / minmax(0, 1fr) clamp(260px, 25vw, 320px);
 
   /* Меньше окно вопроса не сжимается: сначала листаются заметки ведущего в панели, потом страница. */
-  --stage-min: 285px;
+  --stage-min: 265px;
 
   min-height: 560px;
 }
@@ -1569,6 +1569,15 @@ button.final-theme:hover {
     max-height: 26svh;
   }
 
+  .notes .spoken {
+    font-size: 16px;
+    line-height: 1.35;
+  }
+
+  .actions-body:has(.to-judge) .status-line {
+    display: none;
+  }
+
   .side {
     border-left: 0;
     border-top: 1px solid var(--line);
@@ -1819,10 +1828,6 @@ button.final-theme:hover {
     flex-direction: row;
   }
 
-  .actions-body:has(.to-judge) .status-line {
-    display: none;
-  }
-
   .notes {
     max-height: 20svh;
   }
@@ -1834,6 +1839,14 @@ button.final-theme:hover {
   .notes > .answer-box,
   .notes .spoken {
     padding: var(--s1) var(--s3);
+  }
+
+  .q-body {
+    gap: var(--s2);
+  }
+
+  .q-head .theme-name {
+    font-size: 14px;
   }
 
   .remote {
@@ -1875,6 +1888,11 @@ button.final-theme:hover {
   .actions .row .btn {
     flex: 1 0 auto;
     max-width: 100%;
+  }
+
+  /* «Верно» и «Неверно» стоят рядом и с широким системным шрифтом. */
+  .actions .btn:is(.ok, .bad) {
+    padding-inline: var(--s2);
   }
 }
 

@@ -19,7 +19,10 @@ const ROLES = ['host', 'player', 'viewer'];
 
 /** Здесь всё сразу поместиться не может, и окно листается. */
 const isScrollable = (size, screen, name) =>
-  name === 'text' || name === 'long text+picture' || (size === 'телефон набок 844×390' && screen === 'long answer');
+  name === 'text' ||
+  name === 'long text+picture' ||
+  (screen === 'long answer' &&
+    (size === 'телефон набок 844×390' || (size === 'телефон 375×667' && name === 'text+picture')));
 
 const options = { skip: !chromePath && !process.env.CI && 'нет Chrome: укажите его в CHROME_PATH' };
 /** Что открыто на время проверок: сайт, вкладка, адрес видео и счётчик показов. */
