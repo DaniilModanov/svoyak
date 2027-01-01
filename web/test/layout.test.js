@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromePath, openPage, startSite } from './browser.js';
-import { CONTENT, finalJudge, SCREENS } from './layout-views.js';
+import { CONTENT, crowd, finalJudge, SCREENS } from './layout-views.js';
 
 const SIZES = {
   'окно 1020×650': { width: 1020, height: 650 },
@@ -65,12 +65,19 @@ async function settle(mark) {
       requestAnimationFrame(resolve);
     });
   }
-  await new Promise((resolve) => {
-    requestAnimationFrame(resolve);
-  });
-  await new Promise((resolve) => {
-    requestAnimationFrame(resolve);
-  });
+  // После смены размера окна высота панели доходит до CSS через кадр-другой: ждём, пока всё замрёт.
+  // eslint-disable-next-line unicorn/consistent-function-scoping -- функцию передают в браузер целиком
+  const measure = () =>
+    ['#r-panel', '#r-stage', '#r-players'].map((id) => document.querySelector(id).offsetHeight).join(' ');
+  let last = '';
+  for (let still = 0; still < 2;) {
+    await new Promise((resolve) => {
+      requestAnimationFrame(resolve);
+    });
+    const now = measure();
+    still = now === last ? still + 1 : 0;
+    last = now;
+  }
 }
 
 /** Что на экране не так; пустой список — всё хорошо. Выполняется на странице. */
@@ -91,7 +98,10 @@ function findProblems(isLong) {
   check(head.top >= box(stage).top && head.bottom <= area.top + 1, 'тема и цена закрыты');
   check(body.scrollTop === 0 && box(body.firstElementChild).top >= area.top - 1, 'начало вопроса срезано');
   check(area.bottom <= (isPanelBelow ? panel.top : innerHeight) + 1, 'окно вопроса уходит под панель');
-  check(area.height >= 140, `окно вопроса слишком низкое: ${area.height}`);
+  check(
+    area.height >= 140 || body.scrollHeight <= body.clientHeight + 1,
+    `окно вопроса слишком низкое: ${area.height}`,
+  );
   check(body.scrollWidth <= body.clientWidth, 'вопрос шире окна');
   check(isLong || body.scrollHeight <= body.clientHeight + 1, 'содержимое не поместилось');
   for (const media of body.querySelectorAll('.q-media, .q-frame')) {
@@ -109,6 +119,44 @@ function findProblems(isLong) {
   if (card) check(box(card).top >= box(card.parentElement).top, 'карточка отвечающего срезана');
   return problems;
 }
+
+/** Помещается ли всё в карточках игроков. Выполняется на странице. */
+function findCardProblems() {
+  // eslint-disable-next-line unicorn/consistent-function-scoping -- функцию передают в браузер целиком
+  const box = (element) => element.getBoundingClientRect();
+  const problems = [];
+  const check = (isFine, problem) => {
+    if (!isFine) problems.push(problem);
+  };
+  for (const player of document.querySelectorAll('.player')) {
+    const { left, right, top, bottom } = box(player);
+    const name = player.querySelector('.name').textContent.slice(0, 12);
+    const tools = [...player.querySelectorAll(':scope > .tools button')];
+    for (const button of tools) {
+      const { left: start, right: end, top: above, bottom: below } = box(button);
+      const isInside = start >= left && end <= right && above >= top && below <= bottom;
+      check(isInside, `кнопка «${button.textContent}» вылезла из карточки «${name}»`);
+    }
+    for (const line of player.querySelectorAll(':scope > .name, :scope > .score')) {
+      const text = box(line);
+      const isCovered = tools.some((button) => {
+        const { left: start, right: end, top: above, bottom: below } = box(button);
+        return start < text.right && end > text.left && above < text.bottom && below > text.top;
+      });
+      check(!isCovered, `кнопки закрывают карточку «${name}»`);
+      check(text.width >= 70, `для имени и счёта «${name}» осталось ${text.width}`);
+    }
+    const score = player.querySelector('.score');
+    check(score.scrollWidth <= score.clientWidth, `счёт «${score.textContent}» не помещается`);
+  }
+  return problems;
+}
+
+/** Всё, что не так на экране. */
+const findAll = async (isLong) => [
+  ...(await open.page.run(findProblems, isLong)),
+  ...(await open.page.run(findCardProblems)),
+];
 
 async function show(view) {
   open.shown += 1;
@@ -169,7 +217,7 @@ for (const [size, metrics] of Object.entries(SIZES)) {
     const failed = [];
     for (const { title, name, view, role, screen } of cases()) {
       await show(view(role, contentOf(name)));
-      const problems = await open.page.run(findProblems, isScrollable(size, screen, name));
+      const problems = await findAll(isScrollable(size, screen, name));
       if (problems.length > 0) failed.push(`${title}: ${problems.join('; ')}`);
     }
     assert.deepEqual(failed, []);
@@ -182,8 +230,38 @@ test('самый длинный ответ игрока ведущий чита�
     const view = SCREENS.judging('host', CONTENT['text+picture']);
     view.question.spoken = 'Ответ на двести букв '.repeat(10).slice(0, 200);
     await show(view);
-    assert.deepEqual(await open.page.run(findProblems, false), [], size);
+    assert.deepEqual(await findAll(false), [], size);
   }
+});
+
+test('карточки игроков у ведущего вмещают имя, счёт и кнопки', options, async () => {
+  const failed = [];
+  for (const [size, metrics] of Object.entries(SIZES)) {
+    await open.page.resize(metrics);
+    for (const count of [1, 2, 3, 6]) {
+      const view = SCREENS.judging('host', CONTENT['text+picture']);
+      await show({ ...view, seats: crowd(count) });
+      const problems = await findAll(false);
+      const isPhone = metrics.isPhone ?? false;
+      const isWide = await open.page.run(() => {
+        const row = document.querySelector('#r-players');
+        return row.scrollWidth > row.clientWidth;
+      });
+      if (isPhone && isWide) problems.push('карточки шире экрана');
+      if (problems.length > 0) failed.push(`${size}, игроков ${count}: ${problems.join('; ')}`);
+    }
+  }
+  assert.deepEqual(failed, []);
+});
+
+test('короткий вопрос на телефоне не отодвигает игроков за экран', options, async () => {
+  await open.page.resize(SIZES['телефон 375×667']);
+  await show(SCREENS.question('player', CONTENT.small));
+  const { bottom, panel } = await open.page.run(() => ({
+    bottom: document.querySelector('.player').getBoundingClientRect().bottom,
+    panel: document.querySelector('#r-panel').getBoundingClientRect().top,
+  }));
+  assert.ok(bottom <= panel, `низ карточки ${bottom}, панель с ${panel}`);
 });
 
 const scrollTop = () => open.page.run(() => document.querySelector('.q-body').scrollTop);

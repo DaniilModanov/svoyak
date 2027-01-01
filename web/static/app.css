@@ -1174,8 +1174,17 @@ button.final-theme:hover {
   gap: var(--s1);
 }
 
+/* Ширина — по счёту, чтобы он не зашёл под кнопки; имя и подписи её не раздвигают. */
 .player:has(.tools) {
+  flex-basis: max-content;
+  min-width: 150px;
+  max-width: 280px;
   padding-right: 52px;
+}
+
+.player:has(.tools) > :not(.score, .tools) {
+  width: 0;
+  min-width: 100%;
 }
 
 /* «Пульт» и кнопка звука нужны только телефону, см. конец файла. */
@@ -1692,6 +1701,11 @@ button.final-theme:hover {
     padding: var(--s2);
   }
 
+  /* Короткий вопрос не отодвигает карточки игроков за экран. */
+  .stage-wrap:has(.q-body) {
+    min-height: min(32vh, var(--room));
+  }
+
   .stage {
     overflow-wrap: anywhere;
   }
@@ -1799,13 +1813,27 @@ button.final-theme:hover {
     gap: 0;
   }
 
+  /* У ведущего в карточке две кнопки под палец: ставим их под счётом, а карточку делаем шире. */
+  .players:has(.tools) {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+
+  .player:has(.tools) {
+    min-width: 0;
+    max-width: none;
+    padding-right: var(--s2);
+  }
+
   .player .tools {
     position: static;
     flex-direction: row;
+    justify-content: flex-start;
+    margin-top: auto;
+    padding-top: var(--s1);
   }
 
   .player .score {
-    font-size: 22px;
+    font-size: 20px;
   }
 
   .player .status {
@@ -1832,13 +1860,18 @@ button.final-theme:hover {
     max-height: 20svh;
   }
 
-  .notes > * {
+  .notes > *,
+  .notes > .to-judge.long {
     flex-basis: 100%;
   }
 
   .notes > .answer-box,
   .notes .spoken {
     padding: var(--s1) var(--s3);
+  }
+
+  .notes .long .spoken {
+    font-size: 15px;
   }
 
   .q-body {

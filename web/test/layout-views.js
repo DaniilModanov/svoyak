@@ -27,7 +27,7 @@ const ME = {
   viewer: { id: 'v', name: 'Зритель', role: 'viewer', seat: -1, isHost: false },
 };
 
-const seats = (changes) =>
+const seats = () =>
   ['Аня', 'Борис', 'Виктория'].map((name, index) => ({
     index,
     name,
@@ -40,7 +40,17 @@ const seats = (changes) =>
     stakeSet: true,
     answerSet: true,
     verdict: 0,
-    ...changes,
+  }));
+
+/** Сколько угодно игроков с длинными именами и крупными счетами; второй не в сети. */
+export const crowd = (count) =>
+  Array.from({ length: count }, (_, index) => ({
+    ...seats()[0],
+    index,
+    name: ['Константин Константинопольский', 'Аня', 'Оченьдлинноеимябезпробелов'][index % 3],
+    score: [-1_234_500, 9_999_900, 0][index % 3],
+    online: index !== 1,
+    ...(index === 1 && { freesAt: new Date(2030, 0, 1, 21, 5).getTime() }),
   }));
 
 function view(role, phase, question, changes = {}) {

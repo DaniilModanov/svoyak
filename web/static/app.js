@@ -2014,8 +2014,10 @@ function showmanControls(view) {
  * @param {View} view
  */
 function sentAnswerHtml(view) {
-  const { spoken } = need(view.question);
-  return spoken ? `<div class="to-judge${longClass(spoken, 90)}">${spokenHtml(view)}</div>` : '';
+  const { spoken, answerer } = need(view.question);
+  return spoken
+    ? `<div class="to-judge${longClass(nameOf(view, answerer) + spoken, 80)}">${spokenHtml(view)}</div>`
+    : '';
 }
 
 /** @param {View} view */
