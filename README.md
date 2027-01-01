@@ -294,7 +294,7 @@ make lint    # только линтеры; make fmt исправляет фор
 make web-lint # только веб-клиент: tsc, ESLint, Stylelint, html-validate, Prettier (то же — npm run lint)
 make contract # обновить типы протокола для клиента по структурам Go
 make test    # тесты под -race и порог покрытия (COVERAGE_MIN в Makefile)
-make web-test # тесты веб-клиента (node --test)
+make web-test # тесты веб-клиента (node --test); вёрстку проверяет Chrome без экрана, путь к нему можно задать в CHROME_PATH
 make fuzz    # короткий прогон fuzz-тестов парсера и комнаты (FUZZTIME=1m make fuzz — подольше)
 ```
 
@@ -327,7 +327,7 @@ game/            правила игры
 server/          HTTP API, SSE, хранилище пакетов, сохранение игр (saves.go), ключ хозяина (host.go), лимиты (limits.go, streams.go), остановка (shutdown.go)
 scripts/         funnel-server.sh: запуск для игры через интернет
 web/static/      клиент: index.html, app.css (дизайн-токены в :root), app.js
-web/test/        тесты app.js с заглушками браузера
+web/test/        тесты app.js с заглушками браузера и проверки вёрстки в Chrome
 web/types/       типы протокола для проверки app.js, генерируются (`make contract`)
 game_examples/   пакеты для списка на главной
 ```

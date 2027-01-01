@@ -130,6 +130,7 @@ const elements = {
   '#r-stage': new FakeElement(),
   '#r-players': new FakeElement(),
   '#r-actions': new FakeElement(),
+  '#r-panel': new FakeElement(),
   '#r-side': new FakeElement(),
   '#r-feed': new FakeElement(),
   '#r-me': new FakeElement(),
@@ -169,6 +170,11 @@ Object.assign(globalThis, {
   HTMLMediaElement: FakePlayer,
   HTMLFieldSetElement: FakeElement,
   scrollTo() {},
+  ResizeObserver: class {
+    observe() {}
+
+    disconnect() {}
+  },
   CSS: { escape: (text) => text },
   visualViewport: new EventTarget(),
   EventSource: FakeEventSource,
