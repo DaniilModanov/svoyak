@@ -186,7 +186,8 @@ async function launch(executable, timeout) {
       '--autoplay-policy=no-user-gesture-required',
       'about:blank',
     ],
-    { stdio: ['ignore', 'ignore', 'pipe'] },
+    // Убитый Chrome оставляет свой сокет во временной папке: пусть она будет внутри профиля.
+    { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, TMPDIR: profile } },
   );
   try {
     const { socket, call } = await within(timeout, connect(chrome));
