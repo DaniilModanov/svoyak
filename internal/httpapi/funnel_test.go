@@ -141,7 +141,7 @@ func (p *funnelPlayer) enter(t *testing.T, path string, req any) (roomID string)
 	return res.RoomID
 }
 
-func (p *funnelPlayer) act(t *testing.T, a game.Action) {
+func (p *funnelPlayer) act(t *testing.T, a entity.Action) {
 	t.Helper()
 	if code := p.call(t, http.MethodPost, p.room+"/action", a, nil); code != http.StatusOK {
 		t.Fatalf("%s: %d", a.Type, code)
@@ -231,24 +231,24 @@ func TestFunnelGame(t *testing.T) {
 	hostSees.until(t, "Анна в сети", func(v *game.View) bool { return v.Seats[0].Online })
 
 	annaSees.stayQuiet(t, 5*tinyTimeouts().Write)
-	host.act(t, game.Action{Type: game.ActionChat, Text: "Начинаем"})
+	host.act(t, entity.Action{Type: entity.ActionChat, Text: "Начинаем"})
 	annaSees.until(t, "чат", func(v *game.View) bool { return v.Feed[len(v.Feed)-1].Text == "Начинаем" })
 
-	host.act(t, game.Action{Type: game.ActionStart})
+	host.act(t, entity.Action{Type: entity.ActionStart})
 	hostSees.until(t, "табло", func(v *game.View) bool { return v.Phase == entity.PhaseChoose })
-	host.act(t, game.Action{Type: game.ActionPick})
+	host.act(t, entity.Action{Type: entity.ActionPick})
 	view := annaSees.until(t, "вопрос", func(v *game.View) bool { return v.Phase == entity.PhaseQuestion })
 	anna.wantPicturePart(t, view.Pack.Logo)
 	for _, p := range []*funnelPlayer{host, anna} {
-		p.act(t, game.Action{Type: game.ActionReady, Timer: view.TimerID})
+		p.act(t, entity.Action{Type: entity.ActionReady, Timer: view.TimerID})
 	}
 	annaSees.until(t, "отсчёт", func(v *game.View) bool { return v.Loading == nil })
-	host.act(t, game.Action{Type: game.ActionOpenButtons})
+	host.act(t, entity.Action{Type: entity.ActionOpenButtons})
 	annaSees.until(t, "кнопка", func(v *game.View) bool { return v.Question != nil && v.Question.ButtonsOpen })
-	anna.act(t, game.Action{Type: game.ActionBuzz})
-	anna.act(t, game.Action{Type: game.ActionSay, Text: "Кот"})
+	anna.act(t, entity.Action{Type: entity.ActionBuzz})
+	anna.act(t, entity.Action{Type: entity.ActionSay, Text: "Кот"})
 	hostSees.until(t, "ответ", func(v *game.View) bool { return v.Question != nil && v.Question.Spoken == "Кот" })
-	host.act(t, game.Action{Type: game.ActionJudge, Correct: true})
+	host.act(t, entity.Action{Type: entity.ActionJudge, Correct: true})
 	annaSees.until(t, "очки", func(v *game.View) bool { return v.Seats[0].Score == 100 })
 
 	annaSees.leave()

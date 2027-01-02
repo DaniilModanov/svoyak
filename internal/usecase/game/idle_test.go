@@ -44,7 +44,7 @@ func TestIdleViewerDoesNotHoldRoom(t *testing.T) {
 			unsubscribe()
 		}
 		wait(emptyTTL - time.Minute)
-		g.ok(viewer, Action{Type: ActionChat, Text: "ау"})
+		g.ok(viewer, entity.Action{Type: entity.ActionChat, Text: "ау"})
 		_, again := g.r.Subscribe(viewer)
 		g.wantInUse("the table may still come back")
 		wait(2 * time.Minute)
@@ -63,10 +63,10 @@ func TestIdleQuietTable(t *testing.T) {
 		g, off := onlineGame(t, 1, plain(1), 0)
 		wait(quietTTL - time.Minute)
 		g.wantInUse("quiet, but not for long")
-		if g.r.Do(g.players[0], Action{Type: "нет такого"}) == nil {
+		if g.r.Do(g.players[0], entity.Action{Type: "нет такого"}) == nil {
 			t.Fatal("unknown action accepted")
 		}
-		g.ok(g.host, Action{Type: ActionChat, Text: "скоро начнём"})
+		g.ok(g.host, entity.Action{Type: entity.ActionChat, Text: "скоро начнём"})
 		wait(quietTTL - time.Minute)
 		g.wantInUse("the showman has said something")
 		wait(2 * time.Minute)

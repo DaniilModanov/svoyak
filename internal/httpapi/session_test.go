@@ -85,7 +85,7 @@ func TestTokenInURLRefused(t *testing.T) {
 	if code := call(t, http.MethodGet, base+"/events"+query, nil, nil); code != http.StatusForbidden {
 		t.Errorf("events: %d", code)
 	}
-	chat := game.Action{Type: game.ActionChat, Text: "привет"}
+	chat := entity.Action{Type: entity.ActionChat, Text: "привет"}
 	if code := call(t, http.MethodPost, base+"/action"+query, chat, nil); code != http.StatusForbidden {
 		t.Errorf("action: %d", code)
 	}

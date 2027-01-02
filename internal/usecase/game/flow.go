@@ -68,17 +68,17 @@ type actor struct {
 	showman bool
 }
 
-type actionHandler func(by actor, a Action) error
+type actionHandler func(by actor, a entity.Action) error
 
 // Do выполняет действие клиента.
-func (r *Room) Do(c *Client, a Action) error {
+func (r *Room) Do(c *Client, a entity.Action) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	handle, ok := r.actionHandlers()[a.Type]
 	if !ok {
 		return errUnknownAction
 	}
-	if r.suspended && (a.Type == ActionResume || a.Type == ActionVoteShowman || !worksOnPause(a.Type)) {
+	if r.suspended && (a.Type == entity.ActionResume || a.Type == entity.ActionVoteShowman || !worksOnPause(a.Type)) {
 		return errStopping
 	}
 	if r.paused && !worksOnPause(a.Type) {
@@ -96,40 +96,40 @@ func (r *Room) Do(c *Client, a Action) error {
 	return nil
 }
 
-func (r *Room) actionHandlers() map[ActionType]actionHandler {
-	return map[ActionType]actionHandler{
-		ActionChat:         r.onChat,
-		ActionSeat:         r.onSeat,
-		ActionStart:        r.onStart,
-		ActionRestart:      r.onRestart,
-		ActionPick:         r.onPick,
-		ActionTransfer:     r.onTransfer,
-		ActionSecretPrice:  r.onSecretPrice,
-		ActionBid:          r.onBid,
-		ActionBuzz:         r.onBuzz,
-		ActionSay:          r.onSay,
-		ActionWriteAnswer:  r.onWriteAnswer,
-		ActionRemoveTheme:  r.onRemoveTheme,
-		ActionStake:        r.onStake,
-		ActionReady:        r.onReady,
-		ActionVoteShowman:  r.onVoteShowman,
-		ActionSetScore:     showmanOnly(r.onSetScore),
-		ActionFreeSeat:     showmanOnly(r.onFreeSeat),
-		ActionNext:         showmanOnly(func(Action) error { return r.next() }),
-		ActionSkip:         showmanOnly(r.onSkip),
-		ActionPause:        showmanOnly(r.onPause),
-		ActionResume:       showmanOnly(r.onResume),
-		ActionAddTime:      showmanOnly(r.onAddTime),
-		ActionNextRound:    showmanOnly(r.onNextRound),
-		ActionBegin:        showmanOnly(r.onBegin),
-		ActionOpenButtons:  showmanOnly(r.onOpenButtons),
-		ActionJudge:        showmanOnly(r.onJudge),
-		ActionJudgeWritten: showmanOnly(r.onJudgeWritten),
+func (r *Room) actionHandlers() map[entity.ActionType]actionHandler {
+	return map[entity.ActionType]actionHandler{
+		entity.ActionChat:         r.onChat,
+		entity.ActionSeat:         r.onSeat,
+		entity.ActionStart:        r.onStart,
+		entity.ActionRestart:      r.onRestart,
+		entity.ActionPick:         r.onPick,
+		entity.ActionTransfer:     r.onTransfer,
+		entity.ActionSecretPrice:  r.onSecretPrice,
+		entity.ActionBid:          r.onBid,
+		entity.ActionBuzz:         r.onBuzz,
+		entity.ActionSay:          r.onSay,
+		entity.ActionWriteAnswer:  r.onWriteAnswer,
+		entity.ActionRemoveTheme:  r.onRemoveTheme,
+		entity.ActionStake:        r.onStake,
+		entity.ActionReady:        r.onReady,
+		entity.ActionVoteShowman:  r.onVoteShowman,
+		entity.ActionSetScore:     showmanOnly(r.onSetScore),
+		entity.ActionFreeSeat:     showmanOnly(r.onFreeSeat),
+		entity.ActionNext:         showmanOnly(func(entity.Action) error { return r.next() }),
+		entity.ActionSkip:         showmanOnly(r.onSkip),
+		entity.ActionPause:        showmanOnly(r.onPause),
+		entity.ActionResume:       showmanOnly(r.onResume),
+		entity.ActionAddTime:      showmanOnly(r.onAddTime),
+		entity.ActionNextRound:    showmanOnly(r.onNextRound),
+		entity.ActionBegin:        showmanOnly(r.onBegin),
+		entity.ActionOpenButtons:  showmanOnly(r.onOpenButtons),
+		entity.ActionJudge:        showmanOnly(r.onJudge),
+		entity.ActionJudgeWritten: showmanOnly(r.onJudgeWritten),
 	}
 }
 
-func showmanOnly(handle func(a Action) error) actionHandler {
-	return func(by actor, a Action) error {
+func showmanOnly(handle func(a entity.Action) error) actionHandler {
+	return func(by actor, a entity.Action) error {
 		if !by.showman {
 			return errNotShowman
 		}
@@ -139,16 +139,18 @@ func showmanOnly(handle func(a Action) error) actionHandler {
 
 // ---- действия участников ----
 
-func (r *Room) onChat(by actor, a Action) error {
+func (r *Room) onChat(by actor, a entity.Action) error {
 	if text := clip(strings.TrimSpace(a.Text), maxChatLen); text != "" {
-		r.pushFeed(FeedEntry{Kind: "chat", Author: by.client.Name, Text: text})
+		r.pushFeed(entity.FeedEntry{Kind: "chat", Author: by.client.Name, Text: text})
 	}
 	return nil
 }
 
-func (r *Room) onSeat(by actor, a Action) error { return r.changeSeat(by.client, a.Role, a.Seat) }
+func (r *Room) onSeat(by actor, a entity.Action) error {
+	return r.changeSeat(by.client, a.Role, a.Seat)
+}
 
-func (r *Room) onStart(by actor, _ Action) error {
+func (r *Room) onStart(by actor, _ entity.Action) error {
 	switch {
 	case r.phase != entity.PhaseLobby:
 		return errWrongPhase
@@ -164,7 +166,7 @@ func (r *Room) onStart(by actor, _ Action) error {
 	}
 }
 
-func (r *Room) onRestart(by actor, _ Action) error {
+func (r *Room) onRestart(by actor, _ entity.Action) error {
 	if r.phase != entity.PhaseGameOver {
 		return errWrongPhase
 	}
@@ -181,7 +183,7 @@ func (r *Room) onRestart(by actor, _ Action) error {
 	return nil
 }
 
-func (r *Room) onPick(by actor, a Action) error {
+func (r *Room) onPick(by actor, a entity.Action) error {
 	if r.phase != entity.PhaseChoose {
 		return errWrongPhase
 	}
@@ -191,7 +193,7 @@ func (r *Room) onPick(by actor, a Action) error {
 	return r.pick(a.Theme, a.Question)
 }
 
-func (r *Room) onTransfer(by actor, a Action) error {
+func (r *Room) onTransfer(by actor, a entity.Action) error {
 	if r.phase != entity.PhaseSecretTransfer {
 		return errWrongPhase
 	}
@@ -201,7 +203,7 @@ func (r *Room) onTransfer(by actor, a Action) error {
 	return r.transfer(a.Seat)
 }
 
-func (r *Room) onSecretPrice(by actor, a Action) error {
+func (r *Room) onSecretPrice(by actor, a entity.Action) error {
 	if r.phase != entity.PhaseSecretPrice {
 		return errWrongPhase
 	}
@@ -211,7 +213,7 @@ func (r *Room) onSecretPrice(by actor, a Action) error {
 	return r.setSecretPrice(a.Amount)
 }
 
-func (r *Room) onBid(by actor, a Action) error {
+func (r *Room) onBid(by actor, a entity.Action) error {
 	if r.phase != entity.PhaseAuction {
 		return errWrongPhase
 	}
@@ -223,7 +225,7 @@ func (r *Room) onBid(by actor, a Action) error {
 
 // onBuzz ignores the button while the question is loading: whoever has the
 // picture first must not get ahead, and nobody has seen anything to be early for.
-func (r *Room) onBuzz(by actor, _ Action) error {
+func (r *Room) onBuzz(by actor, _ entity.Action) error {
 	if by.seat < 0 || r.phase != entity.PhaseQuestion || r.loading() != nil {
 		return nil
 	}
@@ -233,7 +235,7 @@ func (r *Room) onBuzz(by actor, _ Action) error {
 // onSay takes the answer of the player who has the floor, once. From then on
 // the game waits for the showman's verdict: the timer is gone, and if it has
 // fired but is still waiting for the lock, it does nothing.
-func (r *Room) onSay(by actor, a Action) error {
+func (r *Room) onSay(by actor, a entity.Action) error {
 	text := clip(strings.TrimSpace(a.Text), maxAnswerLen)
 	switch {
 	case r.phase != entity.PhaseQuestion || by.seat < 0 || r.cur.answerer != by.seat:
@@ -257,7 +259,7 @@ func (r *Room) answerWaits() bool {
 	return r.phase == entity.PhaseQuestion && r.cur != nil && r.cur.answerer >= 0 && r.cur.spoken != ""
 }
 
-func (r *Room) onWriteAnswer(by actor, a Action) error {
+func (r *Room) onWriteAnswer(by actor, a entity.Action) error {
 	if r.phase != entity.PhaseWritten || !r.isWrittenParticipant(by.seat) {
 		return errWrongPhase
 	}
@@ -273,7 +275,7 @@ func (r *Room) onWriteAnswer(by actor, a Action) error {
 	return nil
 }
 
-func (r *Room) onRemoveTheme(by actor, a Action) error {
+func (r *Room) onRemoveTheme(by actor, a entity.Action) error {
 	if r.phase != entity.PhaseFinalRemove {
 		return errWrongPhase
 	}
@@ -283,7 +285,7 @@ func (r *Room) onRemoveTheme(by actor, a Action) error {
 	return r.removeTheme(a.Theme)
 }
 
-func (r *Room) onStake(by actor, a Action) error {
+func (r *Room) onStake(by actor, a entity.Action) error {
 	if r.phase != entity.PhaseFinalStake || !slices.Contains(r.fin.participants, by.seat) {
 		return errWrongPhase
 	}
@@ -301,7 +303,7 @@ func (r *Room) onStake(by actor, a Action) error {
 
 // ---- действия ведущего ----
 
-func (r *Room) onSetScore(a Action) error {
+func (r *Room) onSetScore(a entity.Action) error {
 	if !r.validSeat(a.Seat) {
 		return errNoSuchPlayer
 	}
@@ -310,7 +312,7 @@ func (r *Room) onSetScore(a Action) error {
 	return nil
 }
 
-func (r *Room) onFreeSeat(a Action) error {
+func (r *Room) onFreeSeat(a entity.Action) error {
 	switch {
 	case !r.validSeat(a.Seat):
 		return errNoSuchPlayer
@@ -324,7 +326,7 @@ func (r *Room) onFreeSeat(a Action) error {
 	return nil
 }
 
-func (r *Room) onSkip(Action) error {
+func (r *Room) onSkip(entity.Action) error {
 	if r.phase != entity.PhaseQuestion {
 		return errWrongPhase
 	}
@@ -333,7 +335,7 @@ func (r *Room) onSkip(Action) error {
 	return nil
 }
 
-func (r *Room) onNextRound(Action) error {
+func (r *Room) onNextRound(entity.Action) error {
 	if r.phase == entity.PhaseLobby || r.phase == entity.PhaseGameOver {
 		return errWrongPhase
 	}
@@ -342,7 +344,7 @@ func (r *Room) onNextRound(Action) error {
 	return nil
 }
 
-func (r *Room) onOpenButtons(Action) error {
+func (r *Room) onOpenButtons(entity.Action) error {
 	if r.phase != entity.PhaseQuestion || !r.cur.reading {
 		return errWrongPhase
 	}
@@ -353,7 +355,7 @@ func (r *Room) onOpenButtons(Action) error {
 	return nil
 }
 
-func (r *Room) onJudge(a Action) error {
+func (r *Room) onJudge(a entity.Action) error {
 	if r.phase != entity.PhaseQuestion || r.cur.answerer < 0 {
 		return errWrongPhase
 	}
@@ -365,7 +367,7 @@ func (r *Room) onJudge(a Action) error {
 	return nil
 }
 
-func (r *Room) onJudgeWritten(a Action) error {
+func (r *Room) onJudgeWritten(a entity.Action) error {
 	if r.phase != entity.PhaseWrittenJudge || !r.isWrittenParticipant(a.Seat) {
 		return errWrongPhase
 	}
@@ -874,14 +876,14 @@ func (r *Room) startAuction() {
 	}
 }
 
-func (r *Room) bid(seat int, kind BidKind, amount int) error {
+func (r *Room) bid(seat int, kind entity.BidKind, amount int) error {
 	var err error
 	switch kind {
-	case BidPass:
+	case entity.BidPass:
 		err = r.bidPass(seat)
-	case BidAllIn:
+	case entity.BidAllIn:
 		err = r.bidAllIn(seat)
-	case BidRaise:
+	case entity.BidRaise:
 		err = r.bidRaise(seat, amount)
 	default:
 		err = errUnknownBid

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -63,9 +64,9 @@ type saveHeader struct {
 type roomFile struct {
 	saveHeader
 
-	PackSum string      `json:"packSum"` // siq.Archive.Fingerprint
-	Owner   clientAddr  `json:"owner"`   // counts towards Limits.RoomsPerAddr
-	Room    *game.Saved `json:"room"`
+	PackSum string            `json:"packSum"` // siq.Archive.Fingerprint
+	Owner   clientAddr        `json:"owner"`   // counts towards Limits.RoomsPerAddr
+	Room    *entity.SavedRoom `json:"room"`
 }
 
 // roomSaves is the folder with saved rooms.

@@ -112,7 +112,7 @@ func TestPlayersNeedNoHostKey(t *testing.T) {
 	if code, view := getStream(t, stream, nil, cookie); code != http.StatusOK || view.Me.Name != annaName {
 		t.Errorf("event stream: %d %+v", code, view.Me)
 	}
-	chat := game.Action{Type: game.ActionChat, Text: "привет"}
+	chat := entity.Action{Type: entity.ActionChat, Text: "привет"}
 	if code := callAs(t, caller{token: member.Token}, http.MethodPost, link+"/action", chat, nil); code != http.StatusOK {
 		t.Errorf("action: %d", code)
 	}

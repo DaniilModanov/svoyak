@@ -43,7 +43,7 @@ func (g *game) voteID() string {
 
 func (g *game) vote(c *Client) {
 	g.t.Helper()
-	g.ok(c, Action{Type: ActionVoteShowman, Vote: g.voteID()})
+	g.ok(c, entity.Action{Type: entity.ActionVoteShowman, Vote: g.voteID()})
 }
 
 func (g *game) wantVote(votes, needed int) {
@@ -92,7 +92,7 @@ func (g *game) voteOut(off map[*Client]func()) {
 func (g *game) toLobby() {
 	g.t.Helper()
 	g.end()
-	g.ok(g.host, Action{Type: ActionRestart})
+	g.ok(g.host, entity.Action{Type: entity.ActionRestart})
 	g.wantPhase(entity.PhaseLobby)
 }
 
@@ -104,7 +104,9 @@ func inBubble(t *testing.T, players int, check func(g *game, off map[*Client]fun
 	})
 }
 
-func becomeShowman() Action { return Action{Type: ActionSeat, Role: entity.RoleShowman} }
+func becomeShowman() entity.Action {
+	return entity.Action{Type: entity.ActionSeat, Role: entity.RoleShowman}
+}
 
 // ---- the vote ----
 
@@ -117,7 +119,7 @@ func TestVoteOpensAfterDelay(t *testing.T) {
 		if g.voteID() != "" {
 			t.Fatal("the vote is open too early")
 		}
-		early := Action{Type: ActionVoteShowman}
+		early := entity.Action{Type: entity.ActionVoteShowman}
 		g.with(func(r *Room) { early.Vote = r.vote.id })
 		g.fails(p[0], early, "уже закончилось")
 
@@ -165,11 +167,11 @@ func TestVoteRefusals(t *testing.T) {
 		off[p[3]]()
 		off[g.host]()
 		wait(voteDelay)
-		a := Action{Type: ActionVoteShowman, Vote: g.voteID()}
+		a := entity.Action{Type: entity.ActionVoteShowman, Vote: g.voteID()}
 		g.fails(viewer, a, "только игроки")
 		g.fails(p[3], a, "только игроки")
 		g.fails(g.host, a, "только игроки")
-		g.fails(p[0], Action{Type: ActionVoteShowman}, "уже закончилось")
+		g.fails(p[0], entity.Action{Type: entity.ActionVoteShowman}, "уже закончилось")
 		g.wantVote(0, 2)
 		if g.r.View(viewer).ShowmanVote.CanVote || !g.r.View(p[0]).ShowmanVote.CanVote {
 			t.Fatal("the button is shown to the wrong people")
@@ -206,12 +208,12 @@ func TestVoteIsRecounted(t *testing.T) {
 		off[p[0]] = g.connectOne(p[0])
 		g.wantVote(1, 3)
 
-		g.ok(p[0], Action{Type: ActionSeat, Role: entity.RoleViewer}) // the same by standing up
+		g.ok(p[0], entity.Action{Type: entity.ActionSeat, Role: entity.RoleViewer}) // the same by standing up
 		g.wantVote(0, 2)
 		g.sit(p[0], 0)
 		g.wantVote(1, 3)
 
-		g.ok(p[3], Action{Type: ActionSeat, Role: entity.RoleViewer})
+		g.ok(p[3], entity.Action{Type: entity.ActionSeat, Role: entity.RoleViewer})
 		g.wantVote(1, 2)
 		newcomer := join(t, g.r, "Новый", entity.RolePlayer)
 		g.wantVote(1, 2) // has not connected yet
@@ -230,7 +232,7 @@ func TestVotePassesWhenOthersLeave(t *testing.T) {
 	for name, leave := range map[string]func(g *game, off map[*Client]func()){
 		"offline": func(g *game, off map[*Client]func()) { off[g.players[1]]() },
 		"stands up": func(g *game, _ map[*Client]func()) {
-			g.ok(g.players[1], Action{Type: ActionSeat, Role: entity.RoleViewer})
+			g.ok(g.players[1], entity.Action{Type: entity.ActionSeat, Role: entity.RoleViewer})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -281,7 +283,7 @@ func TestShowmanReturnsBeforeVotePasses(t *testing.T) {
 		off[g.host] = g.connectOne(g.host)
 		g.wantShowman(g.host)
 		g.wantHost(g.host)
-		late := Action{Type: ActionVoteShowman, Vote: old}
+		late := entity.Action{Type: entity.ActionVoteShowman, Vote: old}
 		g.fails(p[1], late, "уже закончилось")
 
 		// The next absence starts from no votes, and the old press is not for it.
@@ -305,7 +307,7 @@ func TestStoppingServerPassesNoVote(t *testing.T) {
 		wait(voteDelay)
 		g.vote(p[0])
 		g.r.Suspend()
-		g.fails(p[1], Action{Type: ActionVoteShowman, Vote: g.voteID()}, "Сервер останавливается")
+		g.fails(p[1], entity.Action{Type: entity.ActionVoteShowman, Vote: g.voteID()}, "Сервер останавливается")
 		off[p[1]]()
 		off[p[2]]()
 		g.wantShowman(g.host)
@@ -348,9 +350,9 @@ func TestShowmanReturnsToFreePlace(t *testing.T) {
 				}
 				g.connectOne(g.host)
 				g.wantReturned()
-				g.try(g.host, Action{Type: ActionResume})
+				g.try(g.host, entity.Action{Type: entity.ActionResume})
 				if c.inLobby {
-					g.ok(g.host, Action{Type: ActionStart})
+					g.ok(g.host, entity.Action{Type: entity.ActionStart})
 				} else {
 					g.pick(0)
 				}
@@ -442,7 +444,7 @@ func TestShowmanReturnsToTakenPlace(t *testing.T) {
 // Those who gave the place up, or have chosen another one, do not get it back.
 func TestNoReturnForThoseWhoLeftOnPurpose(t *testing.T) {
 	t.Parallel()
-	viewer := Action{Type: ActionSeat, Role: entity.RoleViewer}
+	viewer := entity.Action{Type: entity.ActionSeat, Role: entity.RoleViewer}
 	for name, c := range map[string]struct {
 		leave func(g *game, off map[*Client]func())
 		role  entity.Role
@@ -512,12 +514,12 @@ func TestVoteOnPause(t *testing.T) {
 		g.pick(0)
 		g.pause()
 		g.voteOut(off)
-		g.fails(p[0], Action{Type: ActionResume}, "только ведущий")
+		g.fails(p[0], entity.Action{Type: entity.ActionResume}, "только ведущий")
 		g.ok(p[0], becomeShowman())
-		g.ok(p[0], Action{Type: ActionResume})
-		g.ok(p[0], Action{Type: ActionOpenButtons})
-		g.ok(p[1], Action{Type: ActionBuzz})
-		g.ok(p[0], Action{Type: ActionJudge, Correct: true})
+		g.ok(p[0], entity.Action{Type: entity.ActionResume})
+		g.ok(p[0], entity.Action{Type: entity.ActionOpenButtons})
+		g.ok(p[1], entity.Action{Type: entity.ActionBuzz})
+		g.ok(p[0], entity.Action{Type: entity.ActionJudge, Correct: true})
 		g.wantPhase(entity.PhaseAnswer)
 	})
 }
@@ -528,7 +530,7 @@ func TestVoteInRestoredGame(t *testing.T) {
 	inBubble(t, 2, func(g *game, off map[*Client]func()) {
 		off[g.host]()
 		wait(voteDelay)
-		old := Action{Type: ActionVoteShowman, Vote: g.voteID()}
+		old := entity.Action{Type: entity.ActionVoteShowman, Vote: g.voteID()}
 		g.vote(g.players[0])
 		g.restore(g.save())
 		p := g.players
@@ -545,8 +547,8 @@ func TestVoteInRestoredGame(t *testing.T) {
 		g.vote(p[1])
 		g.wantShowman(nil)
 		g.ok(p[1], becomeShowman())
-		g.ok(p[1], Action{Type: ActionResume})
-		g.ok(p[1], Action{Type: ActionPick})
+		g.ok(p[1], entity.Action{Type: entity.ActionResume})
+		g.ok(p[1], entity.Action{Type: entity.ActionPick})
 	})
 }
 
@@ -606,14 +608,14 @@ func TestGameGoesOnAfterVote(t *testing.T) {
 							g.connectOne(g.host) // nobody here means nobody to wait for
 							g.pickPicture()
 						}
-						g.try(g.host, Action{Type: ActionPause})
+						g.try(g.host, entity.Action{Type: entity.ActionPause})
 					}
 					g.loseShowman()
 					if name == "picture wait" && !paused {
 						g.pickPicture()
 					}
 					g.replaceShowman()
-					g.try(g.host, Action{Type: ActionResume})
+					g.try(g.host, entity.Action{Type: entity.ActionResume})
 					g.playToEnd(name)
 				})
 			})
@@ -672,7 +674,9 @@ func (g *game) playToEnd(name string) {
 		}
 		a := randomAction(rng, g)
 		who := g.host
-		if slices.Contains([]ActionType{ActionSeat, ActionStake, ActionWriteAnswer, ActionBuzz, ActionSay}, a.Type) {
+		if slices.Contains([]entity.ActionType{
+			entity.ActionSeat, entity.ActionStake, entity.ActionWriteAnswer, entity.ActionBuzz, entity.ActionSay,
+		}, a.Type) {
 			who = g.players[rng.IntN(len(g.players))]
 		}
 		g.try(who, a)
@@ -792,8 +796,8 @@ func (g *game) keepVoting(c *Client, done <-chan struct{}) {
 		default:
 		}
 		if v := g.r.View(c).ShowmanVote; v != nil {
-			g.try(c, Action{Type: ActionVoteShowman, Vote: v.ID})
+			g.try(c, entity.Action{Type: entity.ActionVoteShowman, Vote: v.ID})
 		}
-		g.try(c, Action{Type: ActionSeat, Role: entity.RolePlayer, Seat: 0})
+		g.try(c, entity.Action{Type: entity.ActionSeat, Role: entity.RolePlayer, Seat: 0})
 	}
 }

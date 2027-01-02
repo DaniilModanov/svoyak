@@ -49,11 +49,11 @@ func TestOfflineSeatOverHTTP(t *testing.T) {
 
 	// Only the showman frees seats, whoever asks.
 	action := ts.URL + "/api/rooms/" + host.RoomID + "/action"
-	sit := game.Action{Type: game.ActionSeat, Role: entity.RolePlayer}
+	sit := entity.Action{Type: entity.ActionSeat, Role: entity.RolePlayer}
 	if code := callAs(t, caller{token: anna.Token}, http.MethodPost, action, sit, nil); code != http.StatusOK {
 		t.Fatalf("sit: %d", code)
 	}
-	free := game.Action{Type: game.ActionFreeSeat, Name: annaName, Online: true}
+	free := entity.Action{Type: entity.ActionFreeSeat, Name: annaName, Online: true}
 	for _, c := range []struct {
 		token string
 		want  int

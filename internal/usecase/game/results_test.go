@@ -23,23 +23,23 @@ const (
 func (g *game) firstAnswers(qi, verdict int) {
 	g.t.Helper()
 	g.pick(qi)
-	g.ok(g.host, Action{Type: ActionOpenButtons})
+	g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
 	g.judgeOral(0, verdict == verdictRight)
 	if verdict == verdictWrong {
-		g.ok(g.host, Action{Type: ActionSkip})
+		g.ok(g.host, entity.Action{Type: entity.ActionSkip})
 	}
-	g.ok(g.host, Action{Type: ActionNext})
+	g.ok(g.host, entity.Action{Type: entity.ActionNext})
 }
 
 func (g *game) judgeOral(seat int, right bool) {
 	g.t.Helper()
-	g.ok(g.players[seat], Action{Type: ActionBuzz})
-	g.ok(g.host, Action{Type: ActionJudge, Correct: right})
+	g.ok(g.players[seat], entity.Action{Type: entity.ActionBuzz})
+	g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: right})
 }
 
 func (g *game) judgeWritten(seat int, right bool) {
 	g.t.Helper()
-	g.ok(g.host, Action{Type: ActionJudgeWritten, Seat: seat, Correct: right})
+	g.ok(g.host, entity.Action{Type: entity.ActionJudgeWritten, Seat: seat, Correct: right})
 }
 
 func (g *game) end() {
@@ -48,7 +48,7 @@ func (g *game) end() {
 		if g.phase() == entity.PhaseGameOver {
 			return
 		}
-		g.ok(g.host, Action{Type: ActionNextRound})
+		g.ok(g.host, entity.Action{Type: entity.ActionNextRound})
 	}
 	g.wantPhase(entity.PhaseGameOver)
 }
@@ -117,11 +117,11 @@ func TestResultsCountAnswers(t *testing.T) {
 	}
 	// Two wrong answers and a right one to the same question.
 	g.pick(0)
-	g.ok(g.host, Action{Type: ActionOpenButtons})
+	g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
 	g.judgeOral(1, false)
 	g.judgeOral(2, false)
 	g.judgeOral(0, true)
-	g.ok(g.host, Action{Type: ActionNext})
+	g.ok(g.host, entity.Action{Type: entity.ActionNext})
 	g.firstAnswers(1, verdictRight)
 	g.firstAnswers(2, verdictRight)
 
@@ -170,13 +170,13 @@ func TestResultsPriceIsWhatWasAtStake(t *testing.T) {
 	}{
 		"secret": {
 			kind: entity.QSecret, params: []entity.Param{numberSet(700, 900, 100)}, winner: 1, points: 800,
-			play: func(g *game) { g.ok(g.host, Action{Type: ActionSecretPrice, Amount: 800}) },
+			play: func(g *game) { g.ok(g.host, entity.Action{Type: entity.ActionSecretPrice, Amount: 800}) },
 		},
 		"auction": {
 			kind: entity.QStake, winner: 0, points: 400,
 			play: func(g *game) {
-				g.ok(g.host, Action{Type: ActionBid, Kind: BidRaise, Amount: 400})
-				g.ok(g.host, Action{Type: ActionBid, Kind: BidPass})
+				g.ok(g.host, entity.Action{Type: entity.ActionBid, Kind: entity.BidRaise, Amount: 400})
+				g.ok(g.host, entity.Action{Type: entity.ActionBid, Kind: entity.BidPass})
 			},
 		},
 		"no risk": {kind: entity.QNoRisk, winner: 0, points: 200, play: func(*game) {}},
@@ -190,8 +190,8 @@ func TestResultsPriceIsWhatWasAtStake(t *testing.T) {
 				g.pick(0)
 				tc.play(g)
 				g.wantPhase(entity.PhaseQuestion)
-				g.ok(g.host, Action{Type: ActionNext}) // read → the only one who may answer does
-				g.ok(g.host, Action{Type: ActionJudge, Correct: right})
+				g.ok(g.host, entity.Action{Type: entity.ActionNext}) // read → the only one who may answer does
+				g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: right})
 				g.end()
 
 				want := ResultView{Name: g.players[tc.winner].Name, Edits: 1000}
@@ -232,25 +232,25 @@ func TestResultsWrittenAndFinal(t *testing.T) {
 	g := newGame(t, 2, []entity.Question{question(200, entity.QForAll), question(100, "")}, 1)
 	p := g.players
 	g.pick(0)
-	g.ok(p[0], Action{Type: ActionWriteAnswer, Text: "x"})
-	g.ok(p[1], Action{Type: ActionWriteAnswer, Text: ""})
+	g.ok(p[0], entity.Action{Type: entity.ActionWriteAnswer, Text: "x"})
+	g.ok(p[1], entity.Action{Type: entity.ActionWriteAnswer, Text: ""})
 	g.judgeWritten(0, false)
 	g.judgeWritten(0, true)
 	g.judgeWritten(1, false)
-	g.ok(g.host, Action{Type: ActionNext})
-	g.ok(g.host, Action{Type: ActionSetScore, Seat: 1, Amount: 50})
-	g.ok(g.host, Action{Type: ActionNextRound})
-	g.ok(g.host, Action{Type: ActionNext}) // intro → stakes: there is one theme
+	g.ok(g.host, entity.Action{Type: entity.ActionNext})
+	g.ok(g.host, entity.Action{Type: entity.ActionSetScore, Seat: 1, Amount: 50})
+	g.ok(g.host, entity.Action{Type: entity.ActionNextRound})
+	g.ok(g.host, entity.Action{Type: entity.ActionNext}) // intro → stakes: there is one theme
 	g.wantPhase(entity.PhaseFinalStake)
-	g.ok(p[0], Action{Type: ActionStake, Amount: 150})
-	g.ok(p[1], Action{Type: ActionStake, Amount: 50})
-	g.ok(p[0], Action{Type: ActionWriteAnswer, Text: "x"})
-	g.ok(p[1], Action{Type: ActionWriteAnswer, Text: "y"})
+	g.ok(p[0], entity.Action{Type: entity.ActionStake, Amount: 150})
+	g.ok(p[1], entity.Action{Type: entity.ActionStake, Amount: 50})
+	g.ok(p[0], entity.Action{Type: entity.ActionWriteAnswer, Text: "x"})
+	g.ok(p[1], entity.Action{Type: entity.ActionWriteAnswer, Text: "y"})
 	g.judgeWritten(1, false)
 	g.judgeWritten(1, true)
 	g.judgeWritten(0, false)
 	g.wantPhase(entity.PhaseAnswer)
-	g.ok(g.host, Action{Type: ActionNext})
+	g.ok(g.host, entity.Action{Type: entity.ActionNext})
 	g.wantResults(
 		ResultView{
 			Place: 1, Name: player2, Score: 100, Right: 1, Wrong: 1, Edits: 250,
@@ -270,8 +270,8 @@ func TestResultsSpokenAnswerTimesOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, _ := onlineGame(t, 2, plain(1), 0)
 		g.pick(0)
-		g.ok(g.host, Action{Type: ActionOpenButtons})
-		g.ok(g.players[0], Action{Type: ActionBuzz})
+		g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 		wait(frozenConfig().AnswerTime)
 		g.wantPhase(entity.PhaseQuestion) // the others may answer now
 		g.wantScores(-100, 0)
@@ -289,8 +289,8 @@ func TestResultsSpokenAnswerNobodyJudged(t *testing.T) {
 		g, off := onlineGame(t, 2, plain(1), 0)
 		g.with(func(r *Room) { r.cfg.OfflineTimeout = 2 * r.cfg.AnswerTime }) // the host keeps the place
 		g.pick(0)
-		g.ok(g.host, Action{Type: ActionOpenButtons})
-		g.ok(g.players[0], Action{Type: ActionBuzz})
+		g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 		off[g.host]()
 		wait(frozenConfig().AnswerTime)
 		g.wantPhase(entity.PhaseAnswer)
@@ -308,15 +308,15 @@ func TestResultsEditedScore(t *testing.T) {
 	t.Parallel()
 	g := newGame(t, 2, plain(2), 0)
 	g.firstAnswers(0, verdictWrong)
-	g.ok(g.host, Action{Type: ActionSetScore, Seat: 0, Amount: 100}) // the answer was right after all
-	g.ok(g.host, Action{Type: ActionSetScore, Seat: 1, Amount: 500})
-	g.ok(g.host, Action{Type: ActionSetScore, Seat: 1, Amount: 0}) // a slip, put right
+	g.ok(g.host, entity.Action{Type: entity.ActionSetScore, Seat: 0, Amount: 100}) // the answer was right after all
+	g.ok(g.host, entity.Action{Type: entity.ActionSetScore, Seat: 1, Amount: 500})
+	g.ok(g.host, entity.Action{Type: entity.ActionSetScore, Seat: 1, Amount: 0}) // a slip, put right
 	g.wantResults(
 		ResultView{Place: 1, Name: player1, Score: 100, Wrong: 1, Edits: 200},
 		ResultView{Place: 2, Name: player2},
 	)
 	// The score may be put right after the end as well: places follow it.
-	g.ok(g.host, Action{Type: ActionSetScore, Seat: 1, Amount: 300})
+	g.ok(g.host, entity.Action{Type: entity.ActionSetScore, Seat: 1, Amount: 300})
 	g.wantResults(
 		ResultView{Place: 1, Name: player2, Score: 300, Edits: 300},
 		ResultView{Place: 2, Name: player1, Score: 100, Wrong: 1, Edits: 200},
@@ -337,7 +337,7 @@ func TestResultsFollowPlayerToAnotherSeat(t *testing.T) {
 	g.sit(g.players[0], 1)
 	g.wantScores(0, 200)
 	g.pick(2)
-	g.ok(g.host, Action{Type: ActionOpenButtons})
+	g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
 	g.judgeOral(0, false)
 	g.wantResults(
 		ResultView{
@@ -368,7 +368,7 @@ func TestResultsPlayerGoneAtTheEnd(t *testing.T) {
 	g.free(1)
 	g.sit(g.players[0], 0)
 	g.sit(join(t, g.r, "Опоздавший", entity.RoleViewer), 1)
-	g.ok(g.host, Action{Type: ActionSetScore, Seat: 1, Amount: 9000})
+	g.ok(g.host, entity.Action{Type: entity.ActionSetScore, Seat: 1, Amount: 9000})
 	g.wantResults(want...)
 }
 
@@ -378,19 +378,19 @@ func TestResultsPlayerOfflineInFinal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, off := onlineGame(t, 2, plain(1), 1)
 		g.setScores(100, 200)
-		g.ok(g.host, Action{Type: ActionNextRound})
-		g.ok(g.host, Action{Type: ActionNext})
+		g.ok(g.host, entity.Action{Type: entity.ActionNextRound})
+		g.ok(g.host, entity.Action{Type: entity.ActionNext})
 		for i, c := range g.players {
-			g.ok(c, Action{Type: ActionStake, Amount: 100 * (i + 1)})
+			g.ok(c, entity.Action{Type: entity.ActionStake, Amount: 100 * (i + 1)})
 		}
 		for _, c := range g.players {
-			g.ok(c, Action{Type: ActionWriteAnswer, Text: "x"})
+			g.ok(c, entity.Action{Type: entity.ActionWriteAnswer, Text: "x"})
 		}
 		off[g.players[1]]()
 		wait(2 * awayTime)
 		g.judgeWritten(0, true)
 		g.judgeWritten(1, true)
-		g.ok(g.host, Action{Type: ActionNext})
+		g.ok(g.host, entity.Action{Type: entity.ActionNext})
 		res := g.r.View(g.host).Results
 		if len(res) != 2 || res[0].Name != player2 || res[0].Place != 1 || res[0].Score != 400 {
 			t.Fatalf("results = %+v", res)
@@ -407,7 +407,7 @@ func TestResultsWithoutPlayerTurnedShowman(t *testing.T) {
 		g.firstAnswers(0, verdictRight)
 		off[g.host]()
 		wait(awayTime)
-		g.ok(g.players[0], Action{Type: ActionSeat, Role: entity.RoleShowman})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionSeat, Role: entity.RoleShowman})
 		g.host = g.players[0]
 		g.wantResults(ResultView{Place: 1, Name: player2})
 	})
@@ -440,11 +440,11 @@ func TestResultsStartOverWithNewGame(t *testing.T) {
 	g.firstAnswers(0, verdictRight)
 	g.free(1)
 	g.end()
-	g.ok(g.host, Action{Type: ActionRestart})
+	g.ok(g.host, entity.Action{Type: entity.ActionRestart})
 	if res := g.r.View(g.host).Results; res != nil {
 		t.Fatalf("results in the lobby: %+v", res)
 	}
-	g.ok(g.host, Action{Type: ActionStart})
+	g.ok(g.host, entity.Action{Type: entity.ActionStart})
 	g.wantResults(ResultView{Place: 1, Name: player1})
 }
 

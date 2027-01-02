@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/randhex"
 )
 
@@ -92,7 +93,7 @@ func (r *Room) votePassed() bool {
 	return needed > 0 && votes >= needed
 }
 
-func (r *Room) onVoteShowman(by actor, a Action) error {
+func (r *Room) onVoteShowman(by actor, a entity.Action) error {
 	v := r.vote
 	switch {
 	case v == nil || !v.open || v.id != a.Vote:

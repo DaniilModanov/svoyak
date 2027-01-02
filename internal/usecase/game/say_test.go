@@ -14,7 +14,7 @@ import (
 
 const sentText = "Каир"
 
-func say(text string) Action { return Action{Type: ActionSay, Text: text} }
+func say(text string) entity.Action { return entity.Action{Type: entity.ActionSay, Text: text} }
 
 // oralGame has player 0 answering the first question with 20 seconds to go.
 func oralGame(t *testing.T, kind string, manual bool) (g *game, off map[*Client]func()) {
@@ -31,12 +31,12 @@ func oralGame(t *testing.T, kind string, manual bool) (g *game, off map[*Client]
 		g.setChooser(1)
 		g.with(func(r *Room) { r.offerSecret() })
 	case entity.QStake:
-		g.ok(g.players[0], Action{Type: ActionBid, Kind: BidRaise, Amount: 300})
-		g.ok(g.players[1], Action{Type: ActionBid, Kind: BidPass})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBid, Kind: entity.BidRaise, Amount: 300})
+		g.ok(g.players[1], entity.Action{Type: entity.ActionBid, Kind: entity.BidPass})
 	}
-	g.ok(g.host, Action{Type: ActionOpenButtons})
+	g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
 	if g.answerer() < 0 {
-		g.ok(g.players[0], Action{Type: ActionBuzz})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 	}
 	if a := g.answerer(); a != 0 {
 		t.Fatalf("answerer = %d, want 0", a)
@@ -94,7 +94,7 @@ func TestSentAnswerJudgedLate(t *testing.T) {
 						g.ok(g.players[0], say(sentText))
 						wait(time.Hour)
 						g.wantWaiting()
-						g.ok(g.host, Action{Type: ActionJudge, Correct: right})
+						g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: right})
 						g.wantNotLate()
 
 						want := ResultView{Place: 1, Name: player1, Score: 1000 + c.price, Right: 1, Edits: 1000}
@@ -122,12 +122,12 @@ func TestSentAnswerJudgedWrongOpensButtons(t *testing.T) {
 		g, _ := oralGame(t, "", false)
 		g.ok(g.players[0], say(sentText))
 		wait(time.Hour)
-		g.ok(g.host, Action{Type: ActionJudge})
+		g.ok(g.host, entity.Action{Type: entity.ActionJudge})
 		g.wantLeft(time.Hour)
 		if v := g.r.View(g.players[1]); !v.Question.ButtonsOpen || v.Question.Spoken != "" {
 			t.Fatalf("question = %+v", v.Question)
 		}
-		g.ok(g.players[1], Action{Type: ActionBuzz})
+		g.ok(g.players[1], entity.Action{Type: entity.ActionBuzz})
 		wait(20 * time.Second) // sent nothing: fined as before
 		g.wantScores(800, 300)
 	})
@@ -140,19 +140,19 @@ func TestSentAnswerIsFinal(t *testing.T) {
 	timer := g.r.View(p[0]).TimerID
 	g.fails(p[0], say(" \t "), "Напишите ответ")
 	g.fails(p[1], say("Чужой"), "не принят")
-	g.fails(p[0], Action{Type: ActionSay, Text: "К прошлому вопросу", Timer: timer - 1}, "не принят")
+	g.fails(p[0], entity.Action{Type: entity.ActionSay, Text: "К прошлому вопросу", Timer: timer - 1}, "не принят")
 	g.wantLeftRunning()
-	g.ok(p[0], Action{Type: ActionSay, Text: sentText, Timer: timer})
+	g.ok(p[0], entity.Action{Type: entity.ActionSay, Text: sentText, Timer: timer})
 	for _, text := range []string{"Другой", sentText, ""} {
 		g.fails(p[0], say(text), "уже отправлен")
 	}
-	g.ok(p[1], Action{Type: ActionBuzz}) // ignored: someone is answering
-	g.fails(g.host, Action{Type: ActionAddTime, Timer: timer}, "уже закончился")
+	g.ok(p[1], entity.Action{Type: entity.ActionBuzz}) // ignored: someone is answering
+	g.fails(g.host, entity.Action{Type: entity.ActionAddTime, Timer: timer}, "уже закончился")
 	g.wantWaiting()
 
-	g.ok(g.host, Action{Type: ActionJudge, Correct: true})
+	g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: true})
 	g.fails(p[0], say(sentText), "не принят")
-	g.fails(g.host, Action{Type: ActionJudge, Correct: true}, "недоступно")
+	g.fails(g.host, entity.Action{Type: entity.ActionJudge, Correct: true}, "недоступно")
 	g.wantScores(1200, 500)
 }
 
@@ -186,7 +186,7 @@ func TestSentAnswerWithoutShowman(t *testing.T) {
 					}
 					wait(awayTime - time.Second)
 					g.wantWaiting()
-					g.ok(comes(g), Action{Type: ActionJudge, Correct: true})
+					g.ok(comes(g), entity.Action{Type: entity.ActionJudge, Correct: true})
 					g.wantScores(1200, 500)
 				})
 			})
@@ -220,8 +220,8 @@ func TestSentAnswerAuthorBecomesShowman(t *testing.T) {
 				g.ok(g.players[0], say(sentText))
 				off[g.host]()
 				wait(awayTime)
-				g.ok(g.players[0], Action{Type: ActionSeat, Role: entity.RoleShowman})
-				g.fails(g.players[0], Action{Type: ActionJudge, Correct: true}, "недоступно")
+				g.ok(g.players[0], entity.Action{Type: entity.ActionSeat, Role: entity.RoleShowman})
+				g.fails(g.players[0], entity.Action{Type: entity.ActionJudge, Correct: true}, "недоступно")
 				g.wantPhase(phase)
 				g.with(func(r *Room) {
 					if r.timer == nil {
@@ -246,7 +246,7 @@ func TestSentAnswerOutlivesItsAuthor(t *testing.T) {
 		wait(2 * awayTime)
 		g.wantSeat(p, 0)
 		g.wantWaiting()
-		g.ok(g.host, Action{Type: ActionJudge, Correct: true})
+		g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: true})
 		g.wantSeat(p, -1)
 		if l := g.r.View(p).Me.Left; l == nil || l.Score != 1200 {
 			t.Fatalf("left = %+v", l)
@@ -262,7 +262,7 @@ func TestSentAnswerAuthorFreedByHand(t *testing.T) {
 		wait(time.Hour)
 		g.free(0)
 		g.wantLeft(time.Hour) // the buttons are open for the other one
-		g.ok(g.players[1], Action{Type: ActionBuzz})
+		g.ok(g.players[1], entity.Action{Type: entity.ActionBuzz})
 		if v := g.r.View(g.host); v.Question.Spoken != "" || v.Question.Answerer != 1 {
 			t.Fatalf("question = %+v", v.Question)
 		}
@@ -283,13 +283,13 @@ func TestSentAnswerOnPause(t *testing.T) {
 		g.resume()
 		g.ok(g.players[0], say(sentText))
 		g.pause()
-		g.fails(g.host, Action{Type: ActionJudge}, "на паузе")
+		g.fails(g.host, entity.Action{Type: entity.ActionJudge}, "на паузе")
 		wait(time.Hour)
 		g.wantWaiting()
 		g.resume()
 		wait(time.Hour)
 		g.wantWaiting()
-		g.ok(g.host, Action{Type: ActionJudge, Correct: true})
+		g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: true})
 		g.wantScores(1200, 500)
 	})
 }
@@ -298,7 +298,7 @@ func TestSentAnswerOnPause(t *testing.T) {
 // went on after the answer.
 func TestSentAnswerRestored(t *testing.T) {
 	t.Parallel()
-	for name, timer := range map[string]*savedCountdown{
+	for name, timer := range map[string]*entity.SavedCountdown{
 		"this version": nil,
 		"with a timer": {Full: 20 * time.Second, Rest: time.Second},
 		"time was up":  {Full: 20 * time.Second},
@@ -323,7 +323,7 @@ func TestSentAnswerRestored(t *testing.T) {
 				g.resume()
 				wait(time.Hour)
 				g.wantWaiting()
-				g.ok(g.host, Action{Type: ActionJudge, Correct: true})
+				g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: true})
 				g.wantScores(1200, 500)
 			})
 		})
@@ -344,8 +344,8 @@ func TestAnswerSentAsTimeRunsOut(t *testing.T) {
 		_, off := g.r.Subscribe(g.host)
 		g.with(func(r *Room) { r.cfg.AnswerTime = answerTime })
 		g.pick(0)
-		g.ok(g.host, Action{Type: ActionOpenButtons})
-		g.ok(g.players[0], Action{Type: ActionBuzz})
+		g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 		time.Sleep(answerTime * time.Duration(i%5) / 4)
 		err := g.r.Do(g.players[0], say(sentText))
 		time.Sleep(3 * answerTime) // a late timer must not touch an answer that was taken
@@ -376,7 +376,7 @@ func TestFiredTimerSparesSentAnswer(t *testing.T) {
 	t.Parallel()
 	g := newGame(t, 2, plain(1), 0)
 	g.pick(0)
-	g.ok(g.host, Action{Type: ActionOpenButtons})
+	g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
 	g.with(func(r *Room) {
 		r.cfg.AnswerTime = time.Millisecond
 		r.beginAnswer(0)
@@ -390,6 +390,6 @@ func TestFiredTimerSparesSentAnswer(t *testing.T) {
 	if a := g.answerer(); a != 0 {
 		t.Fatalf("answerer = %d, want 0", a)
 	}
-	g.ok(g.host, Action{Type: ActionJudge, Correct: true})
+	g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: true})
 	g.wantScores(100, 0)
 }
