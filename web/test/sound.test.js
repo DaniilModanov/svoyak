@@ -48,7 +48,8 @@ async function reload() {
 }
 
 /** Ждёт надпись на переключателе. */
-const waitSound = (text) => waitFor((want) => document.querySelector('#soundBtn')?.textContent === want, text);
+const waitSound = (text) =>
+  waitFor((want) => document.querySelector('#soundBtn')?.innerHTML.replace('&nbsp;', ' ') === want, text);
 
 const player = () =>
   open.page.run(() => {

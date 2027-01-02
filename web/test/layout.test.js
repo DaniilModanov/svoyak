@@ -1068,14 +1068,14 @@ for (const [size, metrics] of Object.entries(SOUND_SIZES)) {
     const failed = [];
     for (const role of ROLES) {
       await show(board(role, themes));
-      for (const text of ['включён', 'выключен', 'ждёт нажатия']) {
+      for (const text of [' включён', ' выключен', '&nbsp;ждёт нажатия']) {
         await open.page.run((word) => {
-          document.querySelector('#soundBtn').textContent = `Звук ${word}`;
+          document.querySelector('#soundBtn').innerHTML = `Звук${word}`;
         }, text);
         await twoFrames();
         const problems = await open.page.run(findSoundProblems);
         if (metrics.width > 960) problems.push(...(await checkBoard(themes)));
-        if (problems.length > 0) failed.push(`${role}, ${text}: ${problems.join('; ')}`);
+        if (problems.length > 0) failed.push(`${role},${text}: ${problems.join('; ')}`);
       }
     }
     assert.deepEqual(failed, []);

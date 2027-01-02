@@ -1592,7 +1592,7 @@ function toggleSound() {
   allowSound();
 }
 
-/** Что написано на переключателе и что сделает нажатие. */
+/** Что написано на переключателе (в узкой шапке — в две строки, поэтому один пробел неразрывный) и что сделает нажатие. */
 const SOUND = {
   on: ['включён', 'Выключить звук'],
   off: ['выключен', 'Включить звук'],
@@ -1608,7 +1608,7 @@ function renderSound() {
   const [text = '', hint = ''] = SOUND[now];
   button.dataset['sound'] = now;
   button.title = hint;
-  patch(button, `Звук ${text}`);
+  patch(button, `Звук${now === 'waiting' ? '&nbsp;' : ' '}${text}`);
 }
 
 /**

@@ -572,7 +572,7 @@ function fakeSlot(t) {
 }
 
 /** Что написано на переключателе звука. */
-const soundText = () => elements['#soundBtn'].innerHTML;
+const soundText = () => elements['#soundBtn'].innerHTML.replace('&nbsp;', ' ');
 
 /** Нажимает, как пользователь: на время нажатия браузер разрешает звук. По умолчанию — переключатель. */
 async function clickSound(target = new FakeButton({ ui: 'sound' })) {
