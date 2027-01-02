@@ -4,6 +4,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"svoyak/internal/entity"
 )
 
 const (
@@ -30,7 +32,7 @@ func TestIdleViewerDoesNotHoldRoom(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g, off := onlineGame(t, 1, plain(1), 0)
-		viewer, err := g.r.Join("Зритель", RoleViewer, "")
+		viewer, err := g.r.Join("Зритель", entity.RoleViewer, "")
 		if err != nil {
 			t.Fatal(err)
 		}

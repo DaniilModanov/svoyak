@@ -127,7 +127,7 @@ type Room struct {
 	// mediaKey guards /media: it is only in the views sent to members, so
 	// knowing the room ID is not enough to download the pack. Never changes.
 	mediaKey string
-	cfg      Config
+	cfg      entity.Config
 	pack     *Pack
 
 	mu        sync.Mutex
@@ -138,7 +138,7 @@ type Room struct {
 	formerID  string       // чьё место ведущего освободилось и ещё никем не занято
 	vote      *showmanVote // nil — ведущий в сети или его место свободно
 	seats     []seat
-	phase     Phase
+	phase     entity.Phase
 	roundIdx  int
 	played    map[[2]int]bool
 	chooser   int
@@ -165,14 +165,14 @@ type Room struct {
 }
 
 // NewRoom создаёт комнату в лобби. Число мест приводится к допустимому.
-func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg Config) *Room {
+func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg entity.Config) *Room {
 	maxPlayers = min(max(maxPlayers, 1), maxRoomPlayers)
 	name = clip(strings.TrimSpace(name), maxRoomNameLen)
 	if name == "" {
 		name = "Своя игра"
 	}
 	if cfg.OfflineTimeout <= 0 {
-		cfg.OfflineTimeout = DefaultConfig().OfflineTimeout
+		cfg.OfflineTimeout = entity.DefaultConfig().OfflineTimeout
 	}
 	return &Room{
 		ID:         randhex.String(secretBytes),
@@ -184,7 +184,7 @@ func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg Config) *Roo
 		clients:    map[string]*Client{},
 		byToken:    map[string]*Client{},
 		seats:      make([]seat, maxPlayers),
-		phase:      PhaseLobby,
+		phase:      entity.PhaseLobby,
 		roundIdx:   -1,
 		chooser:    -1,
 		lastActive: time.Now(),
@@ -193,7 +193,7 @@ func NewRoom(name, password string, pack *Pack, maxPlayers int, cfg Config) *Roo
 }
 
 // Join добавляет участника. Если желаемая роль занята, участник становится зрителем.
-func (r *Room) Join(name string, role Role, password string) (*Client, error) {
+func (r *Room) Join(name string, role entity.Role, password string) (*Client, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.passwordOK(password) {
@@ -216,15 +216,15 @@ func (r *Room) Join(name string, role Role, password string) (*Client, error) {
 		r.hostID = c.ID
 	}
 	switch role {
-	case RoleShowman:
+	case entity.RoleShowman:
 		if r.showmanID == "" {
 			r.takeShowman(c)
 		}
-	case RolePlayer:
+	case entity.RolePlayer:
 		if i := r.emptySeat(); i >= 0 {
 			r.takeSeat(c, i)
 		}
-	case RoleViewer: // неизвестная роль — тоже зритель
+	case entity.RoleViewer: // неизвестная роль — тоже зритель
 	}
 	r.setAway(c) // до первого подключения; не подключится — место тоже освободится
 	r.watchShowman()
@@ -283,7 +283,7 @@ func (r *Room) Idle(empty, quiet time.Duration) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, c := range r.clients {
-		if c.conns > 0 && r.roleOf(c) != RoleViewer {
+		if c.conns > 0 && r.roleOf(c) != entity.RoleViewer {
 			return time.Since(r.lastMove) > quiet
 		}
 	}
@@ -340,14 +340,14 @@ func (r *Room) Media(ctx context.Context, p string, turn siq.Turn) (io.ReadSeekC
 
 // present отмечает, что участник за столом был в сети.
 func (r *Room) present(c *Client) {
-	if r.roleOf(c) != RoleViewer {
+	if r.roleOf(c) != entity.RoleViewer {
 		r.lastActive = time.Now()
 	}
 }
 
 // moved отмечает, что участник за столом что-то сделал.
 func (r *Room) moved(c *Client) {
-	if r.roleOf(c) != RoleViewer {
+	if r.roleOf(c) != entity.RoleViewer {
 		r.lastActive = time.Now()
 		r.lastMove = r.lastActive
 	}
@@ -495,23 +495,23 @@ func (r *Room) seatOf(c *Client) int {
 	return -1
 }
 
-func (r *Room) roleOf(c *Client) Role {
+func (r *Room) roleOf(c *Client) entity.Role {
 	if c.ID == r.showmanID {
-		return RoleShowman
+		return entity.RoleShowman
 	}
 	if r.seatOf(c) >= 0 {
-		return RolePlayer
+		return entity.RolePlayer
 	}
-	return RoleViewer
+	return entity.RoleViewer
 }
 
 func (r *Room) roleLabel(c *Client) string {
 	switch r.roleOf(c) {
-	case RoleShowman:
+	case entity.RoleShowman:
 		return "ведущий"
-	case RolePlayer:
+	case entity.RolePlayer:
 		return "игрок"
-	case RoleViewer:
+	case entity.RoleViewer:
 	}
 	return "зритель"
 }

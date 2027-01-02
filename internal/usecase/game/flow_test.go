@@ -62,12 +62,12 @@ func TestSecretInvertedNumberSet(t *testing.T) {
 	q := question(100, entity.QSecret, numberSet(500, 100, 100))
 	themes := []entity.Theme{{Name: "t", Questions: []entity.Question{q}}}
 	pkg := &entity.Package{Rounds: []entity.Round{{Name: "r", Themes: themes}}}
-	r := NewRoom("test", "", &Pack{ID: "t", Archive: &siq.Archive{Package: pkg}}, 2, DefaultConfig())
+	r := NewRoom("test", "", &Pack{ID: "t", Archive: &siq.Archive{Package: pkg}}, 2, entity.DefaultConfig())
 	defer r.Close()
 
-	host := join(t, r, "Ведущий", RoleShowman)
-	join(t, r, "Аня", RolePlayer)
-	join(t, r, "Боря", RolePlayer)
+	host := join(t, r, "Ведущий", entity.RoleShowman)
+	join(t, r, "Аня", entity.RolePlayer)
+	join(t, r, "Боря", entity.RolePlayer)
 	do := func(a Action) {
 		t.Helper()
 		if err := r.Do(host, a); err != nil {
@@ -85,15 +85,15 @@ func TestSecretInvertedNumberSet(t *testing.T) {
 		to = r.sec.candidates[0]
 	}
 	r.mu.Unlock()
-	if phase == PhaseSecretTransfer {
+	if phase == entity.PhaseSecretTransfer {
 		do(Action{Type: ActionTransfer, Seat: to})
 	}
 
 	r.mu.Lock()
 	phase, options := r.phase, slices.Clone(r.sec.options)
 	r.mu.Unlock()
-	if phase != PhaseSecretPrice {
-		t.Fatalf("phase = %q, want %q", phase, PhaseSecretPrice)
+	if phase != entity.PhaseSecretPrice {
+		t.Fatalf("phase = %q, want %q", phase, entity.PhaseSecretPrice)
 	}
 	if want := []int{100, 200, 300, 400, 500}; !slices.Equal(options, want) {
 		t.Fatalf("options = %v, want %v", options, want)
@@ -102,7 +102,7 @@ func TestSecretInvertedNumberSet(t *testing.T) {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.phase != PhaseQuestion || r.cur.price != 300 {
+	if r.phase != entity.PhaseQuestion || r.cur.price != 300 {
 		t.Errorf("phase = %q, price = %d; want question at 300", r.phase, r.cur.price)
 	}
 }

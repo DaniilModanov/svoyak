@@ -42,7 +42,7 @@ func (g *game) free(seat int) {
 
 func (g *game) sit(c *Client, seat int) {
 	g.t.Helper()
-	g.ok(c, Action{Type: ActionSeat, Role: RolePlayer, Seat: seat})
+	g.ok(c, Action{Type: ActionSeat, Role: entity.RolePlayer, Seat: seat})
 }
 
 func (g *game) wantSeat(c *Client, want int) {
@@ -113,14 +113,14 @@ func TestReturnAfterTimeout(t *testing.T) {
 			t.Fatalf("seat = %+v, want empty", s)
 		}
 		g.wantChooser(1)
-		g.wantPhase(PhaseChoose)
+		g.wantPhase(entity.PhaseChoose)
 
 		// Back with the same token: a viewer who is told what happened.
 		c := g.r.ClientByToken(p[0].Token)
 		_, unsubscribe := g.r.Subscribe(c)
 		defer unsubscribe()
 		me := g.r.View(c).Me
-		if me.Role != RoleViewer || me.Left == nil || *me.Left != (LeftView{Role: RolePlayer, Score: 300}) {
+		if me.Role != entity.RoleViewer || me.Left == nil || *me.Left != (LeftView{Role: entity.RolePlayer, Score: 300}) {
 			t.Fatalf("me = %+v, left = %+v", me, me.Left)
 		}
 		g.sit(c, 0)
@@ -142,16 +142,16 @@ func TestFreedSeatTakenByNewcomer(t *testing.T) {
 	g.ok(g.host, Action{Type: ActionOpenButtons})
 	g.ok(g.players[0], Action{Type: ActionBuzz})
 	g.free(0)
-	newcomer := join(t, g.r, "Новый", RolePlayer)
+	newcomer := join(t, g.r, "Новый", entity.RolePlayer)
 	g.wantSeat(newcomer, 0)
 	g.wantScores(0, 700)
 	if a := g.answerer(); a != -1 {
 		t.Fatalf("answerer = %d, want nobody", a)
 	}
-	if me := g.r.View(g.players[0]).Me; me.Role != RoleViewer || !me.Left.ByShowman {
+	if me := g.r.View(g.players[0]).Me; me.Role != entity.RoleViewer || !me.Left.ByShowman {
 		t.Fatalf("me = %+v", me)
 	}
-	g.fails(g.players[0], Action{Type: ActionSeat, Role: RolePlayer, Seat: 0}, "занято")
+	g.fails(g.players[0], Action{Type: ActionSeat, Role: entity.RolePlayer, Seat: 0}, "занято")
 }
 
 // Someone who was let in but never opened the stream does not hold a seat either.
@@ -160,12 +160,12 @@ func TestNeverConnected(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := testRoom()
 		defer r.Close()
-		c := join(t, r, "Аня", RolePlayer)
-		wait(DefaultConfig().OfflineTimeout)
+		c := join(t, r, "Аня", entity.RolePlayer)
+		wait(entity.DefaultConfig().OfflineTimeout)
 		if info := r.Info(); info.Players != 0 {
 			t.Fatalf("players = %d, want 0", info.Players)
 		}
-		if err := r.Do(c, Action{Type: ActionSeat, Role: RolePlayer, Seat: 1}); err != nil {
+		if err := r.Do(c, Action{Type: ActionSeat, Role: entity.RolePlayer, Seat: 1}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -178,7 +178,7 @@ func TestSavedScoreIsForThisGameOnly(t *testing.T) {
 	g.setScores(300, 700)
 	g.free(0)
 	g.ok(g.host, Action{Type: ActionNextRound})
-	g.wantPhase(PhaseGameOver)
+	g.wantPhase(entity.PhaseGameOver)
 	g.ok(g.host, Action{Type: ActionRestart})
 	g.sit(g.players[0], 0)
 	g.ok(g.host, Action{Type: ActionStart})
@@ -193,7 +193,7 @@ func TestResultsKeepPlayersWhoLeft(t *testing.T) {
 		g, off := onlineGame(t, 2, plain(1), 0)
 		g.setScores(300, 700)
 		g.ok(g.host, Action{Type: ActionNextRound})
-		g.wantPhase(PhaseGameOver)
+		g.wantPhase(entity.PhaseGameOver)
 		off[g.players[1]]()
 		wait(2 * awayTime)
 		g.wantScores(300, 700)
@@ -210,7 +210,7 @@ func TestFreeSeatByHand(t *testing.T) {
 	t.Parallel()
 	g := newGame(t, 2, plain(2), 0)
 	p := g.players
-	viewer := join(t, g.r, "Зритель", RoleViewer)
+	viewer := join(t, g.r, "Зритель", entity.RoleViewer)
 	free := Action{Type: ActionFreeSeat, Seat: 1, Name: p[1].Name}
 	g.fails(p[0], free, "только ведущий")
 	g.fails(p[1], free, "только ведущий")
@@ -235,8 +235,8 @@ func TestCreatorMayNotFreeSeats(t *testing.T) {
 	t.Parallel()
 	r := testRoom()
 	t.Cleanup(r.Close)
-	creator := join(t, r, "Создатель", RolePlayer)
-	g := &game{t: t, r: r, host: join(t, r, "Ведущий", RoleShowman), players: []*Client{creator}}
+	creator := join(t, r, "Создатель", entity.RolePlayer)
+	g := &game{t: t, r: r, host: join(t, r, "Ведущий", entity.RoleShowman), players: []*Client{creator}}
 	g.fails(creator, Action{Type: ActionFreeSeat, Name: creator.Name}, "только ведущий")
 	g.free(0)
 	g.wantSeat(creator, -1)
@@ -258,7 +258,7 @@ func TestLeaveWhileAnswering(t *testing.T) {
 	if left := g.r.View(p[0]).Me.Left; left.Score != 300 {
 		t.Fatalf("score = %d, want 300", left.Score)
 	}
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	g.ok(p[1], Action{Type: ActionBuzz})
 	if a := g.answerer(); a != 1 {
 		t.Fatalf("answerer = %d, want 1", a)
@@ -282,9 +282,9 @@ func TestLeaveWithQuestionOfOnesOwn(t *testing.T) {
 				g.ok(g.host, Action{Type: ActionOpenButtons})
 			}
 			g.free(0)
-			g.wantPhase(PhaseAnswer)
+			g.wantPhase(entity.PhaseAnswer)
 			g.ok(g.host, Action{Type: ActionNext})
-			g.wantPhase(PhaseChoose)
+			g.wantPhase(entity.PhaseChoose)
 			g.wantChooser(1)
 		}
 	}
@@ -299,41 +299,41 @@ func TestLeaveWithSecret(t *testing.T) {
 	g.setScores(0, 500, 200, 900)
 	g.pick(0)
 	g.free(0)
-	g.wantPhase(PhaseSecretTransfer)
+	g.wantPhase(entity.PhaseSecretTransfer)
 	g.wantChooser(2)
 	g.fails(g.players[2], Action{Type: ActionTransfer, Seat: 0}, "нельзя")
 	g.ok(g.players[2], Action{Type: ActionTransfer, Seat: 1})
 
 	// The recipient choosing the price: it is given to someone else, and the
 	// only one left to take it gets it at once.
-	g.wantPhase(PhaseSecretPrice)
+	g.wantPhase(entity.PhaseSecretPrice)
 	g.free(1)
-	g.wantPhase(PhaseSecretPrice)
+	g.wantPhase(entity.PhaseSecretPrice)
 	g.with(func(r *Room) {
 		if r.sec.recipient != 3 {
 			t.Fatalf("recipient = %d, want 3", r.sec.recipient)
 		}
 	})
 	g.free(2) // someone else leaving changes nothing for the recipient
-	g.wantPhase(PhaseSecretPrice)
+	g.wantPhase(entity.PhaseSecretPrice)
 	g.ok(g.players[3], Action{Type: ActionSecretPrice, Amount: 400})
 
 	// The recipient about to answer: there is nobody else to.
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	g.free(3)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 }
 
 func TestLastPlayerLeavesWithSecret(t *testing.T) {
 	t.Parallel()
 	g := newGame(t, 2, []entity.Question{question(300, entity.QSecret, numberSet(100, 500, 100)), question(1, "")}, 0)
 	g.pick(0)
-	g.wantPhase(PhaseSecretPrice)
+	g.wantPhase(entity.PhaseSecretPrice)
 	g.free(1)
 	g.free(0)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 	g.ok(g.host, Action{Type: ActionNext})
-	g.wantPhase(PhaseChoose)
+	g.wantPhase(entity.PhaseChoose)
 
 	// An empty table does not waste questions, and the first to sit down chooses.
 	g.fails(g.host, Action{Type: ActionPick, Question: 1}, "хотя бы один игрок")
@@ -352,7 +352,7 @@ func TestLeaveAuction(t *testing.T) {
 	}
 	want := func(g *game, turn, leader, amount int) {
 		t.Helper()
-		g.wantPhase(PhaseAuction)
+		g.wantPhase(entity.PhaseAuction)
 		if a := g.r.View(g.host).Auction; a.Turn != turn || a.Leader != leader || a.Amount != amount {
 			t.Fatalf("auction = %+v, want turn %d, leader %d, amount %d", a, turn, leader, amount)
 		}
@@ -371,7 +371,7 @@ func TestLeaveAuction(t *testing.T) {
 	g.free(1)
 	want(g, 2, 0, 300)
 	g.free(2) // nobody to outbid the leader
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	if p := g.price(); p != 300 {
 		t.Fatalf("price = %d, want 300", p)
 	}
@@ -390,7 +390,7 @@ func TestLeaveAuction(t *testing.T) {
 	g.free(0)
 	want(g, 1, -1, 100)
 	g.free(1)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 }
 
 func TestLeaveWritten(t *testing.T) {
@@ -401,17 +401,17 @@ func TestLeaveWritten(t *testing.T) {
 	g.ok(p[0], Action{Type: ActionWriteAnswer, Text: rightAnswer})
 	g.ok(p[1], Action{Type: ActionWriteAnswer, Text: rightAnswer})
 	g.free(2) // the only one still writing
-	g.wantPhase(PhaseWrittenJudge)
+	g.wantPhase(entity.PhaseWrittenJudge)
 	g.ok(g.host, Action{Type: ActionJudgeWritten, Seat: 0, Correct: true})
 	g.free(1) // the only one still to be judged
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 	g.wantScores(100)
 
 	g.ok(g.host, Action{Type: ActionNext})
 	g.pick(1)
-	g.wantPhase(PhaseWritten)
+	g.wantPhase(entity.PhaseWritten)
 	g.free(0)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 }
 
 // The timeout does not take away an answer already given: nobody is waiting
@@ -430,18 +430,18 @@ func TestWrittenAnswerOutlivesTimeout(t *testing.T) {
 		off[p[0]]()
 		wait(awayTime)
 		g.wantSeat(p[0], 0)
-		g.wantPhase(PhaseWritten)
+		g.wantPhase(entity.PhaseWritten)
 
 		// Someone who has not answered does lose the seat.
 		off[p[1]]()
 		wait(awayTime)
 		g.wantSeat(p[1], -1)
-		g.wantPhase(PhaseWrittenJudge)
+		g.wantPhase(entity.PhaseWrittenJudge)
 		g.ok(g.host, Action{Type: ActionJudgeWritten, Seat: 0, Correct: true})
-		g.wantPhase(PhaseAnswer)
+		g.wantPhase(entity.PhaseAnswer)
 		g.wantScores(1000)
 		g.ok(g.host, Action{Type: ActionNext})
-		g.wantPhase(PhaseGameOver)
+		g.wantPhase(entity.PhaseGameOver)
 		g.wantScores(1000)
 	})
 }
@@ -457,7 +457,7 @@ func TestLeaveFinal(t *testing.T) {
 	}
 	turn := func(g *game, want int) {
 		t.Helper()
-		g.wantPhase(PhaseFinalRemove)
+		g.wantPhase(entity.PhaseFinalRemove)
 		if v := g.r.View(g.host).Final; v.Turn != want || !slices.Contains(v.Participants, want) {
 			t.Fatalf("final = %+v, want turn %d", v, want)
 		}
@@ -472,21 +472,21 @@ func TestLeaveFinal(t *testing.T) {
 	g.sit(g.players[2], 2) // back at the table, but not in the final
 	g.fails(g.players[2], Action{Type: ActionRemoveTheme, Theme: 0}, "не ваш ход")
 	g.free(0)
-	g.wantPhase(PhaseGameOver)
+	g.wantPhase(entity.PhaseGameOver)
 
 	g = start(1)
-	g.wantPhase(PhaseFinalStake)
+	g.wantPhase(entity.PhaseFinalStake)
 	g.ok(g.players[0], Action{Type: ActionStake, Amount: 500})
 	g.ok(g.players[1], Action{Type: ActionStake, Amount: 300})
 	g.free(2) // the only one yet to stake
-	g.wantPhase(PhaseWritten)
+	g.wantPhase(entity.PhaseWritten)
 	g.ok(g.players[0], Action{Type: ActionWriteAnswer, Text: rightAnswer})
 	g.free(1)
-	g.wantPhase(PhaseWrittenJudge)
+	g.wantPhase(entity.PhaseWrittenJudge)
 	g.free(0)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 	g.ok(g.host, Action{Type: ActionNext})
-	g.wantPhase(PhaseGameOver)
+	g.wantPhase(entity.PhaseGameOver)
 }
 
 // The turn goes to someone who is there, not just to the lowest score.
@@ -508,12 +508,12 @@ func TestShowmanLeaves(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, off := onlineGame(t, 2, []entity.Question{question(100, entity.QForAll), question(100, "")}, 0)
 		p := g.players
-		g.fails(p[0], Action{Type: ActionSeat, Role: RoleShowman}, "Во время игры")
+		g.fails(p[0], Action{Type: ActionSeat, Role: entity.RoleShowman}, "Во время игры")
 		g.pick(0)
 		for _, c := range p {
 			g.ok(c, Action{Type: ActionWriteAnswer, Text: rightAnswer})
 		}
-		g.wantPhase(PhaseWrittenJudge)
+		g.wantPhase(entity.PhaseWrittenJudge)
 		off[g.host]()
 		wait(awayTime - time.Second)
 		if v := g.r.View(p[0]); v.Showman == nil || v.Showman.Online || v.Showman.FreesAt == 0 {
@@ -525,19 +525,19 @@ func TestShowmanLeaves(t *testing.T) {
 		}
 
 		// With no viewers around, a player takes over; the seat and the answer go.
-		g.ok(p[1], Action{Type: ActionSeat, Role: RoleShowman})
+		g.ok(p[1], Action{Type: ActionSeat, Role: entity.RoleShowman})
 		g.wantSeat(p[1], -1)
 		g.ok(p[1], Action{Type: ActionJudgeWritten, Seat: 0, Correct: true})
-		g.wantPhase(PhaseAnswer)
+		g.wantPhase(entity.PhaseAnswer)
 		g.wantScores(100)
 
 		// The former one returns to find the place taken.
 		_, unsubscribe := g.r.Subscribe(g.host)
 		defer unsubscribe()
-		if me := g.r.View(g.host).Me; me.Role != RoleViewer || me.IsHost || me.Left.Role != RoleShowman {
+		if me := g.r.View(g.host).Me; me.Role != entity.RoleViewer || me.IsHost || me.Left.Role != entity.RoleShowman {
 			t.Fatalf("me = %+v", me)
 		}
-		g.fails(g.host, Action{Type: ActionSeat, Role: RoleShowman}, "занято")
+		g.fails(g.host, Action{Type: ActionSeat, Role: entity.RoleShowman}, "занято")
 	})
 }
 
@@ -554,7 +554,7 @@ func TestNoPenaltyWithoutShowman(t *testing.T) {
 		g.ok(p[0], Action{Type: ActionBuzz})
 		off[g.host]()
 		wait(20 * time.Second)
-		g.wantPhase(PhaseAnswer)
+		g.wantPhase(entity.PhaseAnswer)
 		g.wantScores(0, 0)
 		wait(awayTime)
 		g.with(func(r *Room) { r.afterAnswer() })
@@ -573,7 +573,7 @@ func TestCreatorLeavesAfterGame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, off := onlineGame(t, 2, plain(1), 0)
 		g.ok(g.host, Action{Type: ActionNextRound})
-		g.wantPhase(PhaseGameOver)
+		g.wantPhase(entity.PhaseGameOver)
 		for _, disconnect := range off {
 			disconnect()
 		}
@@ -584,7 +584,7 @@ func TestCreatorLeavesAfterGame(t *testing.T) {
 			t.Fatal("nobody can start a new game")
 		}
 		g.ok(g.players[1], Action{Type: ActionRestart})
-		g.wantPhase(PhaseLobby)
+		g.wantPhase(entity.PhaseLobby)
 		g.wantSeat(g.players[0], -1)
 		g.wantSeat(g.players[1], 1)
 	})
@@ -614,17 +614,17 @@ func TestReturnAtTimeout(t *testing.T) {
 			t.Fatalf("role changed after the return: %q → %q", me.Role, again.Me.Role)
 		}
 		switch me.Role {
-		case RolePlayer:
+		case entity.RolePlayer:
 			kept++
 			if s := again.Seats[0]; !s.IsMe || !s.Online || s.Score != 300 || me.Left != nil || again.Chooser != 0 {
 				t.Fatalf("seat = %+v, left = %+v, chooser = %d", s, me.Left, again.Chooser)
 			}
-		case RoleViewer:
+		case entity.RoleViewer:
 			lost++
 			if !again.Seats[0].Empty || me.Left == nil || me.Left.Score != 300 || again.Chooser != 1 {
 				t.Fatalf("seat = %+v, left = %+v, chooser = %d", again.Seats[0], me.Left, again.Chooser)
 			}
-		case RoleShowman:
+		case entity.RoleShowman:
 			t.Fatal("became the showman")
 		}
 		off()
@@ -683,8 +683,8 @@ func (g *game) comeAndGo(c *Client, seat int) {
 		if v.Written != nil && len(v.Written.Participants) > len(g.players) {
 			g.t.Error("too many participants")
 		}
-		if v.Me.Role == RoleViewer {
-			g.try(c, Action{Type: ActionSeat, Role: RolePlayer, Seat: seat})
+		if v.Me.Role == entity.RoleViewer {
+			g.try(c, Action{Type: ActionSeat, Role: entity.RolePlayer, Seat: seat})
 		}
 		off()
 	}
@@ -703,24 +703,24 @@ func (g *game) try(c *Client, a Action) {
 // if it is waiting for players, and there are none.
 func awaited(r *Room) (seats []int, ok bool) {
 	switch r.phase {
-	case PhaseChoose:
+	case entity.PhaseChoose:
 		if len(r.activeSeats()) > 0 { // otherwise it waits for whoever sits down
 			seats = []int{r.chooser}
 		}
 		return seats, true
-	case PhaseSecretTransfer:
+	case entity.PhaseSecretTransfer:
 		return append([]int{r.chooser}, r.sec.candidates...), true
-	case PhaseSecretPrice:
+	case entity.PhaseSecretPrice:
 		return []int{r.sec.recipient}, true
-	case PhaseAuction:
+	case entity.PhaseAuction:
 		return []int{r.auc.turn}, true
-	case PhaseWritten, PhaseWrittenJudge:
+	case entity.PhaseWritten, entity.PhaseWrittenJudge:
 		return r.wr.participants, len(r.wr.participants) > 0
-	case PhaseFinalRemove:
+	case entity.PhaseFinalRemove:
 		return []int{r.fin.turn}, slices.Contains(r.fin.participants, r.fin.turn)
-	case PhaseFinalStake:
+	case entity.PhaseFinalStake:
 		return r.fin.participants, len(r.fin.participants) > 0
-	case PhaseLobby, PhaseRoundIntro, PhaseQuestion, PhaseAnswer, PhaseGameOver:
+	case entity.PhaseLobby, entity.PhaseRoundIntro, entity.PhaseQuestion, entity.PhaseAnswer, entity.PhaseGameOver:
 	}
 	return nil, true
 }
@@ -735,10 +735,10 @@ func checkNotStuck(t *testing.T, when string) func(r *Room) {
 			t.Fatalf("%s: %s with nobody to wait for", when, r.phase)
 		}
 		refs := []int{}
-		if r.phase == PhaseAuction {
+		if r.phase == entity.PhaseAuction {
 			refs = append(refs, r.auc.leader)
 		}
-		if r.phase == PhaseQuestion {
+		if r.phase == entity.PhaseQuestion {
 			if r.timer == nil && !r.answerWaits() {
 				t.Fatalf("%s: nothing moves the question on: %+v", when, r.cur)
 			}
@@ -765,7 +765,7 @@ func TestLeavingAtAnyMoment(t *testing.T) {
 		"", entity.QSecret, entity.QSecretNoQuestion, entity.QStake, entity.QStakeAll,
 		entity.QNoRisk, entity.QForAll, entity.QForYourself,
 	}
-	seen := map[Phase]bool{}
+	seen := map[entity.Phase]bool{}
 	for seed := range uint64(60) {
 		rng := rand.New(rand.NewPCG(seed, 22)) //nolint:gosec // G404: воспроизводимая случайность для теста
 		qs := make([]entity.Question, 0, len(kinds))
@@ -800,9 +800,10 @@ func TestLeavingAtAnyMoment(t *testing.T) {
 		}
 		g.r.Close()
 	}
-	for _, p := range []Phase{
-		PhaseChoose, PhaseSecretTransfer, PhaseSecretPrice, PhaseAuction, PhaseQuestion, PhaseWritten,
-		PhaseWrittenJudge, PhaseAnswer, PhaseFinalRemove, PhaseFinalStake, PhaseGameOver,
+	for _, p := range []entity.Phase{
+		entity.PhaseChoose, entity.PhaseSecretTransfer, entity.PhaseSecretPrice, entity.PhaseAuction,
+		entity.PhaseQuestion, entity.PhaseWritten, entity.PhaseWrittenJudge, entity.PhaseAnswer, entity.PhaseFinalRemove,
+		entity.PhaseFinalStake, entity.PhaseGameOver,
 	} {
 		if !seen[p] {
 			t.Errorf("no game got to %q", p)
@@ -817,31 +818,34 @@ func randomAction(rng *rand.Rand, g *game) Action {
 		return Action{Type: ActionFreeSeat, Seat: seat, Name: name, Online: true}
 	}
 	if rng.IntN(3) == 0 {
-		return Action{Type: ActionSeat, Role: RolePlayer, Seat: seat}
+		return Action{Type: ActionSeat, Role: entity.RolePlayer, Seat: seat}
 	}
-	byPhase := map[Phase][]Action{
-		PhaseRoundIntro:     {{Type: ActionNext}},
-		PhaseChoose:         {{Type: ActionPick, Question: rng.IntN(8)}, {Type: ActionSetScore, Seat: seat, Amount: 500}},
-		PhaseSecretTransfer: {{Type: ActionTransfer, Seat: seat}},
-		PhaseSecretPrice:    {{Type: ActionSecretPrice, Amount: 200}},
-		PhaseAuction: {
+	byPhase := map[entity.Phase][]Action{
+		entity.PhaseRoundIntro: {{Type: ActionNext}},
+		entity.PhaseChoose: {
+			{Type: ActionPick, Question: rng.IntN(8)},
+			{Type: ActionSetScore, Seat: seat, Amount: 500},
+		},
+		entity.PhaseSecretTransfer: {{Type: ActionTransfer, Seat: seat}},
+		entity.PhaseSecretPrice:    {{Type: ActionSecretPrice, Amount: 200}},
+		entity.PhaseAuction: {
 			{Type: ActionBid, Kind: BidRaise, Amount: 100 * (1 + rng.IntN(5))},
 			{Type: ActionBid, Kind: BidPass},
 			{Type: ActionBid, Kind: BidAllIn},
 		},
-		PhaseQuestion: {
+		entity.PhaseQuestion: {
 			{Type: ActionOpenButtons},
 			{Type: ActionBuzz},
 			{Type: ActionSay, Text: "x"},
 			{Type: ActionJudge, Correct: rng.IntN(2) == 0},
 		},
-		PhaseWritten:      {{Type: ActionWriteAnswer, Text: "x"}},
-		PhaseWrittenJudge: {{Type: ActionJudgeWritten, Seat: seat, Correct: rng.IntN(2) == 0}},
-		PhaseAnswer:       {{Type: ActionNext}},
-		PhaseFinalRemove:  {{Type: ActionRemoveTheme, Theme: rng.IntN(3)}},
-		PhaseFinalStake:   {{Type: ActionStake, Amount: 1}},
-		PhaseGameOver:     {{Type: ActionRestart}},
-		PhaseLobby:        {{Type: ActionStart}},
+		entity.PhaseWritten:      {{Type: ActionWriteAnswer, Text: "x"}},
+		entity.PhaseWrittenJudge: {{Type: ActionJudgeWritten, Seat: seat, Correct: rng.IntN(2) == 0}},
+		entity.PhaseAnswer:       {{Type: ActionNext}},
+		entity.PhaseFinalRemove:  {{Type: ActionRemoveTheme, Theme: rng.IntN(3)}},
+		entity.PhaseFinalStake:   {{Type: ActionStake, Amount: 1}},
+		entity.PhaseGameOver:     {{Type: ActionRestart}},
+		entity.PhaseLobby:        {{Type: ActionStart}},
 	}
 	list := byPhase[g.phase()]
 	return list[rng.IntN(len(list))]

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"svoyak/internal/usecase/game"
+	"svoyak/internal/entity"
 )
 
 // testPackXML is a small valid package: one standard round with an image
@@ -89,8 +89,8 @@ func newTestServer(t *testing.T, opt *Options) (srv *Server, web *httptest.Serve
 	if opt.Static == nil {
 		opt.Static = fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}}
 	}
-	if opt.Game == (game.Config{}) {
-		opt.Game = game.DefaultConfig()
+	if opt.Game == (entity.Config{}) {
+		opt.Game = entity.DefaultConfig()
 	}
 	s, err := New(opt)
 	if err != nil {
@@ -225,7 +225,7 @@ func createRoomWith(t *testing.T, base, packFile string) joinResp {
 		t.Fatalf("test pack not listed: %+v", packs)
 	}
 	var res joinResp
-	req := createReq{UserName: showmanName, PackID: packID, Role: game.RoleShowman}
+	req := createReq{UserName: showmanName, PackID: packID, Role: entity.RoleShowman}
 	code := call(t, http.MethodPost, base+"/api/rooms", req, &res)
 	if code != http.StatusOK || res.Token == "" {
 		t.Fatalf("create room: %d %+v", code, res)

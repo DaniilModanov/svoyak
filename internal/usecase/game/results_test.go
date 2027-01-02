@@ -45,12 +45,12 @@ func (g *game) judgeWritten(seat int, right bool) {
 func (g *game) end() {
 	g.t.Helper()
 	for range 5 {
-		if g.phase() == PhaseGameOver {
+		if g.phase() == entity.PhaseGameOver {
 			return
 		}
 		g.ok(g.host, Action{Type: ActionNextRound})
 	}
-	g.wantPhase(PhaseGameOver)
+	g.wantPhase(entity.PhaseGameOver)
 }
 
 // wantResults ends the game and compares the results the showman sees.
@@ -95,7 +95,7 @@ func checkRecords(t *testing.T, when string) func(r *Room) {
 				t.Fatalf("%s: %s has %d points, but the parts give %d", when, rec.client.Name, rec.score, sum)
 			}
 		}
-		if r.inPhase(PhaseLobby, PhaseGameOver) {
+		if r.inPhase(entity.PhaseLobby, entity.PhaseGameOver) {
 			return
 		}
 		for _, i := range r.activeSeats() {
@@ -189,7 +189,7 @@ func TestResultsPriceIsWhatWasAtStake(t *testing.T) {
 				g.setScores(1000, 1000)
 				g.pick(0)
 				tc.play(g)
-				g.wantPhase(PhaseQuestion)
+				g.wantPhase(entity.PhaseQuestion)
 				g.ok(g.host, Action{Type: ActionNext}) // read → the only one who may answer does
 				g.ok(g.host, Action{Type: ActionJudge, Correct: right})
 				g.end()
@@ -241,7 +241,7 @@ func TestResultsWrittenAndFinal(t *testing.T) {
 	g.ok(g.host, Action{Type: ActionSetScore, Seat: 1, Amount: 50})
 	g.ok(g.host, Action{Type: ActionNextRound})
 	g.ok(g.host, Action{Type: ActionNext}) // intro → stakes: there is one theme
-	g.wantPhase(PhaseFinalStake)
+	g.wantPhase(entity.PhaseFinalStake)
 	g.ok(p[0], Action{Type: ActionStake, Amount: 150})
 	g.ok(p[1], Action{Type: ActionStake, Amount: 50})
 	g.ok(p[0], Action{Type: ActionWriteAnswer, Text: "x"})
@@ -249,7 +249,7 @@ func TestResultsWrittenAndFinal(t *testing.T) {
 	g.judgeWritten(1, false)
 	g.judgeWritten(1, true)
 	g.judgeWritten(0, false)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 	g.ok(g.host, Action{Type: ActionNext})
 	g.wantResults(
 		ResultView{
@@ -273,7 +273,7 @@ func TestResultsSpokenAnswerTimesOut(t *testing.T) {
 		g.ok(g.host, Action{Type: ActionOpenButtons})
 		g.ok(g.players[0], Action{Type: ActionBuzz})
 		wait(frozenConfig().AnswerTime)
-		g.wantPhase(PhaseQuestion) // the others may answer now
+		g.wantPhase(entity.PhaseQuestion) // the others may answer now
 		g.wantScores(-100, 0)
 		g.wantResults(
 			ResultView{Place: 1, Name: player2},
@@ -293,7 +293,7 @@ func TestResultsSpokenAnswerNobodyJudged(t *testing.T) {
 		g.ok(g.players[0], Action{Type: ActionBuzz})
 		off[g.host]()
 		wait(frozenConfig().AnswerTime)
-		g.wantPhase(PhaseAnswer)
+		g.wantPhase(entity.PhaseAnswer)
 		g.wantScores(0, 0)
 		g.wantResults(
 			ResultView{Place: 1, Name: player1},
@@ -331,7 +331,7 @@ func TestResultsFollowPlayerToAnotherSeat(t *testing.T) {
 	g.firstAnswers(0, verdictRight)
 	g.firstAnswers(1, verdictRight)
 	g.free(0)
-	newcomer := join(t, g.r, "Новичок", RoleViewer)
+	newcomer := join(t, g.r, "Новичок", entity.RoleViewer)
 	g.sit(newcomer, 0)
 	g.free(1)
 	g.sit(g.players[0], 1)
@@ -367,7 +367,7 @@ func TestResultsPlayerGoneAtTheEnd(t *testing.T) {
 
 	g.free(1)
 	g.sit(g.players[0], 0)
-	g.sit(join(t, g.r, "Опоздавший", RoleViewer), 1)
+	g.sit(join(t, g.r, "Опоздавший", entity.RoleViewer), 1)
 	g.ok(g.host, Action{Type: ActionSetScore, Seat: 1, Amount: 9000})
 	g.wantResults(want...)
 }
@@ -407,7 +407,7 @@ func TestResultsWithoutPlayerTurnedShowman(t *testing.T) {
 		g.firstAnswers(0, verdictRight)
 		off[g.host]()
 		wait(awayTime)
-		g.ok(g.players[0], Action{Type: ActionSeat, Role: RoleShowman})
+		g.ok(g.players[0], Action{Type: ActionSeat, Role: entity.RoleShowman})
 		g.host = g.players[0]
 		g.wantResults(ResultView{Place: 1, Name: player2})
 	})
@@ -420,7 +420,7 @@ func TestResultsSeenByEveryone(t *testing.T) {
 	g := newGame(t, 2, plain(1), 0)
 	g.firstAnswers(0, verdictRight)
 	g.end()
-	viewer := join(t, g.r, "Зритель", RoleViewer)
+	viewer := join(t, g.r, "Зритель", entity.RoleViewer)
 	for _, c := range []*Client{g.host, g.players[0], g.players[1], viewer} {
 		res := g.r.View(c).Results
 		if len(res) != 2 {

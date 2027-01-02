@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -14,7 +15,7 @@ import (
 //
 //nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestOfflineSeatOverHTTP(t *testing.T) {
-	cfg := game.DefaultConfig()
+	cfg := entity.DefaultConfig()
 	cfg.OfflineTimeout = time.Second
 	_, ts := newTestServer(t, &Options{Game: cfg, Timeouts: tinyTimeouts()})
 	host := createRoom(t, ts.URL)
@@ -42,13 +43,13 @@ func TestOfflineSeatOverHTTP(t *testing.T) {
 	leave()
 	waitFor(t, func() bool { return seat().Empty })
 	code, view := getStream(t, link, nil, cookie)
-	if code != http.StatusOK || view.Me.Role != game.RoleViewer || view.Me.Left == nil {
+	if code != http.StatusOK || view.Me.Role != entity.RoleViewer || view.Me.Left == nil {
 		t.Fatalf("back too late: %d, %+v", code, view.Me)
 	}
 
 	// Only the showman frees seats, whoever asks.
 	action := ts.URL + "/api/rooms/" + host.RoomID + "/action"
-	sit := game.Action{Type: game.ActionSeat, Role: game.RolePlayer}
+	sit := game.Action{Type: game.ActionSeat, Role: entity.RolePlayer}
 	if code := callAs(t, caller{token: anna.Token}, http.MethodPost, action, sit, nil); code != http.StatusOK {
 		t.Fatalf("sit: %d", code)
 	}

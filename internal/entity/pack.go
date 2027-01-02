@@ -1,5 +1,5 @@
 // Package entity holds the data the game is about. It knows nothing of files,
-// HTTP or rooms and imports no other package of the project.
+// HTTP or the live room and imports no other package of the project.
 package entity
 
 import (

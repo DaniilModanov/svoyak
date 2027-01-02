@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -79,11 +80,11 @@ func (sv *serving) view(t *testing.T, member joinResp) game.View {
 func (sv *serving) uploadedGame(t *testing.T) (host, anna joinResp) {
 	t.Helper()
 	_, info := uploadPack(t, sv.url, testPackBytes(t))
-	req := createReq{UserName: showmanName, PackID: info.ID, Role: game.RoleShowman, Password: lockWord}
+	req := createReq{UserName: showmanName, PackID: info.ID, Role: entity.RoleShowman, Password: lockWord}
 	if code := call(t, http.MethodPost, sv.url+"/api/rooms", req, &host); code != http.StatusOK {
 		t.Fatalf("create: %d", code)
 	}
-	join := joinReq{UserName: annaName, Role: game.RolePlayer, Password: lockWord}
+	join := joinReq{UserName: annaName, Role: entity.RolePlayer, Password: lockWord}
 	if code := call(t, http.MethodPost, sv.url+"/api/rooms/"+host.RoomID+"/join", join, &anna); code != http.StatusOK {
 		t.Fatalf("join: %d", code)
 	}
@@ -114,8 +115,8 @@ func TestPlannedRestart(t *testing.T) {
 	second := serveSaving(t, opt)
 	link, _ := streamAccess(t, second.url, anna)
 	code, view := getStream(t, link, nil, cookie) // the browser still has the old one
-	if code != http.StatusOK || !view.Paused || view.Phase != game.PhaseQuestion ||
-		view.Me.Role != game.RolePlayer || view.Me.Name != annaName || view.Seats[0].Score != 700 {
+	if code != http.StatusOK || !view.Paused || view.Phase != entity.PhaseQuestion ||
+		view.Me.Role != entity.RolePlayer || view.Me.Name != annaName || view.Seats[0].Score != 700 {
 		t.Fatalf("after restart: %d, %+v", code, view)
 	}
 	if view.TimeLeft <= 0 {
@@ -130,7 +131,7 @@ func TestPlannedRestart(t *testing.T) {
 		t.Errorf("join without the password: %d", code)
 	}
 	second.act(t, host, game.Action{Type: game.ActionResume})
-	if view := second.view(t, host); view.Paused || view.Phase != game.PhaseQuestion {
+	if view := second.view(t, host); view.Paused || view.Phase != entity.PhaseQuestion {
 		t.Errorf("after resume: %+v", view)
 	}
 }
@@ -441,7 +442,7 @@ func TestSlowDiskDoesNotHoldGame(t *testing.T) {
 	joinRoom(t, sv.url, host.RoomID, annaName)
 	sv.act(t, host, game.Action{Type: game.ActionStart})
 	createRoom(t, sv.url)
-	if view := sv.view(t, host); view.Phase != game.PhaseRoundIntro {
+	if view := sv.view(t, host); view.Phase != entity.PhaseRoundIntro {
 		t.Errorf("phase %s", view.Phase)
 	}
 	close(release)
@@ -487,7 +488,7 @@ func TestUnusableSaveDir(t *testing.T) {
 		defer sv.saves.mu.Unlock()
 		return sv.saves.failing
 	})
-	if view := sv.view(t, host); view.Phase != game.PhaseQuestion {
+	if view := sv.view(t, host); view.Phase != entity.PhaseQuestion {
 		t.Errorf("phase %s", view.Phase)
 	}
 }

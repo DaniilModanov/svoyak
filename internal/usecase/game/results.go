@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+
+	"svoyak/internal/entity"
 )
 
 // This file keeps the results of the current game. They are counted as the
@@ -48,7 +50,7 @@ func (r *Room) enroll(c *Client) {
 // strikeOff drops the record of a player who has become the showman: they are
 // no longer a player, and their score is lost.
 func (r *Room) strikeOff(c *Client) {
-	if r.phase != PhaseGameOver {
+	if r.phase != entity.PhaseGameOver {
 		r.records = slices.DeleteFunc(r.records, func(rec *record) bool { return rec.client == c })
 	}
 }
@@ -154,7 +156,7 @@ func (r *Room) bestRound(rec *record) *BestRoundView {
 }
 
 func (r *Room) resultViews(who viewer) []ResultView {
-	if r.phase != PhaseGameOver {
+	if r.phase != entity.PhaseGameOver {
 		return nil
 	}
 	list, places := r.standings()

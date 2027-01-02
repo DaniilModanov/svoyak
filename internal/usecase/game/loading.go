@@ -62,15 +62,15 @@ func isMedia(c Content) bool {
 // startClock starts the clock that the wait, if there was one, held up.
 func (r *Room) startClock() {
 	switch r.phase { //nolint:exhaustive // медиа есть только в этих фазах
-	case PhaseQuestion:
+	case entity.PhaseQuestion:
 		r.setTimer(readingTime(r.cur.question.Body()), r.readingDone)
-	case PhaseWritten:
+	case entity.PhaseWritten:
 		answerTime := r.cfg.WrittenTime
 		if r.wr.final {
 			answerTime = r.cfg.FinalTime
 		}
 		r.setTimer(readingTime(r.cur.question.Body())+answerTime, r.endWritten)
-	case PhaseAnswer:
+	case entity.PhaseAnswer:
 		d := r.cfg.AnswerShowTime
 		if len(r.cur.answerContent) > 0 {
 			d += 3 * time.Second
@@ -81,7 +81,7 @@ func (r *Room) startClock() {
 
 func (r *Room) loadTimeUp(l *loading) func() {
 	return func() {
-		if late := r.waitingFor(l); len(late) > 0 && r.phase != PhaseAnswer {
+		if late := r.waitingFor(l); len(late) > 0 && r.phase != entity.PhaseAnswer {
 			r.systemf("Начинаем, хотя вопрос загрузился не у всех: %s", strings.Join(late, ", "))
 		}
 		r.startClock()

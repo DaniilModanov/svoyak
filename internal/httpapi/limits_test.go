@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"svoyak/internal/usecase/game"
+	"svoyak/internal/entity"
 )
 
 func wantTooMany(t *testing.T, code int, header http.Header) {
@@ -157,7 +157,7 @@ func TestRequestLimits(t *testing.T) {
 	joinAs := func(password string) func(*testing.T, string, joinResp, caller) (int, http.Header) {
 		return func(t *testing.T, base string, room joinResp, who caller) (int, http.Header) {
 			t.Helper()
-			req := joinReq{UserName: "Игрок", Role: game.RolePlayer, Password: password}
+			req := joinReq{UserName: "Игрок", Role: entity.RolePlayer, Password: password}
 			return request(t, who, http.MethodPost, base+"/api/rooms/"+room.RoomID+"/join", req, nil)
 		}
 	}
@@ -208,7 +208,7 @@ func TestRequestLimits(t *testing.T) {
 func createLocked(t *testing.T, base, password string) joinResp {
 	t.Helper()
 	var res joinResp
-	req := createReq{UserName: showmanName, Password: password, PackID: libraryPackID(t, base), Role: game.RoleShowman}
+	req := createReq{UserName: showmanName, Password: password, PackID: libraryPackID(t, base), Role: entity.RoleShowman}
 	if code := call(t, http.MethodPost, base+"/api/rooms", req, &res); code != http.StatusOK {
 		t.Fatalf("create: %d", code)
 	}
@@ -272,7 +272,7 @@ func TestGroupFitsDefaultLimits(t *testing.T) {
 			room := createLocked(t, ts.URL, lockWord)
 			link := ts.URL + "/api/rooms/" + room.RoomID + "/join"
 			for i := range 16 {
-				req := joinReq{UserName: fmt.Sprintf("Игрок %d", i), Role: game.RolePlayer}
+				req := joinReq{UserName: fmt.Sprintf("Игрок %d", i), Role: entity.RolePlayer}
 				req.Password = "тайно"
 				if code := callAs(t, who, http.MethodPost, link, req, nil); code != http.StatusForbidden {
 					t.Fatalf("person %d, wrong password: %d", i, code)
@@ -294,7 +294,7 @@ func TestActiveRoomLimits(t *testing.T) {
 	})
 	packID := libraryPackID(t, ts.URL)
 	create := func(ip string) (int, http.Header) {
-		req := createReq{UserName: showmanName, PackID: packID, Role: game.RoleShowman}
+		req := createReq{UserName: showmanName, PackID: packID, Role: entity.RoleShowman}
 		return request(t, caller{ip: ip}, http.MethodPost, ts.URL+"/api/rooms", req, nil)
 	}
 

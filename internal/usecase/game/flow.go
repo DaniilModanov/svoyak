@@ -150,7 +150,7 @@ func (r *Room) onSeat(by actor, a Action) error { return r.changeSeat(by.client,
 
 func (r *Room) onStart(by actor, _ Action) error {
 	switch {
-	case r.phase != PhaseLobby:
+	case r.phase != entity.PhaseLobby:
 		return errWrongPhase
 	case by.client.ID != r.hostID && !by.showman:
 		return errStartRights
@@ -165,14 +165,14 @@ func (r *Room) onStart(by actor, _ Action) error {
 }
 
 func (r *Room) onRestart(by actor, _ Action) error {
-	if r.phase != PhaseGameOver {
+	if r.phase != entity.PhaseGameOver {
 		return errWrongPhase
 	}
 	if by.client.ID != r.hostID && !by.showman {
 		return errNotShowman
 	}
 	r.stopTimer()
-	r.phase = PhaseLobby
+	r.phase = entity.PhaseLobby
 	r.cur, r.auc, r.sec, r.fin, r.wr = nil, nil, nil, nil, nil
 	r.roundIdx = -1
 	r.chooser = -1
@@ -182,7 +182,7 @@ func (r *Room) onRestart(by actor, _ Action) error {
 }
 
 func (r *Room) onPick(by actor, a Action) error {
-	if r.phase != PhaseChoose {
+	if r.phase != entity.PhaseChoose {
 		return errWrongPhase
 	}
 	if !by.showman && (by.seat < 0 || by.seat != r.chooser) {
@@ -192,7 +192,7 @@ func (r *Room) onPick(by actor, a Action) error {
 }
 
 func (r *Room) onTransfer(by actor, a Action) error {
-	if r.phase != PhaseSecretTransfer {
+	if r.phase != entity.PhaseSecretTransfer {
 		return errWrongPhase
 	}
 	if !by.showman && by.seat != r.chooser {
@@ -202,7 +202,7 @@ func (r *Room) onTransfer(by actor, a Action) error {
 }
 
 func (r *Room) onSecretPrice(by actor, a Action) error {
-	if r.phase != PhaseSecretPrice {
+	if r.phase != entity.PhaseSecretPrice {
 		return errWrongPhase
 	}
 	if !by.showman && by.seat != r.sec.recipient {
@@ -212,7 +212,7 @@ func (r *Room) onSecretPrice(by actor, a Action) error {
 }
 
 func (r *Room) onBid(by actor, a Action) error {
-	if r.phase != PhaseAuction {
+	if r.phase != entity.PhaseAuction {
 		return errWrongPhase
 	}
 	if !by.showman && by.seat != r.auc.turn {
@@ -224,7 +224,7 @@ func (r *Room) onBid(by actor, a Action) error {
 // onBuzz ignores the button while the question is loading: whoever has the
 // picture first must not get ahead, and nobody has seen anything to be early for.
 func (r *Room) onBuzz(by actor, _ Action) error {
-	if by.seat < 0 || r.phase != PhaseQuestion || r.loading() != nil {
+	if by.seat < 0 || r.phase != entity.PhaseQuestion || r.loading() != nil {
 		return nil
 	}
 	return r.buzz(by.seat)
@@ -236,7 +236,7 @@ func (r *Room) onBuzz(by actor, _ Action) error {
 func (r *Room) onSay(by actor, a Action) error {
 	text := clip(strings.TrimSpace(a.Text), maxAnswerLen)
 	switch {
-	case r.phase != PhaseQuestion || by.seat < 0 || r.cur.answerer != by.seat:
+	case r.phase != entity.PhaseQuestion || by.seat < 0 || r.cur.answerer != by.seat:
 		return errAnswerLate
 	case r.answerWaits():
 		return ErrAnswerSent
@@ -254,11 +254,11 @@ func (r *Room) onSay(by actor, a Action) error {
 // on: by a verdict, by showing the right answer or by freeing the seat. If they
 // leave for good, whoever takes their place sees the answer and decides.
 func (r *Room) answerWaits() bool {
-	return r.phase == PhaseQuestion && r.cur != nil && r.cur.answerer >= 0 && r.cur.spoken != ""
+	return r.phase == entity.PhaseQuestion && r.cur != nil && r.cur.answerer >= 0 && r.cur.spoken != ""
 }
 
 func (r *Room) onWriteAnswer(by actor, a Action) error {
-	if r.phase != PhaseWritten || !r.isWrittenParticipant(by.seat) {
+	if r.phase != entity.PhaseWritten || !r.isWrittenParticipant(by.seat) {
 		return errWrongPhase
 	}
 	if r.loading() != nil {
@@ -274,7 +274,7 @@ func (r *Room) onWriteAnswer(by actor, a Action) error {
 }
 
 func (r *Room) onRemoveTheme(by actor, a Action) error {
-	if r.phase != PhaseFinalRemove {
+	if r.phase != entity.PhaseFinalRemove {
 		return errWrongPhase
 	}
 	if !by.showman && by.seat != r.fin.turn {
@@ -284,7 +284,7 @@ func (r *Room) onRemoveTheme(by actor, a Action) error {
 }
 
 func (r *Room) onStake(by actor, a Action) error {
-	if r.phase != PhaseFinalStake || !slices.Contains(r.fin.participants, by.seat) {
+	if r.phase != entity.PhaseFinalStake || !slices.Contains(r.fin.participants, by.seat) {
 		return errWrongPhase
 	}
 	s := &r.seats[by.seat]
@@ -325,7 +325,7 @@ func (r *Room) onFreeSeat(a Action) error {
 }
 
 func (r *Room) onSkip(Action) error {
-	if r.phase != PhaseQuestion {
+	if r.phase != entity.PhaseQuestion {
 		return errWrongPhase
 	}
 	r.systemf("Ведущий показывает ответ")
@@ -334,7 +334,7 @@ func (r *Room) onSkip(Action) error {
 }
 
 func (r *Room) onNextRound(Action) error {
-	if r.phase == PhaseLobby || r.phase == PhaseGameOver {
+	if r.phase == entity.PhaseLobby || r.phase == entity.PhaseGameOver {
 		return errWrongPhase
 	}
 	r.systemf("Ведущий переходит к следующему раунду")
@@ -343,7 +343,7 @@ func (r *Room) onNextRound(Action) error {
 }
 
 func (r *Room) onOpenButtons(Action) error {
-	if r.phase != PhaseQuestion || !r.cur.reading {
+	if r.phase != entity.PhaseQuestion || !r.cur.reading {
 		return errWrongPhase
 	}
 	if r.loading() != nil {
@@ -354,7 +354,7 @@ func (r *Room) onOpenButtons(Action) error {
 }
 
 func (r *Room) onJudge(a Action) error {
-	if r.phase != PhaseQuestion || r.cur.answerer < 0 {
+	if r.phase != entity.PhaseQuestion || r.cur.answerer < 0 {
 		return errWrongPhase
 	}
 	if a.Correct {
@@ -366,7 +366,7 @@ func (r *Room) onJudge(a Action) error {
 }
 
 func (r *Room) onJudgeWritten(a Action) error {
-	if r.phase != PhaseWrittenJudge || !r.isWrittenParticipant(a.Seat) {
+	if r.phase != entity.PhaseWrittenJudge || !r.isWrittenParticipant(a.Seat) {
 		return errWrongPhase
 	}
 	v := verdictWrong
@@ -379,7 +379,7 @@ func (r *Room) onJudgeWritten(a Action) error {
 
 // ---- места ----
 
-func (r *Room) changeSeat(c *Client, role Role, idx int) error {
+func (r *Room) changeSeat(c *Client, role entity.Role, idx int) error {
 	if !r.mayChangeSeat(c, role) {
 		return errSeatInGame
 	}
@@ -391,7 +391,7 @@ func (r *Room) changeSeat(c *Client, role Role, idx int) error {
 		r.showmanID = ""
 	}
 	from := r.seatOf(c)
-	if role == RoleShowman {
+	if role == entity.RoleShowman {
 		r.takeShowman(c)
 		r.strikeOff(c)
 	} else if r.formerID == c.ID {
@@ -400,7 +400,7 @@ func (r *Room) changeSeat(c *Client, role Role, idx int) error {
 	if from >= 0 {
 		r.vacate(from)
 	}
-	if role == RolePlayer {
+	if role == entity.RolePlayer {
 		r.takeSeat(c, idx)
 	}
 	r.systemf("%s теперь %s", c.Name, r.roleLabel(c))
@@ -410,25 +410,25 @@ func (r *Room) changeSeat(c *Client, role Role, idx int) error {
 // mayChangeSeat: once the game is on, only viewers take places. But if the
 // showman has left for good, a player may take over: there may be no viewers,
 // and nobody else can judge.
-func (r *Room) mayChangeSeat(c *Client, role Role) bool {
-	if r.phase == PhaseLobby || r.roleOf(c) == RoleViewer {
+func (r *Room) mayChangeSeat(c *Client, role entity.Role) bool {
+	if r.phase == entity.PhaseLobby || r.roleOf(c) == entity.RoleViewer {
 		return true
 	}
-	return r.phase != PhaseGameOver && role == RoleShowman && r.showmanID == ""
+	return r.phase != entity.PhaseGameOver && role == entity.RoleShowman && r.showmanID == ""
 }
 
 // checkSeatFree проверяет, что клиент может занять место с этой ролью.
-func (r *Room) checkSeatFree(c *Client, role Role, idx int) error {
+func (r *Room) checkSeatFree(c *Client, role entity.Role, idx int) error {
 	switch role {
-	case RoleShowman:
+	case entity.RoleShowman:
 		if r.showmanID != "" && r.showmanID != c.ID {
 			return errShowmanTaken
 		}
-	case RolePlayer:
+	case entity.RolePlayer:
 		if idx < 0 || idx >= len(r.seats) || (r.seats[idx].clientID != "" && r.seats[idx].clientID != c.ID) {
 			return errSeatTaken
 		}
-	case RoleViewer:
+	case entity.RoleViewer:
 	default:
 		return errUnknownRole
 	}
@@ -445,7 +445,7 @@ func (r *Room) checkSeatFree(c *Client, role Role, idx int) error {
 // question only they could answer is closed.
 func (r *Room) vacate(i int) {
 	r.seats[i] = seat{}
-	if r.inPhase(PhaseLobby, PhaseGameOver) {
+	if r.inPhase(entity.PhaseLobby, entity.PhaseGameOver) {
 		return
 	}
 	wasChooser := r.chooser == i
@@ -460,23 +460,24 @@ func (r *Room) vacate(i int) {
 		r.leaveFinal(i)
 	}
 	switch r.phase {
-	case PhaseChoose:
+	case entity.PhaseChoose:
 		if wasChooser && r.chooser >= 0 {
 			r.systemf("Вопрос выбирает %s", r.seatName(r.chooser))
 		}
-	case PhaseSecretTransfer:
+	case entity.PhaseSecretTransfer:
 		r.offerSecret()
-	case PhaseSecretPrice:
+	case entity.PhaseSecretPrice:
 		if r.sec.recipient == i {
 			r.offerSecret()
 		}
-	case PhaseAuction:
+	case entity.PhaseAuction:
 		r.leaveAuction(i, wasChooser)
-	case PhaseQuestion:
+	case entity.PhaseQuestion:
 		r.leaveQuestion(i)
-	case PhaseWritten, PhaseWrittenJudge:
+	case entity.PhaseWritten, entity.PhaseWrittenJudge:
 		r.leaveWritten()
-	case PhaseLobby, PhaseRoundIntro, PhaseAnswer, PhaseFinalRemove, PhaseFinalStake, PhaseGameOver:
+	case entity.PhaseLobby, entity.PhaseRoundIntro, entity.PhaseAnswer, entity.PhaseFinalRemove,
+		entity.PhaseFinalStake, entity.PhaseGameOver:
 	}
 }
 
@@ -527,7 +528,7 @@ func (r *Room) leaveWritten() {
 	switch {
 	case len(r.wr.participants) == 0:
 		r.toAnswer()
-	case r.phase == PhaseWrittenJudge:
+	case r.phase == entity.PhaseWrittenJudge:
 		r.settleWritten()
 	case r.allWrittenAnswered():
 		r.endWritten()
@@ -541,14 +542,14 @@ func (r *Room) leaveFinal(i int) {
 		return
 	}
 	f.participants = without(f.participants, i)
-	if !r.inPhase(PhaseFinalRemove, PhaseFinalStake) {
+	if !r.inPhase(entity.PhaseFinalRemove, entity.PhaseFinalStake) {
 		return
 	}
 	switch {
 	case len(f.participants) == 0:
 		r.systemf("В финале никого не осталось")
 		r.gameOver()
-	case r.phase == PhaseFinalStake && r.allStakesSet():
+	case r.phase == entity.PhaseFinalStake && r.allStakesSet():
 		r.startFinalQuestion()
 	case f.turn == i:
 		f.turn = f.participants[k%len(f.participants)]
@@ -618,7 +619,7 @@ func (r *Room) startRound(idx int) {
 			r.chooser = r.lowestScore(r.activeSeats())
 		}
 	}
-	r.phase = PhaseRoundIntro
+	r.phase = entity.PhaseRoundIntro
 	r.systemf("Раунд «%s»", rd.Name)
 	r.setTimer(r.cfg.IntroTime, r.afterIntro)
 }
@@ -630,7 +631,7 @@ func (r *Room) afterIntro() {
 	}
 	r.stopTimer()
 	r.ensureChooser()
-	r.phase = PhaseChoose
+	r.phase = entity.PhaseChoose
 	if r.chooser >= 0 {
 		r.systemf("Вопрос выбирает %s", r.seatName(r.chooser))
 	}
@@ -671,25 +672,25 @@ func (r *Room) roundComplete() bool {
 }
 
 func (r *Room) next() error {
-	if r.loading() != nil && r.phase != PhaseAnswer {
+	if r.loading() != nil && r.phase != entity.PhaseAnswer {
 		return errLoading // the question has not been seen, and a late press must not end it
 	}
 	switch r.phase {
-	case PhaseRoundIntro:
+	case entity.PhaseRoundIntro:
 		r.afterIntro()
-	case PhaseQuestion:
+	case entity.PhaseQuestion:
 		if !r.cur.reading {
 			return errWrongPhase
 		}
 		r.readingDone()
-	case PhaseWritten:
+	case entity.PhaseWritten:
 		r.endWritten()
-	case PhaseAnswer:
+	case entity.PhaseAnswer:
 		r.afterAnswer()
-	case PhaseFinalStake:
+	case entity.PhaseFinalStake:
 		r.stakesTimeUp()
-	case PhaseLobby, PhaseChoose, PhaseSecretTransfer, PhaseSecretPrice, PhaseAuction,
-		PhaseWrittenJudge, PhaseFinalRemove, PhaseGameOver:
+	case entity.PhaseLobby, entity.PhaseChoose, entity.PhaseSecretTransfer, entity.PhaseSecretPrice, entity.PhaseAuction,
+		entity.PhaseWrittenJudge, entity.PhaseFinalRemove, entity.PhaseGameOver:
 		return errWrongPhase
 	}
 	return nil
@@ -760,7 +761,7 @@ func (r *Room) pick(ti, qi int) error {
 // offerSecret lets the chooser give the question away. If there is only one
 // player to give it to, they get it at once.
 func (r *Room) offerSecret() {
-	r.phase = PhaseSecretTransfer
+	r.phase = entity.PhaseSecretTransfer
 	r.cur.fixed = -1
 	r.sec = &secret{candidates: r.secretCandidates(), recipient: -1}
 	switch len(r.sec.candidates) {
@@ -811,7 +812,7 @@ func (r *Room) giveSecret(to int) {
 			price = ns.Minimum
 		default:
 			r.sec.options = numberOptions(ns.Minimum, ns.Maximum, ns.Step)
-			r.phase = PhaseSecretPrice
+			r.phase = entity.PhaseSecretPrice
 			return
 		}
 	}
@@ -865,7 +866,7 @@ func (r *Room) playSecret(price int) {
 // ---- аукцион ----
 
 func (r *Room) startAuction() {
-	r.phase = PhaseAuction
+	r.phase = entity.PhaseAuction
 	r.auc = &auction{bids: map[int]int{}, leader: -1, amount: r.cur.price, turn: r.chooser}
 	r.systemf("Аукцион! Первую ставку делает %s", r.seatName(r.chooser))
 	if r.chooser < 0 {
@@ -1003,7 +1004,7 @@ func readingTime(items []entity.Item) time.Duration {
 }
 
 func (r *Room) startQuestion() {
-	r.phase = PhaseQuestion
+	r.phase = entity.PhaseQuestion
 	c := r.cur
 	c.content = r.buildContent(c.question.Body())
 	c.reading = true
@@ -1127,7 +1128,7 @@ func (r *Room) rejectAnswer() {
 // ---- показ ответа ----
 
 func (r *Room) toAnswer() {
-	r.phase = PhaseAnswer
+	r.phase = entity.PhaseAnswer
 	c := r.cur
 	c.reading, c.buttonsOpen = false, false
 	c.answerer = -1
@@ -1147,7 +1148,7 @@ func (r *Room) afterAnswer() {
 		return
 	}
 	r.ensureChooser()
-	r.phase = PhaseChoose
+	r.phase = entity.PhaseChoose
 	if r.chooser >= 0 {
 		r.systemf("Вопрос выбирает %s", r.seatName(r.chooser))
 	}
@@ -1165,7 +1166,7 @@ func (r *Room) startWrittenForAll() {
 }
 
 func (r *Room) startWritten(w *written) {
-	r.phase = PhaseWritten
+	r.phase = entity.PhaseWritten
 	r.wr = w
 	for _, i := range w.participants {
 		s := &r.seats[i]
@@ -1194,7 +1195,7 @@ func (r *Room) allWrittenAnswered() bool {
 
 func (r *Room) endWritten() {
 	r.stopTimer()
-	r.phase = PhaseWrittenJudge
+	r.phase = entity.PhaseWrittenJudge
 	r.systemf("Приём ответов окончен — ведущий проверяет")
 }
 
@@ -1248,7 +1249,7 @@ func (r *Room) startFinal() {
 		r.toFinalStake()
 		return
 	}
-	r.phase = PhaseFinalRemove
+	r.phase = entity.PhaseFinalRemove
 	r.systemf("Финал! Игроки по очереди убирают темы. Начинает %s", r.seatName(r.fin.turn))
 }
 
@@ -1293,7 +1294,7 @@ func (r *Room) toFinalStake() {
 	for _, i := range r.fin.participants {
 		r.seats[i].stake, r.seats[i].stakeSet = 0, false
 	}
-	r.phase = PhaseFinalStake
+	r.phase = entity.PhaseFinalStake
 	r.systemf("Финальная тема — «%s». Делайте ставки", r.round().Themes[r.fin.theme].Name)
 	r.setTimer(r.cfg.FinalStakeTime, r.stakesTimeUp)
 }
@@ -1340,7 +1341,7 @@ func (r *Room) startFinalQuestion() {
 func (r *Room) gameOver() {
 	r.stopTimer()
 	r.paused = false
-	r.phase = PhaseGameOver
+	r.phase = entity.PhaseGameOver
 	r.cur, r.auc, r.sec, r.wr = nil, nil, nil, nil
 	r.closeRecords()
 	list, places := r.standings()

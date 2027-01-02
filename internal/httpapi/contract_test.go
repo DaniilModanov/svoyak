@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -27,10 +28,10 @@ func contractTypes() []reflect.Type {
 		reflect.TypeFor[hostResp](),
 		reflect.TypeFor[errorResp](),
 		reflect.TypeFor[PackInfo](),
-		reflect.TypeFor[game.TimerSettings](),
-		reflect.TypeFor[game.TimerValues](),
-		reflect.TypeFor[game.TimerOptions](),
-		reflect.TypeFor[game.TimerPresetView](),
+		reflect.TypeFor[entity.TimerSettings](),
+		reflect.TypeFor[entity.TimerValues](),
+		reflect.TypeFor[entity.TimerOptions](),
+		reflect.TypeFor[entity.TimerPresetView](),
 		reflect.TypeFor[game.Action](),
 		reflect.TypeFor[game.View](),
 		reflect.TypeFor[game.RoomInfo](),
@@ -55,6 +56,16 @@ func contractTypes() []reflect.Type {
 		reflect.TypeFor[game.BestRoundView](),
 		reflect.TypeFor[game.BestQuestionView](),
 		reflect.TypeFor[game.FeedEntry](),
+	}
+}
+
+// enumFiles — где описаны строковые типы протокола, в том порядке, в каком они идут в contractFile.
+func enumFiles() []string {
+	return []string{
+		"../entity/role.go",
+		"../entity/phase.go",
+		"../usecase/game/types.go",
+		"../entity/timers.go",
 	}
 }
 
@@ -84,9 +95,11 @@ func renderContract(t *testing.T) string {
 	b.WriteString("// Сгенерировано из структур Go: `make contract`. Не править вручную.\n")
 
 	known := map[string]bool{}
-	for _, enum := range stringEnums(t, "../usecase/game/types.go") {
-		known[enum.name] = true
-		fmt.Fprintf(&b, "\nexport type %s =\n  | '%s';\n", enum.name, strings.Join(enum.values, "'\n  | '"))
+	for _, file := range enumFiles() {
+		for _, enum := range stringEnums(t, file) {
+			known[enum.name] = true
+			fmt.Fprintf(&b, "\nexport type %s =\n  | '%s';\n", enum.name, strings.Join(enum.values, "'\n  | '"))
+		}
 	}
 	for _, typ := range contractTypes() {
 		known[tsName(typ)] = true

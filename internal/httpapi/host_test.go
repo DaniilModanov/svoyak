@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -52,7 +53,7 @@ func hostRoom(t *testing.T, s *Server) *game.Room {
 	if err != nil {
 		t.Fatal(err)
 	}
-	room := game.NewRoom("Игра", "", pack, 3, game.DefaultConfig())
+	room := game.NewRoom("Игра", "", pack, 3, entity.DefaultConfig())
 	s.mu.Lock()
 	s.rooms[room.ID] = room
 	s.mu.Unlock()

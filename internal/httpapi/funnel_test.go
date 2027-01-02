@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -217,14 +218,14 @@ func (s *funnelStream) stayQuiet(t *testing.T, d time.Duration) {
 //
 //nolint:paralleltest // проверяет таймауты в доли секунды, соседние тесты сбили бы замеры
 func TestFunnelGame(t *testing.T) {
-	cfg := game.DefaultConfig()
+	cfg := entity.DefaultConfig()
 	cfg.IntroTime = 50 * time.Millisecond
 	sv := serve(t, &Options{ClientIPHeader: funnelIPHeader, Timeouts: tinyTimeouts(), Game: cfg})
 	host, anna := newFunnelPlayer(t, sv.url, homeA), newFunnelPlayer(t, sv.url, homeB)
 	var packs []PackInfo
 	host.call(t, http.MethodGet, "/api/packs", nil, &packs)
-	roomID := host.enter(t, "/api/rooms", createReq{UserName: showmanName, PackID: packs[0].ID, Role: game.RoleShowman})
-	anna.enter(t, "/api/rooms/"+roomID+"/join", joinReq{UserName: annaName, Role: game.RolePlayer})
+	roomID := host.enter(t, "/api/rooms", createReq{UserName: showmanName, PackID: packs[0].ID, Role: entity.RoleShowman})
+	anna.enter(t, "/api/rooms/"+roomID+"/join", joinReq{UserName: annaName, Role: entity.RolePlayer})
 
 	hostSees, annaSees := host.watch(t), anna.watch(t)
 	hostSees.until(t, "Анна в сети", func(v *game.View) bool { return v.Seats[0].Online })
@@ -234,9 +235,9 @@ func TestFunnelGame(t *testing.T) {
 	annaSees.until(t, "чат", func(v *game.View) bool { return v.Feed[len(v.Feed)-1].Text == "Начинаем" })
 
 	host.act(t, game.Action{Type: game.ActionStart})
-	hostSees.until(t, "табло", func(v *game.View) bool { return v.Phase == game.PhaseChoose })
+	hostSees.until(t, "табло", func(v *game.View) bool { return v.Phase == entity.PhaseChoose })
 	host.act(t, game.Action{Type: game.ActionPick})
-	view := annaSees.until(t, "вопрос", func(v *game.View) bool { return v.Phase == game.PhaseQuestion })
+	view := annaSees.until(t, "вопрос", func(v *game.View) bool { return v.Phase == entity.PhaseQuestion })
 	anna.wantPicturePart(t, view.Pack.Logo)
 	for _, p := range []*funnelPlayer{host, anna} {
 		p.act(t, game.Action{Type: game.ActionReady, Timer: view.TimerID})
@@ -292,7 +293,7 @@ func TestFunnelLimits(t *testing.T) {
 	})
 	path := "/api/rooms/" + createRoom(t, ts.URL).RoomID + "/join"
 	join := func(p *funnelPlayer) int {
-		return p.call(t, http.MethodPost, path, joinReq{UserName: annaName, Role: game.RolePlayer}, nil)
+		return p.call(t, http.MethodPost, path, joinReq{UserName: annaName, Role: entity.RolePlayer}, nil)
 	}
 	first, second := newFunnelPlayer(t, ts.URL, homeA), newFunnelPlayer(t, ts.URL, homeB)
 	for i := range burst {

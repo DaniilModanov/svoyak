@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -33,7 +34,7 @@ type Options struct {
 	SaveDir     string        // куда сохранять игры (saves.go); пусто — не сохранять
 	SaveEvery   time.Duration // как часто записывать изменившиеся игры
 	Static      fs.FS         // веб-клиент
-	Game        game.Config   // тайминги
+	Game        entity.Config // тайминги
 	MaxUpload   int64         // предел размера загрузки, байт
 	MaxUploads  int           // сколько загруженных пакетов держать на диске
 	MaxStored   int64         // сколько места они могут занять вместе, байт
@@ -306,14 +307,14 @@ func (s *Server) handleTimers(w http.ResponseWriter, _ *http.Request) {
 }
 
 type createReq struct {
-	UserName   string    `json:"userName"`
-	RoomName   string    `json:"roomName"`
-	Password   string    `json:"password"`
-	PackID     string    `json:"packId"`
-	MaxPlayers int       `json:"maxPlayers"`
-	Role       game.Role `json:"role"`
+	UserName   string      `json:"userName"`
+	RoomName   string      `json:"roomName"`
+	Password   string      `json:"password"`
+	PackID     string      `json:"packId"`
+	MaxPlayers int         `json:"maxPlayers"`
+	Role       entity.Role `json:"role"`
 	// Timers may be left out: the room then keeps the server's timings.
-	Timers *game.TimerSettings `json:"timers,omitempty"`
+	Timers *entity.TimerSettings `json:"timers,omitempty"`
 }
 
 type joinResp struct {
@@ -409,9 +410,9 @@ func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
 }
 
 type joinReq struct {
-	UserName string    `json:"userName"`
-	Password string    `json:"password"`
-	Role     game.Role `json:"role"`
+	UserName string      `json:"userName"`
+	Password string      `json:"password"`
+	Role     entity.Role `json:"role"`
 }
 
 func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {

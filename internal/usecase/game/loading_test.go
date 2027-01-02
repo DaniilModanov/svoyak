@@ -145,7 +145,7 @@ func TestReadyIsNotTrusted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, _ := loadingGame(t, "")
 		p := g.players
-		viewer := join(t, g.r, "Зритель", RoleViewer)
+		viewer := join(t, g.r, "Зритель", entity.RoleViewer)
 		g.r.Subscribe(viewer)
 		g.fails(p[0], Action{Type: ActionReady, Timer: g.waitID()}, "уже начался") // nothing to load yet
 		g.pick(0)
@@ -278,7 +278,7 @@ func TestWrittenWaits(t *testing.T) {
 		g.wantStarted(pictureReading + 30*time.Second)
 		g.ok(p[0], Action{Type: ActionWriteAnswer, Text: rightAnswer})
 		wait(pictureReading + 30*time.Second)
-		g.wantPhase(PhaseWrittenJudge)
+		g.wantPhase(entity.PhaseWrittenJudge)
 		if g.r.View(g.host).Loading != nil {
 			t.Error("the judge is made to wait")
 		}
@@ -297,7 +297,7 @@ func TestFinalWaits(t *testing.T) {
 		g.setScores(500, 300)
 		g.ok(g.host, Action{Type: ActionNextRound})
 		g.ok(g.host, Action{Type: ActionNext})
-		if v := g.r.View(g.players[0]); v.Phase != PhaseFinalStake || v.Question != nil || v.Loading != nil {
+		if v := g.r.View(g.players[0]); v.Phase != entity.PhaseFinalStake || v.Question != nil || v.Loading != nil {
 			t.Errorf("before the stakes are made: %+v", v)
 		}
 		g.ok(g.host, Action{Type: ActionNext})
@@ -312,7 +312,7 @@ func TestFinalWaits(t *testing.T) {
 		g.ready(g.host, g.players[0], g.players[1])
 		g.wantStarted(8 * time.Second)
 		wait(8 * time.Second)
-		g.wantPhase(PhaseGameOver)
+		g.wantPhase(entity.PhaseGameOver)
 	})
 }
 
@@ -331,12 +331,12 @@ func TestAnswerScreenWaits(t *testing.T) {
 		g.ready(g.host, g.players[0], g.players[1], g.players[2])
 		g.wantStarted(8 * time.Second)
 		wait(8 * time.Second)
-		g.wantPhase(PhaseChoose)
+		g.wantPhase(entity.PhaseChoose)
 
 		g.pick(secondPick)
 		g.ok(g.host, Action{Type: ActionSkip})
 		g.ok(g.host, Action{Type: ActionNext})
-		if g.phase() == PhaseAnswer {
+		if g.phase() == entity.PhaseAnswer {
 			t.Error("the showman has to wait for the picture of the answer")
 		}
 	})

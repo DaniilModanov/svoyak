@@ -59,7 +59,7 @@ func (r *Room) View(c *Client) View {
 	return v
 }
 
-func (r *Room) inPhase(phases ...Phase) bool { return slices.Contains(phases, r.phase) }
+func (r *Room) inPhase(phases ...entity.Phase) bool { return slices.Contains(phases, r.phase) }
 
 func (r *Room) meView(who viewer) MeView {
 	c := who.client
@@ -107,7 +107,7 @@ func (r *Room) seatView(i int, who viewer) SeatView {
 	if !sv.Participant {
 		return sv
 	}
-	visible := who.showman || sv.IsMe || r.inPhase(PhaseWrittenJudge, PhaseAnswer, PhaseGameOver)
+	visible := who.showman || sv.IsMe || r.inPhase(entity.PhaseWrittenJudge, entity.PhaseAnswer, entity.PhaseGameOver)
 	// Ставка в «вопросе для всех» — цена вопроса, её не скрывают.
 	if visible || (r.wr != nil && !r.wr.final) {
 		sv.Stake = &s.stake
@@ -158,7 +158,7 @@ func (r *Room) packView() PackView {
 
 func (r *Room) roundView() *RoundView {
 	rd := r.round()
-	if rd == nil || r.inPhase(PhaseLobby, PhaseGameOver) {
+	if rd == nil || r.inPhase(entity.PhaseLobby, entity.PhaseGameOver) {
 		return nil
 	}
 	v := &RoundView{Index: r.roundIdx, Name: rd.Name, Final: rd.IsFinal()}
@@ -186,22 +186,22 @@ func (r *Room) questionView(who viewer) *QuestionView {
 		Reading: cq.reading, ButtonsOpen: cq.buttonsOpen, Answerer: cq.answerer, Fixed: cq.fixed,
 		NoRisk: cq.noRisk, Spoken: cq.spoken,
 	}
-	if r.inPhase(PhaseQuestion, PhaseWritten, PhaseWrittenJudge, PhaseAnswer) {
+	if r.inPhase(entity.PhaseQuestion, entity.PhaseWritten, entity.PhaseWrittenJudge, entity.PhaseAnswer) {
 		v.Content = cq.content
 	}
-	if r.loading() != nil && r.phase != PhaseAnswer {
+	if r.loading() != nil && r.phase != entity.PhaseAnswer {
 		// Only what has to be loaded: the text is for everybody at the same moment.
 		v.Content = slices.DeleteFunc(slices.Clone(cq.content), func(c Content) bool { return !isMedia(c) })
 	}
 	v.Content = nonNil(v.Content)
-	if who.showman || r.inPhase(PhaseWrittenJudge, PhaseAnswer) {
+	if who.showman || r.inPhase(entity.PhaseWrittenJudge, entity.PhaseAnswer) {
 		v.Right = cq.question.Right
 		v.Comment = cq.question.Info.Comments
 	}
 	if who.showman {
 		v.Wrong = cq.question.Wrong
 	}
-	if r.phase == PhaseAnswer {
+	if r.phase == entity.PhaseAnswer {
 		v.AnswerContent = cq.answerContent
 	}
 	return v
@@ -209,7 +209,7 @@ func (r *Room) questionView(who viewer) *QuestionView {
 
 func (r *Room) auctionView() *AuctionView {
 	a := r.auc
-	if a == nil || r.phase != PhaseAuction {
+	if a == nil || r.phase != entity.PhaseAuction {
 		return nil
 	}
 	v := &AuctionView{Amount: a.amount, Leader: a.leader, Turn: a.turn, AllIn: a.allIn}
@@ -223,7 +223,7 @@ func (r *Room) auctionView() *AuctionView {
 }
 
 func (r *Room) secretView() *SecretView {
-	if r.sec == nil || !r.inPhase(PhaseSecretTransfer, PhaseSecretPrice) {
+	if r.sec == nil || !r.inPhase(entity.PhaseSecretTransfer, entity.PhaseSecretPrice) {
 		return nil
 	}
 	return &SecretView{Candidates: nonNil(r.sec.candidates), Options: r.sec.options, Recipient: r.sec.recipient}

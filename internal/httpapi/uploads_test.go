@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"svoyak/internal/usecase/game"
+	"svoyak/internal/entity"
 )
 
 func testPackBytes(t *testing.T) []byte {
@@ -46,7 +46,7 @@ func uploadPack(t *testing.T, base string, data []byte) (code int, info PackInfo
 // createWith tries to create a room on the pack and returns the status.
 func createWith(t *testing.T, base, packID string) int {
 	t.Helper()
-	req := createReq{UserName: showmanName, PackID: packID, Role: game.RoleShowman}
+	req := createReq{UserName: showmanName, PackID: packID, Role: entity.RoleShowman}
 	return call(t, http.MethodPost, base+"/api/rooms", req, nil)
 }
 
