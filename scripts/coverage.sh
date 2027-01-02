@@ -32,7 +32,7 @@ awk -v goals="$*" '
 				continue
 			}
 			ok = covered[i] * 100 >= kv[2] * all[i]
-			printf "coverage: %-12s %.2f%% (%d из %d), порог %s%% — %s\n", \
+			printf "coverage: %-28s %.2f%% (%d из %d), порог %s%% — %s\n", \
 				kv[1], covered[i] * 100 / all[i], covered[i], all[i], kv[2], ok ? "ок" : "НИЖЕ ПОРОГА"
 			if (!ok) bad = 1
 		}

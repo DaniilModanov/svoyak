@@ -1,4 +1,4 @@
-# Генерируется из Go (`make contract`), формат задаёт server/contract_test.go.
+# Генерируется из Go (`make contract`), формат задаёт internal/httpapi/contract_test.go.
 web/types/contract.d.ts
 # Не часть веб-клиента, оформляются вручную.
 docs/

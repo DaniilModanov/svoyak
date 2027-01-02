@@ -314,7 +314,7 @@
   <section id="phases">
     <h2>3. Фазы игры</h2>
     <div class="prose">
-      <p>Комната — это машина состояний. Текущая фаза хранится в поле <code>phase</code>, переходы описаны в <code>game/flow.go</code>. Особые вопросы из пакета (атрибут <code>type</code>) уводят партию в отдельные ветки, но все ветки сходятся в показе ответа.</p>
+      <p>Комната — это машина состояний. Текущая фаза хранится в поле <code>phase</code>, переходы описаны в <code>internal/usecase/game/flow.go</code>. Особые вопросы из пакета (атрибут <code>type</code>) уводят партию в отдельные ветки, но все ветки сходятся в показе ответа.</p>
     </div>
     <figure>
       <div class="diagram">
@@ -414,19 +414,19 @@
         <thead><tr><th scope="col">Пакет</th><th scope="col">Файлы</th><th scope="col">Отвечает за</th><th scope="col">Строк</th></tr></thead>
         <tbody>
           <tr><td><code>cmd/server</code></td><td>main.go</td><td>Флаги <code>-addr</code>, <code>-packs</code>, <code>-uploads</code>, <code>-saves</code>, <code>-web</code>; запуск HTTP-сервера</td><td class="num">47</td></tr>
-          <tr><td><code>server</code></td><td>server.go, packs.go</td><td>Маршруты API, SSE-поток, приём действий, раздача медиа, загрузка и кэш пакетов, удаление пустых комнат</td><td class="num">351 + 148</td></tr>
-          <tr><td><code>game</code></td><td>types.go</td><td>Тайминги, фазы, роли, формат действий и View</td><td class="num">239</td></tr>
+          <tr><td><code>internal/httpapi</code></td><td>server.go, packs.go</td><td>Маршруты API, SSE-поток, приём действий, раздача медиа, загрузка и кэш пакетов, удаление пустых комнат</td><td class="num">351 + 148</td></tr>
+          <tr><td><code>internal/usecase/game</code></td><td>types.go</td><td>Тайминги, фазы, роли, формат действий и View</td><td class="num">239</td></tr>
           <tr><td></td><td>room.go</td><td>Комната, вход участников, подписки, таймеры, лента событий, сборка контента вопроса</td><td class="num">437</td></tr>
           <tr><td></td><td>flow.go</td><td>Правила: раунды, выбор, кот в мешке, аукцион, кнопка и вердикт, письменные ответы, финал</td><td class="num">1001</td></tr>
           <tr><td></td><td>view.go</td><td>Персональная View: скрывает ответ, чужие ставки и ответы</td><td class="num">156</td></tr>
-          <tr><td><code>siq</code></td><td>model.go, archive.go</td><td>Модель пакета SIGame v5 и чтение zip-архива с медиа</td><td class="num">193 + 160</td></tr>
+          <tr><td><code>internal/siq</code></td><td>model.go, archive.go</td><td>Модель пакета SIGame v5 и чтение zip-архива с медиа</td><td class="num">193 + 160</td></tr>
           <tr><td><code>cmd/siqdump</code></td><td>main.go</td><td>Печать структуры пакета в консоль или JSON</td><td class="num">101</td></tr>
           <tr><td><code>web</code></td><td>embed.go, static/*</td><td>Клиент: index.html, app.js, app.css. Встраивается в бинарник</td><td class="num">15 + 920 + 300</td></tr>
         </tbody>
       </table>
     </div>
     <div class="prose">
-      <p>Зависимости идут в одну сторону: <code>cmd/server</code> → <code>server</code> → <code>game</code> → <code>siq</code>. Пакет <code>game</code> ничего не знает об HTTP, поэтому правила можно тестировать и переиспользовать отдельно от сервера.</p>
+      <p>Зависимости идут в одну сторону: <code>cmd/server</code> → <code>httpapi</code> → <code>game</code> → <code>siq</code>. Пакет <code>game</code> ничего не знает об HTTP, поэтому правила можно тестировать и переиспользовать отдельно от сервера.</p>
     </div>
   </section>
 
@@ -452,7 +452,7 @@
     <div class="prose">
       <h3>Где что хранится</h3>
       <ul>
-        <li><b>Комнаты и счёт</b> — в памяти процесса. Раз в секунду изменившиеся комнаты записываются в папку <code>-saves</code> (<code>game/save.go</code>, <code>server/saves.go</code>), и после перезапуска или сбоя игры возвращаются на паузе. При остановке сервер предупреждает игроков и до 8 секунд ждёт начатые запросы (<code>server/shutdown.go</code>).</li>
+        <li><b>Комнаты и счёт</b> — в памяти процесса. Раз в секунду изменившиеся комнаты записываются в папку <code>-saves</code> (<code>internal/usecase/game/save.go</code>, <code>internal/httpapi/saves.go</code>), и после перезапуска или сбоя игры возвращаются на паузе. При остановке сервер предупреждает игроков и до 8 секунд ждёт начатые запросы (<code>internal/httpapi/shutdown.go</code>).</li>
         <li><b>Пакеты</b> — файлы <code>.siq</code> в папке <code>-packs</code> и загруженные в <code>-uploads</code>. Открытые архивы кэшируются в <code>PackStore</code>.</li>
         <li><b>Участник</b> — случайный токен из ответа на создание комнаты или вход. Браузер хранит его в <code>localStorage</code> и после перезагрузки возвращается на своё место. Если участника не было дольше <code>-offline-timeout</code>, место освобождается, а счёт ждёт его до конца игры.</li>
         <li><b>Очистка</b> — фоновая задача раз в минуту удаляет комнаты, где больше 30 минут нет ни одного подключения.</li>

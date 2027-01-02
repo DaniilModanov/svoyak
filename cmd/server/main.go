@@ -21,8 +21,8 @@ import (
 	"syscall"
 	"time"
 
-	"svoyak/game"
-	"svoyak/server"
+	"svoyak/internal/httpapi"
+	"svoyak/internal/usecase/game"
 	"svoyak/web"
 )
 
@@ -115,7 +115,7 @@ func run(f flags) error {
 	if err != nil {
 		return fmt.Errorf("запуск: %w", err)
 	}
-	srv, err := server.New(&server.Options{
+	srv, err := httpapi.New(&httpapi.Options{
 		PacksDir:  f.packs,
 		UploadDir: f.uploads,
 		SaveDir:   f.saves,

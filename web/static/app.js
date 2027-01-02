@@ -1,6 +1,6 @@
 // Свояк — веб-клиент. Без сборки и зависимостей.
 // Состояние приходит с сервера целиком (SSE), клиент только рисует и шлёт действия.
-// Типы протокола (web/types/contract.d.ts) генерируются из Go: см. server/contract_test.go.
+// Типы протокола (web/types/contract.d.ts) генерируются из Go: см. internal/httpapi/contract_test.go.
 
 /**
  * @import {

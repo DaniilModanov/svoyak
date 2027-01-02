@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"testing"
 
-	"svoyak/game"
+	"svoyak/internal/usecase/game"
 )
 
 const keyRequired = "keyRequired" // in the answer of GET /api/host

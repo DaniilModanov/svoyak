@@ -13,7 +13,7 @@ import (
 	"os"
 	"strings"
 
-	"svoyak/siq"
+	"svoyak/internal/siq"
 )
 
 const (
