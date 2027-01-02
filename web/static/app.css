@@ -530,6 +530,23 @@ h3 {
   text-overflow: ellipsis;
 }
 
+/* Переключатель звука: не выше строки с названием, поэтому шапка из-за него не растёт. */
+.btn.sound {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
+.sound[data-sound='off'] {
+  color: var(--muted);
+}
+
+.sound[data-sound='waiting'] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
 .stage-wrap {
   grid-area: stage;
   position: relative;
@@ -1341,9 +1358,8 @@ button.final-theme:hover {
   min-width: 100%;
 }
 
-/* «Пульт» и кнопка звука нужны только телефону, см. конец файла. */
-.remote,
-.sound {
+/* «Пульт» нужен только телефону, см. конец файла. */
+.remote {
   display: none;
 }
 
@@ -1814,6 +1830,15 @@ button.final-theme:hover {
     --room: max(var(--stage-min), calc(100svh - var(--top, 56px) - var(--panel, 200px)));
   }
 
+  /* В две строки: ширина нужна названию комнаты. */
+  .btn.sound {
+    display: block;
+    max-width: 7em;
+    padding: var(--s1) 6px;
+    font-size: 12px;
+    line-height: 1.3;
+  }
+
   .stage-wrap {
     min-height: 60vh;
   }
@@ -1958,6 +1983,10 @@ button.final-theme:hover {
   .topbar {
     padding: var(--s2) var(--s3);
     gap: var(--s2);
+  }
+
+  .topbar .btn {
+    padding-inline: var(--s2);
   }
 
   .topbar .brand,
@@ -2145,10 +2174,6 @@ button.final-theme:hover {
 
   .remote-left {
     font-variant-numeric: tabular-nums;
-  }
-
-  .sound:not([hidden]) {
-    display: inline-flex;
   }
 
   .buzz {

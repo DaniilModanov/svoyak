@@ -30,6 +30,26 @@ const picture = (width, height) =>
     <path d="M0 0L${width} ${height}M${width} 0L0 ${height}" stroke="#ffffff80" stroke-width="2"/>
   </svg>`;
 
+/** Полминуты тихого гудка в WAV: 8 бит, 8000 отсчётов в секунду. */
+function tone() {
+  const rate = 8000;
+  const samples = Buffer.from({ length: rate * 30 }, (_, index) => 128 + Math.round(20 * Math.sin(index / 3)));
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + samples.length, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20); // PCM
+  head.writeUInt16LE(1, 22); // один канал
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate, 28);
+  head.writeUInt16LE(1, 32);
+  head.writeUInt16LE(8, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(samples.length, 40);
+  return Buffer.concat([head, samples]);
+}
+
 /** Раздаёт настоящий клиент, а вместо игры — состояния, которые велел показать тест. */
 export async function startSite() {
   const streams = new Set();
@@ -45,6 +65,10 @@ export async function startSite() {
     switch (pathname) {
       case '/insert': {
         send('text/html', '<body style="background:#fda">HTML');
+        break;
+      }
+      case '/tone.wav': {
+        send('audio/wav', tone());
         break;
       }
       case '/api/rooms/r1': {
@@ -169,7 +193,7 @@ async function within(timeout, ready) {
 }
 
 /** Запускает Chrome и подключается к нему. Не вышло — не оставляет ни процесса, ни папки. */
-async function launch(executable, timeout) {
+async function launch(executable, timeout, isSoundFree) {
   if (!executable || !existsSync(executable)) {
     throw new Error(`Chrome не найден${executable ? `: ${executable}` : ''}. ${HINT}`);
   }
@@ -183,7 +207,7 @@ async function launch(executable, timeout) {
       '--no-first-run',
       '--disable-extensions',
       '--mute-audio',
-      '--autoplay-policy=no-user-gesture-required',
+      `--autoplay-policy=${isSoundFree ? 'no-user-gesture-required' : 'document-user-activation-required'}`,
       'about:blank',
     ],
     // Убитый Chrome оставляет свой сокет во временной папке: пусть она будет внутри профиля.
@@ -205,9 +229,9 @@ async function launch(executable, timeout) {
   }
 }
 
-/** Открывает вкладку. */
-export async function openPage({ executable = chromePath, timeout = 20_000 } = {}) {
-  const { pid, call, close } = await launch(executable, timeout);
+/** Открывает вкладку. isSoundFree — звук разрешён без жеста, а не как у обычного пользователя. */
+export async function openPage({ executable = chromePath, timeout = 20_000, isSoundFree = true } = {}) {
+  const { pid, call, close } = await launch(executable, timeout, isSoundFree);
   return {
     pid,
     call,

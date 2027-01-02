@@ -213,7 +213,7 @@ before(
     });
     open.videoUrl = await open.page.run(recordVideo);
     await show(SCREENS.question('player', []));
-    // Первый жест убирает кнопку «Включить звук»: к вопросу он всегда уже был.
+    // К вопросу на странице всегда уже был жест: звук включён, а не ждёт нажатия.
     for (const type of ['mousePressed', 'mouseReleased']) {
       await open.page.call('Input.dispatchMouseEvent', { type, x: 200, y: 100, button: 'left', clickCount: 1 });
     }
@@ -1011,3 +1011,73 @@ test('пока щелчки не считаются, клетки тусклые
   assert.deepEqual([early.opacity, ready.opacity], [[0.6], [1]]);
   assert.deepEqual(ready.places, early.places);
 });
+
+/* ---------- переключатель звука ---------- */
+
+/** Что не так с переключателем звука в шапке; пустой список — всё хорошо. Выполняется на странице. */
+function findSoundProblems() {
+  const problems = [];
+  const check = (isFine, problem) => {
+    if (!isFine) problems.push(problem);
+  };
+  const button = document.querySelector('#soundBtn');
+  const { left, right, top, bottom, width, height } = button.getBoundingClientRect();
+  check(width >= 44 && height >= 44, `мал для пальца: ${width}×${height}`);
+  check(left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight, 'не на экране');
+  const range = document.createRange();
+  range.selectNodeContents(button);
+  const text = range.getBoundingClientRect();
+  check(text.left >= left && text.right <= right && text.top >= top && text.bottom <= bottom, 'надпись обрезана');
+  for (const [x, y] of [
+    [left + 3, top + height / 2],
+    [right - 3, top + height / 2],
+    [left + width / 2, top + 1],
+    [left + width / 2, bottom - 1],
+  ]) {
+    check(button.contains(document.elementFromPoint(x, y)), 'чем-то закрыт');
+  }
+  const bar = button.parentElement;
+  for (const item of bar.children) {
+    if (item === button || item.offsetWidth === 0) continue;
+    const other = item.getBoundingClientRect();
+    check(other.right <= left || other.left >= right, `налезает на «${item.textContent.trim()}»`);
+  }
+  check(document.querySelector('#r-top .info').clientWidth >= 60, 'названию комнаты не осталось места');
+  check(document.documentElement.scrollWidth <= innerWidth, 'страница шире экрана');
+  // Сама шапка без переключателя не ниже: он не отнимает высоту у табло.
+  const withSound = bar.offsetHeight;
+  button.style.display = 'none';
+  const without = bar.offsetHeight;
+  button.style.display = '';
+  check(withSound <= without, `шапка выросла с ${without} до ${withSound}`);
+  return problems;
+}
+
+const SOUND_SIZES = {
+  '1020×650': SIZES['окно 1020×650'],
+  '1280×720': SIZES['окно 1280×720'],
+  'узкое окно 600×700': { width: 600, height: 700 },
+  'телефон 360×740': { width: 360, height: 740, isPhone: true },
+  'телефон набок 740×360': { width: 740, height: 360, isPhone: true },
+};
+
+for (const [size, metrics] of Object.entries(SOUND_SIZES)) {
+  test(`переключатель звука виден и никому не мешает: ${size}`, options, async () => {
+    await open.page.resize(metrics);
+    const themes = themesOf(7);
+    const failed = [];
+    for (const role of ROLES) {
+      await show(board(role, themes));
+      for (const text of ['включён', 'выключен', 'ждёт нажатия']) {
+        await open.page.run((word) => {
+          document.querySelector('#soundBtn').textContent = `Звук ${word}`;
+        }, text);
+        await twoFrames();
+        const problems = await open.page.run(findSoundProblems);
+        if (metrics.width > 960) problems.push(...(await checkBoard(themes)));
+        if (problems.length > 0) failed.push(`${role}, ${text}: ${problems.join('; ')}`);
+      }
+    }
+    assert.deepEqual(failed, []);
+  });
+}

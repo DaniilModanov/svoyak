@@ -75,6 +75,7 @@ class FakePlayer extends FakeElement {
   static HAVE_FUTURE_DATA = 3;
   static NETWORK_IDLE = 1;
   isAllowed = false;
+  muted = false;
   paused = true;
   readyState = 0;
   networkState = 2;
@@ -94,7 +95,9 @@ class FakePlayer extends FakeElement {
 
   async play() {
     this.isAllowed ||= FakePlayer.hasGesture;
-    if (!this.isAllowed) throw new Error('NotAllowedError');
+    // Видео без звука Chrome играет и до жеста, аудио — нет.
+    if (!this.isAllowed && !(this.muted && this instanceof FakeVideo))
+      throw new DOMException('Нужен жест', 'NotAllowedError');
     this.paused = false;
   }
 
@@ -568,12 +571,20 @@ function fakeSlot(t) {
   return slot;
 }
 
+/** Что написано на переключателе звука. */
+const soundText = () => elements['#soundBtn'].innerHTML;
+
+/** Нажимает, как пользователь: на время нажатия браузер разрешает звук. По умолчанию — переключатель. */
+async function clickSound(target = new FakeButton({ ui: 'sound' })) {
+  FakePlayer.hasGesture = true;
+  click(target, 1);
+  FakePlayer.hasGesture = false;
+  await settle();
+}
+
 // Первым из тех, где есть click: звук разрешает самый первый жест на странице.
 test('один жест разрешает звук всем следующим вопросам', async (t) => {
   const slot = fakeSlot(t);
-  t.after(() => {
-    FakePlayer.hasGesture = false;
-  });
   const ask = async (url) => {
     await show(questionView({ content: [{ kind: 'video', url }] }));
     await settle();
@@ -583,12 +594,11 @@ test('один жест разрешает звук всем следующим 
   const blocked = await ask('/one.mp4');
   assert.deepEqual([blocked.src, blocked.paused], ['/one.mp4', true]);
 
-  FakePlayer.hasGesture = true;
-  click(new FakeButton({ ui: 'sound' }), 1);
-  FakePlayer.hasGesture = false;
-  await settle();
+  assert.equal(soundText(), 'Звук ждёт нажатия');
+
+  await clickSound();
   assert.equal(blocked.paused, false);
-  assert.equal(elements['#soundBtn'].hidden, true);
+  assert.equal(soundText(), 'Звук включён');
 
   const next = await ask('/two.mp4');
   assert.deepEqual([next.src, next.paused], ['/two.mp4', false]);
@@ -1904,4 +1914,107 @@ test('вошедшего по приглашению о ключе не спра
   await sendChat();
   assert.ok(sent().every((r) => !r.endsWith('/api/host')));
   assert.ok(server.requests.every((r) => !('X-Host-Key' in r.headers)));
+});
+
+/* ---------- переключатель звука ---------- */
+
+/** Обновляет страницу: app.js выполняется заново, а хранилище браузера прежнее. */
+async function reload(name) {
+  listeners.pagehide();
+  await import(`../static/app.js?${name}`);
+  await settle();
+}
+
+const AUDIO = questionView({ content: [{ kind: 'audio', url: '/song.mp3' }] });
+
+test('звук выключают и включают, медиа и игра при этом не останавливаются', async (t) => {
+  fakeSlot(t);
+  await reload('toggle');
+  await show(AUDIO);
+  const player = created.audio;
+  await clickSound();
+  assert.deepEqual([soundText(), player.muted, player.paused], ['Звук включён', false, false]);
+
+  server.requests = [];
+  await clickSound();
+  assert.deepEqual([soundText(), player.muted, player.paused], ['Звук выключен', true, false]);
+  await clickSound();
+  assert.deepEqual([soundText(), player.muted, player.paused], ['Звук включён', false, false]);
+  assert.deepEqual(server.requests, [], 'сервер о звуке не знает, и таймеры игры прежние');
+});
+
+test('выбор звука переживает обновление страницы', async (t) => {
+  fakeSlot(t);
+  await reload('before-off');
+  await show(AUDIO);
+  await clickSound();
+  await clickSound();
+
+  await reload('after-off');
+  await show(AUDIO);
+  assert.deepEqual([soundText(), created.audio.muted], ['Звук выключен', true]);
+  await clickSound(new FakeElement()); // жест в стороне выключенный звук не включает
+  assert.deepEqual([soundText(), created.audio.muted], ['Звук выключен', true]);
+
+  await clickSound();
+  assert.equal(soundText(), 'Звук включён');
+  await reload('after-on');
+  await show(AUDIO);
+  await settle();
+  assert.deepEqual([soundText(), created.audio.muted, created.audio.paused], ['Звук ждёт нажатия', false, true]);
+  await clickSound();
+  assert.deepEqual([soundText(), created.audio.paused], ['Звук включён', false]);
+});
+
+test('если браузер играет и без жеста, звук не ждёт нажатия', async (t) => {
+  fakeSlot(t);
+  await reload('allowed');
+  created.audio.isAllowed = true;
+  await show(AUDIO);
+  await settle();
+  assert.deepEqual([soundText(), created.audio.paused], ['Звук включён', false]);
+});
+
+test('первый жест не запускает то, что игрок остановил сам', async (t) => {
+  fakeSlot(t);
+  storage.set('svoyak:sound', 'off');
+  await reload('stopped');
+  await show(questionView({ content: [{ kind: 'video', url: '/clip.mp4' }] }));
+  await settle();
+  assert.equal(created.video.paused, false); // без звука играет и до жеста
+  created.video.pause();
+  await clickSound(new FakeElement());
+  assert.equal(created.video.paused, true);
+});
+
+test('кнопка звука у самого проигрывателя меняет и переключатель', async (t) => {
+  fakeSlot(t);
+  await reload('native');
+  await show(AUDIO);
+  await clickSound();
+  created.audio.muted = true;
+  created.audio.dispatchEvent(new Event('volumechange'));
+  assert.deepEqual([soundText(), created.video.muted], ['Звук выключен', true]);
+  assert.equal(storage.get('svoyak:sound'), 'off');
+});
+
+test('без хранилища браузера страница работает, а выбор помнит, пока открыта', async (t) => {
+  fakeSlot(t);
+  const blocked = {
+    configurable: true,
+    get() {
+      throw new DOMException('Хранилище запрещено', 'SecurityError');
+    },
+  };
+  for (const name of ['localStorage', 'sessionStorage']) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, blocked);
+    t.after(() => Object.defineProperty(globalThis, name, before));
+  }
+  server.answers['GET /api/rooms/r1'] = [200, { room: { ...MEMBER.room, players: 0, maxPlayers: 3 } }];
+  server.answers['POST /api/rooms/r1/join'] = [200, { token: TOKEN, clientId: 'anna' }];
+  await reload('no-storage');
+  assert.match(elements['#app'].innerHTML, /Войти в комнату/);
+  await openHome(t, false);
+  assert.match(elements['#app'].innerHTML, /Создать игру/);
 });
