@@ -822,6 +822,7 @@ function connect(id, token, clientId) {
       </div>
       <button class="btn sound" id="soundBtn" data-ui="sound" ${state.isSoundOn ? 'hidden' : ''}>Включить звук</button>
       <div class="host-controls" id="r-host"></div>
+      <div class="vote" id="r-vote"></div>
       <div class="actions-body" id="r-actions"></div>
     </section>
     <aside class="side" aria-label="Ведущий и чат">
@@ -1493,6 +1494,7 @@ function renderRoom(view) {
   const isHadAnswerForm = !!find('#sayText', HTMLInputElement);
   patch(get('#r-host', HTMLElement), hostControlsHtml(view));
   renderActions(view);
+  patch(get('#r-vote', HTMLElement), voteHtml(view));
   if (!isHadAnswerForm) focusAnswer();
   patch(get('#r-side', HTMLElement), sideHtml(view));
   renderFeed(view);
@@ -2106,11 +2108,30 @@ function notesHtml(view) {
 const status = (html) => `<div class="status-line">${html}</div>`;
 
 /**
+ * Голосование за смену ведущего, которого нет в сети. На широком экране оно в боковой панели
+ * рядом с именем ведущего, на узком та внизу страницы, и голосование стоит над действиями.
+ * Отдельно от них: новый голос не перерисовывает кнопку «Ответить» и поле ответа.
+ * @param {View} view
+ */
+function voteHtml({ showmanVote }) {
+  if (!showmanVote || showmanVote.needed === 0) return '';
+  const { id, votes, needed, canVote, voted: hasVoted } = showmanVote;
+  const count = `${votes} из ${needed}`;
+  if (!canVote) return `<span class="hint">Игроки голосуют за смену ведущего: ${count}</span>`;
+  const label = hasVoted ? 'Вы за смену ведущего' : 'Сменить ведущего';
+  return `<button class="btn" ${act({ type: 'voteShowman', vote: id })} ${hasVoted ? 'disabled' : ''}>${label} (${count})</button>`;
+}
+
+/**
  * Почему вернувшийся участник больше не на своём месте.
  * @param {LeftView} left
+ * @param {View['showman']} showman
  */
-function leftText({ role, byShowman, score }) {
-  if (role === 'showman') return 'Вас долго не было, и место ведущего освободилось.';
+function leftText({ role, byShowman, score }, showman) {
+  if (role === 'showman') {
+    const now = showman ? ` Теперь ведёт ${esc(showman.name)}.` : '';
+    return `Пока вас не было, место ведущего освободилось.${now}`;
+  }
   const reason = byShowman ? 'Ведущий освободил ваше место.' : 'Вас долго не было, и ваше место освободилось.';
   return score === 0 ? reason : `${reason} Ваш счёт ${fmt(score)} сохранён: он вернётся, когда вы сядете за стол.`;
 }
@@ -2131,7 +2152,7 @@ function noticeHtml(view) {
         ? `<button class="btn primary" ${act({ type: 'seat', role: 'player', seat: empty.index })}>Вернуться за стол</button>`
         : '<span class="hint">Свободных мест сейчас нет</span>';
     }
-    lines.push(`<div class="notice row">${status(leftText(left))}${button}</div>`);
+    lines.push(`<div class="notice row">${status(leftText(left, view.showman))}${button}</div>`);
   }
   if (isPlaying && !view.showman) {
     lines.push(`<div class="notice row">${status('Ведущий вышел. Без него игра дальше не пойдёт')}
@@ -2407,6 +2428,7 @@ function sideHtml(view) {
   return `
     <div class="role">Ведущий</div>
     <div class="who">${showmanNameHtml(view)}</div>
+    <div class="vote">${voteHtml(view)}</div>
     <div class="viewers">Зрители: ${viewerNames(view)}</div>
     ${canSit && !view.showman ? `<button class="btn small" ${act({ type: 'seat', role: 'showman' })}>Стать ведущим</button>` : ''}
     ${canSit && freeSeat ? `<button class="btn small" ${act({ type: 'seat', role: 'player', seat: freeSeat.index })}>Сесть за свободное место</button>` : ''}`;
@@ -2465,6 +2487,7 @@ function actionFrom(data) {
   for (const name of /** @type {const} */ (['seat', 'theme', 'question', 'amount', 'timer'])) {
     if (data[name] !== undefined) action[name] = Number(data[name]);
   }
+  if (data['vote']) action.vote = data['vote'];
   if (data['role']) action.role = /** @type {Role} */ (data['role']);
   if (data['kind']) action.kind = /** @type {Action['kind']} */ (data['kind']);
   if (data['correct']) action.correct = data['correct'] === 'true';

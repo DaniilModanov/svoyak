@@ -1276,6 +1276,17 @@ button.final-theme:hover {
   min-width: 132px;
 }
 
+/* Голосование за смену ведущего: на широком экране оно в боковой панели, см. voteHtml. */
+.vote {
+  display: flex;
+  flex-direction: column;
+}
+
+.vote:empty,
+.actions > .vote {
+  display: none;
+}
+
 /* действия */
 .actions {
   grid-area: actions;
@@ -1623,6 +1634,20 @@ button.final-theme:hover {
     position: sticky;
     bottom: 0;
     z-index: 5;
+  }
+
+  .side .vote {
+    display: none;
+  }
+
+  /* Над действиями: прилипшая панель растёт вверх, и «Ответить» не сдвигается под рукой. */
+  .actions:has(> .vote:not(:empty)) {
+    flex-direction: column;
+    gap: var(--s2);
+  }
+
+  .actions > .vote:not(:empty) {
+    display: flex;
   }
 
   .board {

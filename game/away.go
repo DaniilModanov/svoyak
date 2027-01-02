@@ -22,6 +22,7 @@ type away struct {
 type left struct {
 	role      Role
 	byShowman bool // freed by hand, not by the timeout
+	host      bool // the creator's rights went with the showman's place, see takeShowman
 	score     int
 	tried     *current // the question they have already answered, if any
 }
@@ -96,10 +97,15 @@ func (c *Client) freesAt() int64 {
 // may be freed in the next.
 func (r *Room) freeOverdue() {
 	r.syncAway()
-	if c := r.clients[r.showmanID]; c.overdue() {
-		r.showmanID = ""
-		c.left = &left{role: RoleShowman}
+	r.watchShowman()
+	switch c := r.clients[r.showmanID]; {
+	case c.overdue():
 		r.systemf("%s не возвращается — место ведущего свободно", c.Name)
+		r.freeShowman(c)
+	case r.votePassed():
+		r.systemf("Игроки проголосовали: место ведущего свободно, %s не в сети", c.Name)
+		c.away.expire()
+		r.freeShowman(c)
 	}
 	for i := range r.seats {
 		if r.clients[r.seats[i].clientID].overdue() && !r.seatHeld(i) {
@@ -108,6 +114,44 @@ func (r *Room) freeOverdue() {
 		}
 	}
 	r.replaceHost()
+}
+
+// expire ends the countdown now, as if the time were up.
+func (a *away) expire() {
+	if a.timer != nil {
+		a.timer.Stop()
+	}
+	a.overdue = true
+}
+
+// freeShowman takes the place from a showman who is away. It waits for them
+// (formerID) until someone else takes it.
+func (r *Room) freeShowman(c *Client) {
+	r.showmanID, r.formerID = "", c.ID
+	c.left = &left{role: RoleShowman}
+	r.watchShowman()
+}
+
+// returnShowman gives the place back to the participant it was freed from, if
+// it is still free. Only a connection with their token gets here: a name proves
+// nothing.
+func (r *Room) returnShowman(c *Client) {
+	if r.showmanID != "" || r.formerID != c.ID {
+		return
+	}
+	r.takeShowman(c)
+	r.systemf("%s возвращается на место ведущего", c.Name)
+}
+
+// takeShowman makes a participant the showman. The place waits for nobody any
+// more. Whoever it was freed from also gets back the creator's rights that
+// were lost with it, whoever has them now.
+func (r *Room) takeShowman(c *Client) {
+	if c.ID == r.formerID && c.left != nil && c.left.host {
+		r.hostID = c.ID
+	}
+	r.showmanID, r.formerID = c.ID, ""
+	c.left = nil
 }
 
 // seatHeld reports that the game is not waiting for this player, and freeing
@@ -181,7 +225,8 @@ func (r *Room) resetScores() {
 // replaceHost passes the creator's rights (starting a new game) on, if the
 // creator has been away for too long: to the showman or else to a player.
 func (r *Room) replaceHost() {
-	if !r.clients[r.hostID].overdue() {
+	c := r.clients[r.hostID]
+	if !c.overdue() {
 		return
 	}
 	ids := []string{r.showmanID}
@@ -189,6 +234,9 @@ func (r *Room) replaceHost() {
 		ids = append(ids, s.clientID)
 	}
 	if i := slices.IndexFunc(ids, r.online); i >= 0 {
+		if c.left != nil && c.left.role == RoleShowman {
+			c.left.host = true
+		}
 		r.hostID = ids[i]
 		r.systemf("Новую игру теперь может начать %s", r.clients[r.hostID].Name)
 	}

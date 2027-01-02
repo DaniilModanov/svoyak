@@ -46,7 +46,8 @@ export type ActionType =
   | 'resume'
   | 'addTime'
   | 'ready'
-  | 'begin';
+  | 'begin'
+  | 'voteShowman';
 
 export type BidKind =
   | 'pass'
@@ -144,6 +145,7 @@ export interface Action {
   name?: string;
   online?: boolean;
   timer?: number;
+  vote?: string;
 }
 
 export interface View {
@@ -164,6 +166,7 @@ export interface View {
   written?: WrittenView;
   final?: FinalView;
   loading?: LoadingView;
+  showmanVote?: ShowmanVoteView;
   results?: ResultView[];
   paused: boolean;
   deadline: number;
@@ -279,6 +282,14 @@ export interface QuestionView {
 export interface LoadingView {
   needed: boolean;
   waiting: string[];
+}
+
+export interface ShowmanVoteView {
+  id: string;
+  votes: number;
+  needed: number;
+  canVote: boolean;
+  voted: boolean;
 }
 
 export interface AuctionView {

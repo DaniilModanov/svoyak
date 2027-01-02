@@ -196,7 +196,8 @@ func (t *countdown) left() time.Duration {
 // until the showman resumes it.
 func worksOnPause(t ActionType) bool {
 	switch t { //nolint:exhaustive // остальные действия двигают игру и ждут конца паузы
-	case ActionChat, ActionSeat, ActionSetScore, ActionFreeSeat, ActionPause, ActionResume, ActionAddTime, ActionReady:
+	case ActionChat, ActionSeat, ActionSetScore, ActionFreeSeat, ActionPause, ActionResume, ActionAddTime, ActionReady,
+		ActionVoteShowman:
 		return true
 	default:
 		return false
