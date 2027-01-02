@@ -1329,14 +1329,16 @@ function renderFiles(view) {
   for (const { element, status: now } of files.list) element.hidden = now === 'failed' || now === 'missing';
   const area = find('#q-files', HTMLElement);
   if (!area) return;
-  const isHidden = !!view.loading && view.phase !== 'answer';
-  const problem = files.list.some((file) => file.status === 'failed') ? `<p class="q-files">${filesHtml()}</p>` : '';
+  if (!view.loading || view.phase === 'answer') {
+    patch(area, filesHtml());
+    return;
+  }
+  const hasFailed = files.list.some((file) => file.status === 'failed');
   patch(
     area,
-    isHidden
-      ? `<p class="stage-sub"><b>Загружаем вопрос…</b></p>${problem}
-        <p class="hint">${waitingText(need(view.loading))}. Начнём не позже чем через 15 секунд</p>`
-      : filesHtml(),
+    `<p class="stage-sub"><b>Загружаем вопрос…</b></p>
+    ${hasFailed ? `<p class="q-files">${filesHtml()}</p>` : ''}
+    <p class="hint">${waitingText(view.loading)}${hasFailed ? '' : '. Начнём не позже чем через 15 секунд'}</p>`,
   );
 }
 
@@ -2243,11 +2245,11 @@ function spokenHtml(view) {
 }
 
 /**
- * Вопрос загружается: ведущий может не ждать остальных.
+ * Вопрос загружается, об этом сказано на табло: ведущий может не ждать остальных.
  * @param {View} view
  */
 const beginHtml = (view) =>
-  `${status('Вопрос загружается')}<button class="btn" ${act({ type: 'begin', timer: view.timerId })}>Начать, не дожидаясь</button>`;
+  `<button class="btn" ${act({ type: 'begin', timer: view.timerId })}>Начать, не дожидаясь</button>`;
 
 /** @param {View} view */
 function showmanControls(view) {
