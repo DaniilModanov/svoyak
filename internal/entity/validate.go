@@ -1,4 +1,4 @@
-package siq
+package entity
 
 import (
 	"fmt"

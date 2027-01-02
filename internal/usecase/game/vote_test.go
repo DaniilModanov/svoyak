@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"svoyak/internal/siq"
+	"svoyak/internal/entity"
 )
 
 // ---- harness ----
@@ -589,7 +589,7 @@ func TestGameGoesOnAfterVote(t *testing.T) {
 	all := stages()
 	all["picture wait"] = func(t *testing.T) *game {
 		t.Helper()
-		g := newGame(t, 3, []siq.Question{withMedia(question(100, "")), question(200, "")}, 3)
+		g := newGame(t, 3, []entity.Question{withMedia(question(100, "")), question(200, "")}, 3)
 		g.setScores(1000, 700, 500)
 		return g
 	}

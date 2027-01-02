@@ -10,14 +10,14 @@ import (
 	"testing/synctest"
 	"time"
 
-	"svoyak/internal/siq"
+	"svoyak/internal/entity"
 )
 
 const awayTime = 5 * time.Minute
 
 // onlineGame is newGame with everyone connected; off[c] drops c's connection.
 // It runs in a synctest bubble, where time is fake.
-func onlineGame(t *testing.T, players int, qs []siq.Question, finalThemes int,
+func onlineGame(t *testing.T, players int, qs []entity.Question, finalThemes int,
 ) (g *game, off map[*Client]func()) {
 	t.Helper()
 	g = newGame(t, players, qs, finalThemes)
@@ -61,7 +61,7 @@ func (g *game) wantChooser(want int) {
 	})
 }
 
-func plain(n int) []siq.Question { return slices.Repeat([]siq.Question{question(100, "")}, n) }
+func plain(n int) []entity.Question { return slices.Repeat([]entity.Question{question(100, "")}, n) }
 
 // ---- timeout ----
 
@@ -274,9 +274,9 @@ func TestLeaveWhileAnswering(t *testing.T) {
 
 func TestLeaveWithQuestionOfOnesOwn(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{siq.QNoRisk, siq.QForYourself} {
+	for _, kind := range []string{entity.QNoRisk, entity.QForYourself} {
 		for _, answering := range []bool{false, true} {
-			g := newGame(t, 2, []siq.Question{question(100, kind), question(200, "")}, 0)
+			g := newGame(t, 2, []entity.Question{question(100, kind), question(200, "")}, 0)
 			g.pick(0)
 			if answering {
 				g.ok(g.host, Action{Type: ActionOpenButtons})
@@ -292,7 +292,7 @@ func TestLeaveWithQuestionOfOnesOwn(t *testing.T) {
 
 func TestLeaveWithSecret(t *testing.T) {
 	t.Parallel()
-	secret := []siq.Question{question(300, siq.QSecret, numberSet(100, 500, 100)), question(100, "")}
+	secret := []entity.Question{question(300, entity.QSecret, numberSet(100, 500, 100)), question(100, "")}
 
 	// The one giving it away: the next chooser gives it.
 	g := newGame(t, 4, secret, 0)
@@ -326,7 +326,7 @@ func TestLeaveWithSecret(t *testing.T) {
 
 func TestLastPlayerLeavesWithSecret(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 2, []siq.Question{question(300, siq.QSecret, numberSet(100, 500, 100)), question(1, "")}, 0)
+	g := newGame(t, 2, []entity.Question{question(300, entity.QSecret, numberSet(100, 500, 100)), question(1, "")}, 0)
 	g.pick(0)
 	g.wantPhase(PhaseSecretPrice)
 	g.free(1)
@@ -345,7 +345,7 @@ func TestLastPlayerLeavesWithSecret(t *testing.T) {
 func TestLeaveAuction(t *testing.T) {
 	t.Parallel()
 	start := func() *game {
-		g := newGame(t, 3, []siq.Question{question(100, siq.QStake)}, 0)
+		g := newGame(t, 3, []entity.Question{question(100, entity.QStake)}, 0)
 		g.setScores(1000, 900, 800)
 		g.pick(0)
 		return g
@@ -395,7 +395,7 @@ func TestLeaveAuction(t *testing.T) {
 
 func TestLeaveWritten(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(100, siq.QForAll), question(100, siq.QForAll)}, 0)
+	g := newGame(t, 3, []entity.Question{question(100, entity.QForAll), question(100, entity.QForAll)}, 0)
 	p := g.players
 	g.pick(0)
 	g.ok(p[0], Action{Type: ActionWriteAnswer, Text: rightAnswer})
@@ -506,7 +506,7 @@ func TestTurnGoesToOnlinePlayer(t *testing.T) {
 func TestShowmanLeaves(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		g, off := onlineGame(t, 2, []siq.Question{question(100, siq.QForAll), question(100, "")}, 0)
+		g, off := onlineGame(t, 2, []entity.Question{question(100, entity.QForAll), question(100, "")}, 0)
 		p := g.players
 		g.fails(p[0], Action{Type: ActionSeat, Role: RoleShowman}, "Во время игры")
 		g.pick(0)
@@ -656,7 +656,7 @@ func TestCancelledTimerDoesNothing(t *testing.T) {
 // views are read as they would be sent.
 func TestConcurrentLeaving(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(100, siq.QForAll), question(100, "")}, 3)
+	g := newGame(t, 3, []entity.Question{question(100, entity.QForAll), question(100, "")}, 3)
 	g.with(func(r *Room) { r.cfg.OfflineTimeout = 50 * time.Microsecond })
 	g.pick(0)
 	_, off := g.r.Subscribe(g.host)
@@ -762,12 +762,13 @@ func checkNotStuck(t *testing.T, when string) func(r *Room) {
 func TestLeavingAtAnyMoment(t *testing.T) {
 	t.Parallel()
 	kinds := []string{
-		"", siq.QSecret, siq.QSecretNoQuestion, siq.QStake, siq.QStakeAll, siq.QNoRisk, siq.QForAll, siq.QForYourself,
+		"", entity.QSecret, entity.QSecretNoQuestion, entity.QStake, entity.QStakeAll,
+		entity.QNoRisk, entity.QForAll, entity.QForYourself,
 	}
 	seen := map[Phase]bool{}
 	for seed := range uint64(60) {
 		rng := rand.New(rand.NewPCG(seed, 22)) //nolint:gosec // G404: воспроизводимая случайность для теста
-		qs := make([]siq.Question, 0, len(kinds))
+		qs := make([]entity.Question, 0, len(kinds))
 		for _, k := range kinds {
 			qs = append(qs, question(100, k, numberSet(100, 300, 100)))
 		}

@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"svoyak/internal/siq"
+	"svoyak/internal/entity"
 )
 
 const (
@@ -18,11 +18,11 @@ const (
 )
 
 // withMedia puts a picture after the text of the question and in its answer.
-func withMedia(q siq.Question) siq.Question {
-	q.Params = append(slices.Clone(q.Params), siq.Param{Name: "answer", Items: []siq.Item{
-		{Value: "Вот он"}, {Type: siq.ItemImage, Value: pictureURL},
+func withMedia(q entity.Question) entity.Question {
+	q.Params = append(slices.Clone(q.Params), entity.Param{Name: "answer", Items: []entity.Item{
+		{Value: "Вот он"}, {Type: entity.ItemImage, Value: pictureURL},
 	}})
-	q.Params[0].Items = append(slices.Clone(q.Params[0].Items), siq.Item{Type: siq.ItemImage, Value: pictureURL})
+	q.Params[0].Items = append(slices.Clone(q.Params[0].Items), entity.Item{Type: entity.ItemImage, Value: pictureURL})
 	return q
 }
 
@@ -30,7 +30,7 @@ func withMedia(q siq.Question) siq.Question {
 // be picked. Seat 0 chooses.
 func loadingGame(t *testing.T, kind string) (g *game, off map[*Client]func()) {
 	t.Helper()
-	g, off = onlineGame(t, 3, []siq.Question{withMedia(question(100, kind)), withMedia(question(200, kind))}, 0)
+	g, off = onlineGame(t, 3, []entity.Question{withMedia(question(100, kind)), withMedia(question(200, kind))}, 0)
 	g.setScores(500, 300, 100)
 	g.with(func(r *Room) { // short ones, so that a clock started too early shows
 		r.cfg.ButtonTime, r.cfg.WrittenTime = 5*time.Second, 30*time.Second
@@ -267,7 +267,7 @@ func TestPauseHoldsWait(t *testing.T) {
 func TestWrittenWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		g, off := loadingGame(t, siq.QForAll)
+		g, off := loadingGame(t, entity.QForAll)
 		p := g.players
 		g.pick(0)
 		g.fails(p[0], Action{Type: ActionWriteAnswer, Text: rightAnswer}, "ещё загружается")
@@ -346,11 +346,11 @@ func TestAnswerScreenWaits(t *testing.T) {
 // table do not delay a question at all.
 func TestNothingToWaitFor(t *testing.T) {
 	t.Parallel()
-	for name, items := range map[string][]siq.Item{
+	for name, items := range map[string][]entity.Item{
 		"text":         {{Value: "Вопрос?"}},
-		"html":         {{Type: siq.ItemHTML, Value: "https://example.com/"}},
-		"missing file": {{Type: siq.ItemImage, Value: "none.png", IsRef: true}},
-		"no address":   {{Type: siq.ItemImage}},
+		"html":         {{Type: entity.ItemHTML, Value: "https://example.com/"}},
+		"missing file": {{Type: entity.ItemImage, Value: "none.png", IsRef: true}},
+		"no address":   {{Type: entity.ItemImage}},
 		"empty":        nil,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -358,7 +358,7 @@ func TestNothingToWaitFor(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				q := question(100, "")
 				q.Params[0].Items = items
-				g, _ := onlineGame(t, 2, []siq.Question{q}, 0)
+				g, _ := onlineGame(t, 2, []entity.Question{q}, 0)
 				g.pick(0)
 				g.wantStarted(readingTime(items))
 				g.ok(g.host, Action{Type: ActionSkip})
@@ -369,7 +369,7 @@ func TestNothingToWaitFor(t *testing.T) {
 	t.Run("nobody online", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			g := newGame(t, 2, []siq.Question{withMedia(question(100, ""))}, 0)
+			g := newGame(t, 2, []entity.Question{withMedia(question(100, ""))}, 0)
 			g.pick(0)
 			g.wantStarted(pictureReading)
 		})
@@ -379,7 +379,7 @@ func TestNothingToWaitFor(t *testing.T) {
 // TestNothingSentBeforeChoice: until a question is on, nobody is told what to load.
 func TestNothingSentBeforeChoice(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{siq.QSecret, siq.QStake} {
+	for _, kind := range []string{entity.QSecret, entity.QStake} {
 		synctest.Test(t, func(t *testing.T) {
 			g, _ := loadingGame(t, kind)
 			check := func(when string) {
@@ -411,7 +411,7 @@ func TestRestoredWait(t *testing.T) {
 		full  time.Duration
 	}{
 		"question": {"", nil, pictureReading},
-		"written":  {siq.QForAll, nil, pictureReading + 30*time.Second},
+		"written":  {entity.QForAll, nil, pictureReading + 30*time.Second},
 		"answer":   {"", []Action{{Type: ActionSkip}}, 8 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {

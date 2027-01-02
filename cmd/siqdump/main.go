@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/siq"
 )
 
@@ -91,7 +92,7 @@ func describe(a *siq.Archive) (string, error) {
 }
 
 // describeRound lists the round's questions and returns how many there are.
-func describeRound(b *strings.Builder, r *siq.Round) int {
+func describeRound(b *strings.Builder, r *entity.Round) int {
 	kind := "обычный"
 	if r.IsFinal() {
 		kind = "финал"
@@ -113,8 +114,8 @@ func describeRound(b *strings.Builder, r *siq.Round) int {
 }
 
 // typeLabel describes a special question, e.g. " <secret 100..500/100>".
-func typeLabel(q siq.Question) string {
-	if q.Kind() == siq.QSimple {
+func typeLabel(q entity.Question) string {
+	if q.Kind() == entity.QSimple {
 		return ""
 	}
 	price := ""
@@ -124,7 +125,7 @@ func typeLabel(q siq.Question) string {
 	return " <" + q.Kind() + price + ">"
 }
 
-func bodyText(q siq.Question) string {
+func bodyText(q entity.Question) string {
 	body := q.Body()
 	parts := make([]string, 0, len(body))
 	for _, it := range body {

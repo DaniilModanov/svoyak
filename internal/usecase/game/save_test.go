@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/siq"
 )
 
@@ -81,7 +82,7 @@ func stages() map[string]func(t *testing.T) *game {
 	then := func(kind string, moves ...func(g *game)) func(t *testing.T) *game {
 		return func(t *testing.T) *game {
 			t.Helper()
-			g := newGame(t, 3, []siq.Question{question(100, kind, numberSet(100, 300, 100)), question(200, "")}, 3)
+			g := newGame(t, 3, []entity.Question{question(100, kind, numberSet(100, 300, 100)), question(200, "")}, 3)
 			g.setScores(1000, 700, 500)
 			for _, move := range moves {
 				move(g)
@@ -94,16 +95,16 @@ func stages() map[string]func(t *testing.T) *game {
 	pick, skip := host(Action{Type: ActionPick}), host(Action{Type: ActionNextRound})
 	next := host(Action{Type: ActionNext})
 	out[choosing] = then("")
-	out["secret transfer"] = then(siq.QSecret, pick)
-	out["secret price"] = then(siq.QSecret, pick, host(Action{Type: ActionTransfer, Seat: 1}))
-	out["secret without question"] = then(siq.QSecretNoQuestion, pick,
+	out["secret transfer"] = then(entity.QSecret, pick)
+	out["secret price"] = then(entity.QSecret, pick, host(Action{Type: ActionTransfer, Seat: 1}))
+	out["secret without question"] = then(entity.QSecretNoQuestion, pick,
 		host(Action{Type: ActionTransfer, Seat: 1}), host(Action{Type: ActionSecretPrice, Amount: 200}))
-	out[auctionStage] = then(siq.QStake, pick,
+	out[auctionStage] = then(entity.QStake, pick,
 		player(0, Action{Type: ActionBid, Kind: BidRaise, Amount: 300}), player(1, Action{Type: ActionBid, Kind: BidPass}))
 	out["second answer"] = then("", pick, host(Action{Type: ActionOpenButtons}), player(1, Action{Type: ActionBuzz}),
 		host(Action{Type: ActionJudge}), player(2, Action{Type: ActionBuzz}), player(2, Action{Type: ActionSay, Text: "Кот"}))
-	out["written, one answered"] = then(siq.QForAll, pick, player(2, Action{Type: ActionWriteAnswer, Text: "Пёс"}))
-	out["written, one judged"] = then(siq.QForAll, pick, player(2, Action{Type: ActionWriteAnswer, Text: "Пёс"}),
+	out["written, one answered"] = then(entity.QForAll, pick, player(2, Action{Type: ActionWriteAnswer, Text: "Пёс"}))
+	out["written, one judged"] = then(entity.QForAll, pick, player(2, Action{Type: ActionWriteAnswer, Text: "Пёс"}),
 		next, host(Action{Type: ActionJudgeWritten, Seat: 2, Correct: true}))
 	out["final themes"] = then("", skip, next, host(Action{Type: ActionRemoveTheme, Theme: 1}))
 	out["final, one stake"] = then("", skip, next, host(Action{Type: ActionRemoveTheme, Theme: 1}),
@@ -230,9 +231,10 @@ func TestRestoredTimers(t *testing.T) {
 func TestRestoreAtAnyMoment(t *testing.T) {
 	t.Parallel()
 	kinds := []string{
-		"", siq.QSecret, siq.QSecretNoQuestion, siq.QStake, siq.QStakeAll, siq.QNoRisk, siq.QForAll, siq.QForYourself,
+		"", entity.QSecret, entity.QSecretNoQuestion, entity.QStake, entity.QStakeAll,
+		entity.QNoRisk, entity.QForAll, entity.QForYourself,
 	}
-	qs := make([]siq.Question, 0, len(kinds))
+	qs := make([]entity.Question, 0, len(kinds))
 	for _, k := range kinds {
 		qs = append(qs, question(100, k, numberSet(100, 300, 100)))
 	}

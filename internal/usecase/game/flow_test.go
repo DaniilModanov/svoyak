@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/siq"
 )
 
@@ -58,8 +59,9 @@ func TestNumberOptionsCapped(t *testing.T) {
 // the game from crashing.
 func TestSecretInvertedNumberSet(t *testing.T) {
 	t.Parallel()
-	q := question(100, siq.QSecret, numberSet(500, 100, 100))
-	pkg := &siq.Package{Rounds: []siq.Round{{Name: "r", Themes: []siq.Theme{{Name: "t", Questions: []siq.Question{q}}}}}}
+	q := question(100, entity.QSecret, numberSet(500, 100, 100))
+	themes := []entity.Theme{{Name: "t", Questions: []entity.Question{q}}}
+	pkg := &entity.Package{Rounds: []entity.Round{{Name: "r", Themes: themes}}}
 	r := NewRoom("test", "", &Pack{ID: "t", Archive: &siq.Archive{Package: pkg}}, 2, DefaultConfig())
 	defer r.Close()
 

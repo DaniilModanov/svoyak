@@ -1,3 +1,8 @@
+// Package siq parses SIGame question packages (.siq, format version 5).
+//
+// A .siq file is a zip archive containing content.xml plus media folders
+// (Images/, Audio/, Video/, Html/). Media entry names inside the archive are
+// URL-escaped, while content.xml references them by their plain names.
 package siq
 
 import (
@@ -10,7 +15,8 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"strings"
+
+	"svoyak/internal/entity"
 )
 
 // contentName is the archive entry that describes the package.
@@ -50,7 +56,7 @@ func DefaultLimits() Limits {
 
 // Archive is an opened .siq file: parsed content plus access to media.
 type Archive struct {
-	Package *Package
+	Package *entity.Package
 
 	zr    *zip.Reader
 	close func() error
@@ -139,7 +145,7 @@ func newArchive(zr *zip.Reader, lim Limits) (*Archive, error) {
 	return a, nil
 }
 
-func parseEntry(content *zip.File) (*Package, error) {
+func parseEntry(content *zip.File) (*entity.Package, error) {
 	rc, err := content.Open()
 	if err != nil {
 		return nil, fmt.Errorf("siq: content.xml: %w", err)
@@ -153,42 +159,18 @@ func parseEntry(content *zip.File) (*Package, error) {
 }
 
 // Parse decodes content.xml.
-func Parse(r io.Reader) (*Package, error) {
+func Parse(r io.Reader) (*entity.Package, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("siq: read content.xml: %w", err)
 	}
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")) // UTF-8 BOM
-	var p Package
+	var p entity.Package
 	if err := xml.Unmarshal(data, &p); err != nil {
 		return nil, fmt.Errorf("siq: parse content.xml: %w", err)
 	}
-	p.normalize()
+	p.Normalize()
 	return &p, nil
-}
-
-// normalize repairs malformed values that would otherwise break the game.
-func (p *Package) normalize() {
-	for ri := range p.Rounds {
-		for ti := range p.Rounds[ri].Themes {
-			for qi := range p.Rounds[ri].Themes[ti].Questions {
-				q := &p.Rounds[ri].Themes[ti].Questions[qi]
-				for pi := range q.Params {
-					if ns := q.Params[pi].NumberSet; ns != nil {
-						ns.normalize()
-					}
-				}
-			}
-		}
-	}
-}
-
-// LogoPath returns the archive path of the package logo ("" if none).
-func (p *Package) LogoPath() string {
-	if !strings.HasPrefix(p.Logo, "@") {
-		return ""
-	}
-	return "Images/" + p.Logo[1:]
 }
 
 // Media finds a media file by its logical path (e.g. Item.MediaPath()).
@@ -198,7 +180,7 @@ func (a *Archive) Media(path string) (*zip.File, bool) {
 }
 
 // OpenMedia opens a referenced item's media for reading.
-func (a *Archive) OpenMedia(it Item) (io.ReadCloser, error) {
+func (a *Archive) OpenMedia(it entity.Item) (io.ReadCloser, error) {
 	p := it.MediaPath()
 	if p == "" {
 		return nil, errNotMedia
@@ -225,26 +207,8 @@ func (a *Archive) MissingMedia() []string {
 		}
 	}
 	check(a.Package.LogoPath())
-	a.Package.Walk(func(_ *Round, _ *Theme, _ *Question, it *Item) {
+	a.Package.Walk(func(_ *entity.Round, _ *entity.Theme, _ *entity.Question, it *entity.Item) {
 		check(it.MediaPath())
 	})
 	return missing
-}
-
-// Walk visits every content item (question and answer params) in the package.
-func (p *Package) Walk(fn func(r *Round, t *Theme, q *Question, it *Item)) {
-	for ri := range p.Rounds {
-		r := &p.Rounds[ri]
-		for ti := range r.Themes {
-			t := &r.Themes[ti]
-			for qi := range t.Questions {
-				q := &t.Questions[qi]
-				for pi := range q.Params {
-					for ii := range q.Params[pi].Items {
-						fn(r, t, q, &q.Params[pi].Items[ii])
-					}
-				}
-			}
-		}
-	}
 }

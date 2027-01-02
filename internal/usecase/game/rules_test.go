@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/siq"
 )
 
@@ -27,19 +28,19 @@ const (
 	finalName   = "Финал"
 )
 
-func question(price int, kind string, params ...siq.Param) siq.Question {
-	return siq.Question{
+func question(price int, kind string, params ...entity.Param) entity.Question {
+	return entity.Question{
 		Price:  price,
 		Type:   kind,
-		Params: append([]siq.Param{{Name: "question", Items: []siq.Item{{Value: "Вопрос?"}}}}, params...),
+		Params: append([]entity.Param{{Name: "question", Items: []entity.Item{{Value: "Вопрос?"}}}}, params...),
 		Right:  []string{rightAnswer},
 	}
 }
 
-func numberSet(minimum, maximum, step int) siq.Param {
-	return siq.Param{
+func numberSet(minimum, maximum, step int) entity.Param {
+	return entity.Param{
 		Name: "price", Type: "numberSet",
-		NumberSet: &siq.NumberSet{Minimum: minimum, Maximum: maximum, Step: step},
+		NumberSet: &entity.NumberSet{Minimum: minimum, Maximum: maximum, Step: step},
 	}
 }
 
@@ -67,17 +68,17 @@ func join(t *testing.T, r *Room, name string, role Role) *Client {
 
 // newGame starts a game with one standard round holding qs in one theme and,
 // if finalThemes > 0, a final round with that many themes.
-func newGame(t *testing.T, players int, qs []siq.Question, finalThemes int) *game {
+func newGame(t *testing.T, players int, qs []entity.Question, finalThemes int) *game {
 	t.Helper()
-	pkg := &siq.Package{Name: "test", Rounds: []siq.Round{
-		{Name: "Первый", Themes: []siq.Theme{{Name: "Тема", Questions: qs}}},
+	pkg := &entity.Package{Name: "test", Rounds: []entity.Round{
+		{Name: "Первый", Themes: []entity.Theme{{Name: "Тема", Questions: qs}}},
 	}}
 	if finalThemes > 0 {
-		fin := siq.Round{Name: finalName, Type: siq.RoundFinal}
+		fin := entity.Round{Name: finalName, Type: entity.RoundFinal}
 		for i := range finalThemes {
-			fin.Themes = append(fin.Themes, siq.Theme{
+			fin.Themes = append(fin.Themes, entity.Theme{
 				Name:      "Финал " + string(rune('А'+i)),
-				Questions: []siq.Question{question(0, "")},
+				Questions: []entity.Question{question(0, "")},
 			})
 		}
 		pkg.Rounds = append(pkg.Rounds, fin)
@@ -229,7 +230,7 @@ func (g *game) pick(qi int) { g.ok(g.host, Action{Type: ActionPick, Theme: 0, Qu
 
 func TestButton(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(100, ""), question(200, "")}, 0)
+	g := newGame(t, 3, []entity.Question{question(100, ""), question(200, "")}, 0)
 	p := g.players
 	g.setChooser(2) // so that "the right answerer chooses next" is observable
 	g.pick(0)
@@ -292,7 +293,7 @@ func TestButton(t *testing.T) {
 
 func TestButtonNobodyLeft(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 2, []siq.Question{question(100, ""), question(200, "")}, 0)
+	g := newGame(t, 2, []entity.Question{question(100, ""), question(200, "")}, 0)
 	g.pick(0)
 	g.ok(g.host, Action{Type: ActionOpenButtons})
 	for _, seat := range []int{0, 1} {
@@ -308,7 +309,7 @@ func TestButtonNobodyLeft(t *testing.T) {
 
 func TestSecret(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(300, siq.QSecret), question(100, "")}, 0)
+	g := newGame(t, 3, []entity.Question{question(300, entity.QSecret), question(100, "")}, 0)
 	p := g.players
 	g.pick(0)
 	g.wantPhase(PhaseSecretTransfer)
@@ -342,8 +343,8 @@ func TestSecret(t *testing.T) {
 
 func TestSecretSelectionModeAny(t *testing.T) {
 	t.Parallel()
-	q := question(300, siq.QSecret, siq.Param{Name: "selectionMode", Value: "any"})
-	g := newGame(t, 3, []siq.Question{q, question(100, "")}, 0)
+	q := question(300, entity.QSecret, entity.Param{Name: "selectionMode", Value: "any"})
+	g := newGame(t, 3, []entity.Question{q, question(100, "")}, 0)
 	g.pick(0)
 	g.with(func(r *Room) {
 		if !slices.Contains(r.sec.candidates, 0) {
@@ -356,8 +357,8 @@ func TestSecretSelectionModeAny(t *testing.T) {
 
 func TestSecretPublicPrice(t *testing.T) {
 	t.Parallel()
-	q := question(300, siq.QSecretPublicPrice, numberSet(100, 300, 100))
-	g := newGame(t, 3, []siq.Question{q, question(100, "")}, 0)
+	q := question(300, entity.QSecretPublicPrice, numberSet(100, 300, 100))
+	g := newGame(t, 3, []entity.Question{q, question(100, "")}, 0)
 	p := g.players
 	g.pick(0)
 	g.ok(p[0], Action{Type: ActionTransfer, Seat: 1})
@@ -381,8 +382,8 @@ func TestSecretPublicPrice(t *testing.T) {
 
 func TestSecretFixedNumberSet(t *testing.T) {
 	t.Parallel()
-	q := question(300, siq.QSecret, numberSet(700, 700, 0))
-	g := newGame(t, 2, []siq.Question{q, question(100, "")}, 0)
+	q := question(300, entity.QSecret, numberSet(700, 700, 0))
+	g := newGame(t, 2, []entity.Question{q, question(100, "")}, 0)
 	g.pick(0) // two players: the only candidate gets it automatically
 	g.wantPhase(PhaseQuestion)
 	if pr := g.price(); pr != 700 {
@@ -392,7 +393,7 @@ func TestSecretFixedNumberSet(t *testing.T) {
 
 func TestSecretNoQuestion(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(400, siq.QSecretNoQuestion), question(100, "")}, 0)
+	g := newGame(t, 3, []entity.Question{question(400, entity.QSecretNoQuestion), question(100, "")}, 0)
 	g.pick(0)
 	g.ok(g.players[0], Action{Type: ActionTransfer, Seat: 2})
 	// The recipient just gets the price; the answer is shown.
@@ -404,7 +405,7 @@ func TestSecretNoQuestion(t *testing.T) {
 
 func TestAuctionRaiseAndAllIn(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(200, siq.QStake), question(100, "")}, 0)
+	g := newGame(t, 3, []entity.Question{question(200, entity.QStake), question(100, "")}, 0)
 	p := g.players
 	g.setScores(1000, 500, 300)
 	g.pick(0)
@@ -440,7 +441,7 @@ func TestAuctionRaiseAndAllIn(t *testing.T) {
 
 func TestAuctionAllInOverAllIn(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 2, []siq.Question{question(200, siq.QStakeAll), question(100, "")}, 0)
+	g := newGame(t, 2, []entity.Question{question(200, entity.QStakeAll), question(100, "")}, 0)
 	p := g.players
 	g.setScores(500, 1000)
 	g.pick(0)
@@ -459,7 +460,7 @@ func TestAuctionAllInOverAllIn(t *testing.T) {
 
 func TestAuctionAllPass(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(200, siq.QStake), question(100, "")}, 0)
+	g := newGame(t, 3, []entity.Question{question(200, entity.QStake), question(100, "")}, 0)
 	p := g.players
 	g.setScores(1000, 1000, 1000)
 	g.pick(0)
@@ -479,7 +480,7 @@ func TestAuctionAllPass(t *testing.T) {
 
 func TestAuctionAllInNeedsNominal(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 2, []siq.Question{question(500, siq.QStake), question(100, "")}, 0)
+	g := newGame(t, 2, []entity.Question{question(500, entity.QStake), question(100, "")}, 0)
 	g.setScores(300, 1000)
 	g.pick(0)
 	g.fails(g.players[0], Action{Type: ActionBid, Kind: BidAllIn}, "меньше номинала")
@@ -489,7 +490,7 @@ func TestAuctionAllInNeedsNominal(t *testing.T) {
 
 func TestNoRisk(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(200, siq.QNoRisk), question(100, siq.QNoRisk)}, 0)
+	g := newGame(t, 3, []entity.Question{question(200, entity.QNoRisk), question(100, entity.QNoRisk)}, 0)
 	g.pick(0)
 	g.wantPhase(PhaseQuestion)
 	if pr := g.price(); pr != 400 {
@@ -513,7 +514,7 @@ func TestNoRisk(t *testing.T) {
 
 func TestForAll(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(300, siq.QForAll), question(100, "")}, 0)
+	g := newGame(t, 3, []entity.Question{question(300, entity.QForAll), question(100, "")}, 0)
 	p := g.players
 	g.pick(0)
 	g.wantPhase(PhaseWritten)
@@ -535,7 +536,7 @@ func TestForAll(t *testing.T) {
 
 func TestForYourself(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(200, siq.QForYourself), question(100, "")}, 0)
+	g := newGame(t, 3, []entity.Question{question(200, entity.QForYourself), question(100, "")}, 0)
 	g.setChooser(1)
 	g.pick(0)
 	g.ok(g.host, Action{Type: ActionOpenButtons})
@@ -555,7 +556,7 @@ func TestForYourself(t *testing.T) {
 
 func TestFinal(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(100, "")}, 3)
+	g := newGame(t, 3, []entity.Question{question(100, "")}, 3)
 	p := g.players
 	g.setScores(500, 300, 0)
 	g.ok(g.host, Action{Type: ActionNextRound})
@@ -607,7 +608,7 @@ func TestFinal(t *testing.T) {
 
 func TestFinalSkippedWithoutPositiveScores(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 2, []siq.Question{question(100, "")}, 2)
+	g := newGame(t, 2, []entity.Question{question(100, "")}, 2)
 	g.setScores(0, -100)
 	g.ok(g.host, Action{Type: ActionNextRound})
 	g.ok(g.host, Action{Type: ActionNext})
@@ -616,7 +617,7 @@ func TestFinalSkippedWithoutPositiveScores(t *testing.T) {
 
 func TestFinalMissingStakesDefaultToOne(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 2, []siq.Question{question(100, "")}, 1)
+	g := newGame(t, 2, []entity.Question{question(100, "")}, 1)
 	g.setScores(500, 300)
 	g.ok(g.host, Action{Type: ActionNextRound})
 	g.ok(g.host, Action{Type: ActionNext})
@@ -646,7 +647,7 @@ func TestViewEmptyRoom(t *testing.T) {
 
 func TestSetScore(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 2, []siq.Question{question(100, "")}, 0)
+	g := newGame(t, 2, []entity.Question{question(100, "")}, 0)
 	g.ok(g.host, Action{Type: ActionSetScore, Seat: 1, Amount: -250})
 	g.wantScores(0, -250)
 	g.fails(g.players[0], Action{Type: ActionSetScore, Seat: 0, Amount: 1000}, "только ведущий")

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"svoyak/internal/siq"
+	"svoyak/internal/entity"
 )
 
 // This file decides when the clock of a question starts. Pictures, sound and
@@ -56,7 +56,7 @@ func (r *Room) startWhenLoaded(content []Content) {
 
 // isMedia: HTML is not waited for, a browser does not tell if a frame has loaded.
 func isMedia(c Content) bool {
-	return c.Kind == siq.ItemImage || c.Kind == siq.ItemAudio || c.Kind == siq.ItemVideo
+	return c.Kind == entity.ItemImage || c.Kind == entity.ItemAudio || c.Kind == entity.ItemVideo
 }
 
 // startClock starts the clock that the wait, if there was one, held up.

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"svoyak/internal/siq"
+	"svoyak/internal/entity"
 )
 
 // This file turns a room into data that outlives the process, and back.
@@ -462,7 +462,7 @@ func (r *Room) restoreQuestion(s *Saved) error {
 }
 
 // cell finds a question of the current round; nil if there is no such one.
-func (r *Room) cell(ti, qi int) (q *siq.Question, theme string) {
+func (r *Room) cell(ti, qi int) (q *entity.Question, theme string) {
 	rd := r.round()
 	if rd == nil || ti < 0 || ti >= len(rd.Themes) || qi < 0 || qi >= len(rd.Themes[ti].Questions) {
 		return nil, ""

@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"path/filepath"
 	"testing"
+
+	"svoyak/internal/entity"
 )
 
 // Run longer locally with:
@@ -116,7 +118,7 @@ func exerciseSeek(t *testing.T, a *Archive, path string) {
 }
 
 // exercise calls every accessor that game and server use on a parsed package.
-func exercise(t *testing.T, p *Package) {
+func exercise(t *testing.T, p *entity.Package) {
 	t.Helper()
 	if err := p.Validate(); err != nil && err.Error() == "" {
 		t.Error("validation error without a message")
@@ -135,11 +137,11 @@ func exercise(t *testing.T, p *Package) {
 			}
 		}
 	}
-	p.Walk(func(_ *Round, _ *Theme, _ *Question, it *Item) {
+	p.Walk(func(_ *entity.Round, _ *entity.Theme, _ *entity.Question, it *entity.Item) {
 		_ = it.Kind()
 		_ = it.Dur()
 		_ = it.MediaPath()
-		_ = MediaFolder(it.Kind())
+		_ = entity.MediaFolder(it.Kind())
 	})
 }
 
@@ -176,7 +178,7 @@ func FuzzRead(f *testing.F) {
 		}
 		exercise(t, a.Package)
 		_ = a.MissingMedia()
-		a.Package.Walk(func(_ *Round, _ *Theme, _ *Question, it *Item) {
+		a.Package.Walk(func(_ *entity.Round, _ *entity.Theme, _ *entity.Question, it *entity.Item) {
 			rc, err := a.OpenMedia(*it)
 			if err != nil {
 				return

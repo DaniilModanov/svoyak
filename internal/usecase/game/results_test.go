@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"svoyak/internal/siq"
+	"svoyak/internal/entity"
 )
 
 // ---- helpers ----
@@ -111,7 +111,7 @@ func checkRecords(t *testing.T, when string) func(r *Room) {
 
 func TestResultsCountAnswers(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 3, []siq.Question{question(100, ""), question(300, ""), question(200, "")}, 0)
+	g := newGame(t, 3, []entity.Question{question(100, ""), question(300, ""), question(200, "")}, 0)
 	if res := g.r.View(g.host).Results; res != nil {
 		t.Fatalf("results before the end: %+v", res)
 	}
@@ -163,29 +163,29 @@ func TestResultsPriceIsWhatWasAtStake(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
 		kind   string
-		params []siq.Param
+		params []entity.Param
 		play   func(g *game)
 		winner int
 		points int
 	}{
 		"secret": {
-			kind: siq.QSecret, params: []siq.Param{numberSet(700, 900, 100)}, winner: 1, points: 800,
+			kind: entity.QSecret, params: []entity.Param{numberSet(700, 900, 100)}, winner: 1, points: 800,
 			play: func(g *game) { g.ok(g.host, Action{Type: ActionSecretPrice, Amount: 800}) },
 		},
 		"auction": {
-			kind: siq.QStake, winner: 0, points: 400,
+			kind: entity.QStake, winner: 0, points: 400,
 			play: func(g *game) {
 				g.ok(g.host, Action{Type: ActionBid, Kind: BidRaise, Amount: 400})
 				g.ok(g.host, Action{Type: ActionBid, Kind: BidPass})
 			},
 		},
-		"no risk": {kind: siq.QNoRisk, winner: 0, points: 200, play: func(*game) {}},
+		"no risk": {kind: entity.QNoRisk, winner: 0, points: 200, play: func(*game) {}},
 	}
 	for name, tc := range cases {
 		for _, right := range []bool{true, false} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				g := newGame(t, 2, []siq.Question{question(100, tc.kind, tc.params...)}, 0)
+				g := newGame(t, 2, []entity.Question{question(100, tc.kind, tc.params...)}, 0)
 				g.setScores(1000, 1000)
 				g.pick(0)
 				tc.play(g)
@@ -199,7 +199,7 @@ func TestResultsPriceIsWhatWasAtStake(t *testing.T) {
 				case right:
 					want.Place, want.Score, want.Right = 1, 1000+tc.points, 1
 					want.BestRound, want.BestQuestion = inFirst(tc.points), inTheme(tc.points)
-				case tc.kind == siq.QNoRisk: // wrong, but nothing is lost
+				case tc.kind == entity.QNoRisk: // wrong, but nothing is lost
 					want.Place, want.Score, want.Wrong = 1, 1000, 1
 				default:
 					want.Place, want.Score, want.Wrong = 2, 1000-tc.points, 1
@@ -217,7 +217,7 @@ func TestResultsPriceIsWhatWasAtStake(t *testing.T) {
 // Points given without a question are the round's, but nothing was answered.
 func TestResultsSecretWithoutQuestion(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 2, []siq.Question{question(300, siq.QSecretNoQuestion)}, 0)
+	g := newGame(t, 2, []entity.Question{question(300, entity.QSecretNoQuestion)}, 0)
 	g.pick(0) // there is only one player to give it to
 	g.wantResults(
 		ResultView{Place: 1, Name: player2, Score: 300, BestRound: inFirst(300)},
@@ -229,7 +229,7 @@ func TestResultsSecretWithoutQuestion(t *testing.T) {
 // final verdict counts, in a question for everyone and in the final alike.
 func TestResultsWrittenAndFinal(t *testing.T) {
 	t.Parallel()
-	g := newGame(t, 2, []siq.Question{question(200, siq.QForAll), question(100, "")}, 1)
+	g := newGame(t, 2, []entity.Question{question(200, entity.QForAll), question(100, "")}, 1)
 	p := g.players
 	g.pick(0)
 	g.ok(p[0], Action{Type: ActionWriteAnswer, Text: "x"})

@@ -1,7 +1,6 @@
-package siq
+package entity
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -83,47 +82,5 @@ func TestValidateCapsProblems(t *testing.T) {
 	err := p.Validate()
 	if err == nil || !strings.Contains(err.Error(), "…и ещё 5") {
 		t.Fatalf("want capped error, got %v", err)
-	}
-}
-
-func TestValidateExamplePackages(t *testing.T) {
-	t.Parallel()
-	for _, f := range examplePacks(t) {
-		a, err := Open(f)
-		if err != nil {
-			t.Fatalf("%s: %v", f, err)
-		}
-		if err := a.Package.Validate(); err != nil {
-			t.Errorf("%s: %v", filepath.Base(f), err)
-		}
-		if err := a.Close(); err != nil {
-			t.Errorf("%s: %v", filepath.Base(f), err)
-		}
-	}
-}
-
-// TestValidateStandartFromXML parses round types as SIGame writes them.
-func TestValidateStandartFromXML(t *testing.T) {
-	t.Parallel()
-	const xml = `<?xml version="1.0" encoding="utf-8"?>
-<package name="p" version="5"><rounds>
-  <round name="Первый" type="standart"><themes><theme name="t"><questions>
-    <question price="100"><params><param name="question" type="content"><item>?</item></param></params>
-    <right><answer>!</answer></right></question>
-  </questions></theme></themes></round>
-  <round name="Финал" type="final"><themes><theme name="f"><questions>
-    <question price="0"><params><param name="question" type="content"><item>?</item></param></params>
-    <right><answer>!</answer></right></question>
-  </questions></theme></themes></round>
-</rounds></package>`
-	p, err := Parse(strings.NewReader(xml))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("SIGame package with type=standart rejected: %v", err)
-	}
-	if p.Rounds[0].IsFinal() || !p.Rounds[1].IsFinal() {
-		t.Errorf("IsFinal = %v, %v; want false, true", p.Rounds[0].IsFinal(), p.Rounds[1].IsFinal())
 	}
 }
