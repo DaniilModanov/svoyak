@@ -1,5 +1,6 @@
-# Те же проверки, что и локально: вместе задания покрывают `make check`. Версии
-# линтеров закреплены в Makefile и package-lock.json.
+# Те же проверки, что и локально: вместе задания покрывают `make check`,
+# а pr-size проверяет размер PR. Версии линтеров закреплены в Makefile и
+# package-lock.json.
 # Имена заданий — обязательные проверки в защите ветки main: переименовал
 # задание — поменяй и там, иначе PR будет вечно ждать старое имя.
 name: CI
@@ -80,3 +81,20 @@ jobs:
           cache: false # см. build
       - name: Test (-race, порог покрытия)
         run: make test
+
+  pr-size:
+    # Размер есть только у PR; при push в main задание пропускается, а не падает.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # нужна точка, где ветка отошла от main
+      - name: Size (добавленные и удалённые строки)
+        # Ветка, а не base.sha: тот может отстать от main, и чужие коммиты попали бы в счёт.
+        env:
+          PR_BASE: refs/remotes/origin/${{ github.base_ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: make pr-size

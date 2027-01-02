@@ -308,6 +308,7 @@ make contract # обновить типы протокола для клиент
 make test    # тесты под -race и порог покрытия (COVERAGE_MIN в Makefile)
 make web-test # тесты веб-клиента (node --test); вёрстку проверяет Chrome без экрана, путь к нему можно задать в CHROME_PATH
 make fuzz    # короткий прогон fuzz-тестов парсера и комнаты (FUZZTIME=1m make fuzz — подольше)
+make pr-size # размер PR: коммиты ветки против origin/main (сначала git fetch origin); в make check не входит
 ```
 
 Линтеры настроены в [.golangci.yml](.golangci.yml): включены все, у каждого отключённого записана причина.
@@ -319,7 +320,13 @@ make fuzz    # короткий прогон fuzz-тестов парсера и
 
 Если в коммите есть файлы клиента или настройки его проверок, hook запускает `make web-lint web-test`. Если в коммите есть Go-файлы, hook проверяет формат и golangci-lint по всему проекту, `go vet`/`go test` — для изменённых пакетов;
 `go mod tidy` — если менялся `go.mod`. GitHub Actions ([ci.yml](.github/workflows/ci.yml)) на каждый PR и push в `main`
-запускает те же цели `make` четырьмя заданиями: `go-lint` (с govulncheck), `web-lint` (с `web-test`), `build`, `test`. Правила для разработчиков и агентов собраны в [AGENTS.md](AGENTS.md).
+запускает те же цели `make` четырьмя заданиями: `go-lint` (с govulncheck), `web-lint` (с `web-test`), `build`, `test`. Пятое задание, `pr-size`, проверяет размер PR.
+
+В одном PR — не больше 4000 изменённых строк, добавленные и удалённые вместе; задачу побольше разбейте на несколько PR.
+Считается то, что изменил сам PR: новые коммиты в `main` не в счёт, у перенесённого файла — только изменённые строки.
+`package-lock.json`, `go.sum` и двоичные файлы не считаются, тесты и документация считаются. Предел и исключения заданы в [scripts/pr-size.sh](scripts/pr-size.sh).
+
+Правила для разработчиков и агентов собраны в [AGENTS.md](AGENTS.md).
 
 ## Устройство
 
@@ -338,7 +345,7 @@ game/            правила игры
   save.go        комната как данные для диска и обратно
   view.go        персональный View: правильный ответ видит только ведущий, чужие ставки скрыты
 server/          HTTP API, SSE, хранилище пакетов, сохранение игр (saves.go), ключ хозяина (host.go), лимиты (limits.go, streams.go), остановка (shutdown.go)
-scripts/         funnel-server.sh: запуск для игры через интернет
+scripts/         funnel-server.sh: запуск для игры через интернет; coverage.sh: порог покрытия; pr-size.sh: размер PR
 web/static/      клиент: index.html, app.css (дизайн-токены в :root), app.js
 web/test/        тесты app.js с заглушками браузера и проверки вёрстки в Chrome
 web/types/       типы протокола для проверки app.js, генерируются (`make contract`)
