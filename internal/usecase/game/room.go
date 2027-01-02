@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/randhex"
 	"svoyak/internal/siq"
 )
@@ -77,7 +78,7 @@ type seat struct {
 
 type current struct {
 	theme, q      int
-	question      *siq.Question
+	question      *entity.Question
 	themeName     string
 	kind          string
 	price         int
@@ -531,13 +532,13 @@ func (r *Room) mediaURL(p string) string {
 	return "/api/rooms/" + r.ID + "/media?p=" + url.QueryEscape(p) + "&k=" + r.mediaKey
 }
 
-func (r *Room) buildContent(items []siq.Item) []Content {
+func (r *Room) buildContent(items []entity.Item) []Content {
 	out := make([]Content, 0, len(items))
 	for _, it := range items {
 		c := Content{Kind: it.Kind(), Placement: it.Placement}
 		v := strings.TrimSpace(it.Value)
 		switch {
-		case c.Kind == siq.ItemText:
+		case c.Kind == entity.ItemText:
 			if v == "" {
 				continue
 			}

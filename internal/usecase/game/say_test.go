@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"svoyak/internal/siq"
+	"svoyak/internal/entity"
 )
 
 // An answer sent in time waits for the showman, however long that takes.
@@ -19,7 +19,7 @@ func say(text string) Action { return Action{Type: ActionSay, Text: text} }
 // oralGame has player 0 answering the first question with 20 seconds to go.
 func oralGame(t *testing.T, kind string, manual bool) (g *game, off map[*Client]func()) {
 	t.Helper()
-	g, off = onlineGame(t, 2, []siq.Question{question(200, kind), question(100, "")}, 0)
+	g, off = onlineGame(t, 2, []entity.Question{question(200, kind), question(100, "")}, 0)
 	g.with(func(r *Room) {
 		r.cfg.AnswerTime = 20 * time.Second
 		r.cfg.ManualAnswer = manual
@@ -27,10 +27,10 @@ func oralGame(t *testing.T, kind string, manual bool) (g *game, off map[*Client]
 	g.setScores(1000, 500)
 	g.pick(0)
 	switch kind {
-	case siq.QSecret: // the only one it can be given to is the other player
+	case entity.QSecret: // the only one it can be given to is the other player
 		g.setChooser(1)
 		g.with(func(r *Room) { r.offerSecret() })
-	case siq.QStake:
+	case entity.QStake:
 		g.ok(g.players[0], Action{Type: ActionBid, Kind: BidRaise, Amount: 300})
 		g.ok(g.players[1], Action{Type: ActionBid, Kind: BidPass})
 	}
@@ -80,9 +80,9 @@ func TestSentAnswerJudgedLate(t *testing.T) {
 		price int
 	}{
 		"button":  {"", 200},
-		"secret":  {siq.QSecret, 200},
-		"auction": {siq.QStake, 300},
-		"no risk": {siq.QNoRisk, 400},
+		"secret":  {entity.QSecret, 200},
+		"auction": {entity.QStake, 300},
+		"no risk": {entity.QNoRisk, 400},
 	} {
 		for _, manual := range []bool{false, true} {
 			for _, right := range []bool{false, true} {
@@ -102,7 +102,7 @@ func TestSentAnswerJudgedLate(t *testing.T) {
 							want.BestRound, want.BestQuestion = inFirst(c.price), inTheme(c.price)
 						} else {
 							want.Score, want.Right, want.Wrong = 1000-c.price, 0, 1
-							if c.kind == siq.QNoRisk {
+							if c.kind == entity.QNoRisk {
 								want.Score = 1000
 							}
 						}
@@ -212,7 +212,7 @@ func showmanReplaced(g *game) *Client {
 // The one who answered takes over as the showman: they may not judge themselves.
 func TestSentAnswerAuthorBecomesShowman(t *testing.T) {
 	t.Parallel()
-	for kind, phase := range map[string]Phase{"": PhaseQuestion, siq.QForYourself: PhaseAnswer} {
+	for kind, phase := range map[string]Phase{"": PhaseQuestion, entity.QForYourself: PhaseAnswer} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {

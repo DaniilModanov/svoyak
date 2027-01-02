@@ -1,9 +1,6 @@
-// Package siq parses SIGame question packages (.siq, format version 5).
-//
-// A .siq file is a zip archive containing content.xml plus media folders
-// (Images/, Audio/, Video/, Html/). Media entry names inside the archive are
-// URL-escaped, while content.xml references them by their plain names.
-package siq
+// Package entity holds the data the game is about. It knows nothing of files,
+// HTTP or rooms and imports no other package of the project.
+package entity
 
 import (
 	"fmt"
@@ -26,6 +23,48 @@ type Package struct {
 	Files       []File   `json:"files,omitempty"       xml:"files>file"`
 	Info        Info     `json:"info"                  xml:"info"`
 	Rounds      []Round  `json:"rounds"                xml:"rounds>round"`
+}
+
+// Normalize repairs malformed values that would otherwise break the game.
+func (p *Package) Normalize() {
+	for ri := range p.Rounds {
+		for ti := range p.Rounds[ri].Themes {
+			for qi := range p.Rounds[ri].Themes[ti].Questions {
+				q := &p.Rounds[ri].Themes[ti].Questions[qi]
+				for pi := range q.Params {
+					if ns := q.Params[pi].NumberSet; ns != nil {
+						ns.normalize()
+					}
+				}
+			}
+		}
+	}
+}
+
+// LogoPath returns the archive path of the package logo ("" if none).
+func (p *Package) LogoPath() string {
+	if !strings.HasPrefix(p.Logo, "@") {
+		return ""
+	}
+	return "Images/" + p.Logo[1:]
+}
+
+// Walk visits every content item (question and answer params) in the package.
+func (p *Package) Walk(fn func(r *Round, t *Theme, q *Question, it *Item)) {
+	for ri := range p.Rounds {
+		r := &p.Rounds[ri]
+		for ti := range r.Themes {
+			t := &r.Themes[ti]
+			for qi := range t.Questions {
+				q := &t.Questions[qi]
+				for pi := range q.Params {
+					for ii := range q.Params[pi].Items {
+						fn(r, t, q, &q.Params[pi].Items[ii])
+					}
+				}
+			}
+		}
+	}
 }
 
 // File is a declared media file with its SHA-256 hash.

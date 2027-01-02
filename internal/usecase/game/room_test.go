@@ -5,17 +5,18 @@ import (
 	"testing"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/siq"
 )
 
-func testRoom(rounds ...siq.Round) *Room {
-	pkg := &siq.Package{Name: "test", Rounds: rounds}
+func testRoom(rounds ...entity.Round) *Room {
+	pkg := &entity.Package{Name: "test", Rounds: rounds}
 	return NewRoom(pkg.Name, "", &Pack{ID: pkg.Name, Archive: &siq.Archive{Package: pkg}}, 3, DefaultConfig())
 }
 
 func TestJoinPassword(t *testing.T) {
 	t.Parallel()
-	pack := &Pack{Archive: &siq.Archive{Package: &siq.Package{}}}
+	pack := &Pack{Archive: &siq.Archive{Package: &entity.Package{}}}
 	const right = "тайна"
 	for _, c := range []struct {
 		room, given string
@@ -72,7 +73,7 @@ func TestTimerPanicDoesNotCrash(t *testing.T) {
 
 func TestStartFinalQuestionWithoutQuestions(t *testing.T) {
 	t.Parallel()
-	r := testRoom(siq.Round{Name: finalName, Type: siq.RoundFinal, Themes: []siq.Theme{{Name: "пустая"}}})
+	r := testRoom(entity.Round{Name: finalName, Type: entity.RoundFinal, Themes: []entity.Theme{{Name: "пустая"}}})
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.roundIdx = 0

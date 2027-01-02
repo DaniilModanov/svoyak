@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"svoyak/internal/siq"
+	"svoyak/internal/entity"
 )
 
 // checkClock: the timer goes if and only if the game does.
@@ -120,7 +120,7 @@ func timedPhases() map[string]func(t *testing.T) *game {
 	ask := func(kind string, then ...Action) func(t *testing.T) *game {
 		return func(t *testing.T) *game {
 			t.Helper()
-			g, _ := onlineGame(t, 2, []siq.Question{question(100, kind), question(200, "")}, 0)
+			g, _ := onlineGame(t, 2, []entity.Question{question(100, kind), question(200, "")}, 0)
 			g.pick(0)
 			for _, a := range then {
 				who := g.host
@@ -153,9 +153,9 @@ func timedPhases() map[string]func(t *testing.T) *game {
 		reading:            ask(""),
 		"buttons":          ask("", open),
 		answering:          ask("", open, Action{Type: ActionBuzz}),
-		"own question":     ask(siq.QForYourself, open),
+		"own question":     ask(entity.QForYourself, open),
 		"right answer":     ask("", Action{Type: ActionSkip}),
-		"question for all": ask(siq.QForAll),
+		"question for all": ask(entity.QForAll),
 	}
 }
 

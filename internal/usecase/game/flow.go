@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"svoyak/internal/siq"
+	"svoyak/internal/entity"
 )
 
 // Тексты ошибок показываются игроку как есть.
@@ -557,16 +557,16 @@ func (r *Room) leaveFinal(i int) {
 
 // ---- раунды ----
 
-func (r *Room) rounds() []siq.Round { return r.pack.Archive.Package.Rounds }
+func (r *Room) rounds() []entity.Round { return r.pack.Archive.Package.Rounds }
 
-func (r *Room) round() *siq.Round {
+func (r *Room) round() *entity.Round {
 	if r.roundIdx < 0 || r.roundIdx >= len(r.rounds()) {
 		return nil
 	}
 	return &r.rounds()[r.roundIdx]
 }
 
-func roundHasQuestions(rd *siq.Round) bool {
+func roundHasQuestions(rd *entity.Round) bool {
 	for _, t := range rd.Themes {
 		for _, q := range t.Questions {
 			if rd.IsFinal() || q.Price >= 0 {
@@ -731,21 +731,21 @@ func (r *Room) pick(ti, qi int) error {
 	r.systemf("%s: «%s» за %d", r.seatName(r.chooser), r.cur.themeName, q.Price)
 
 	switch r.cur.kind {
-	case siq.QSecret, siq.QSecretPublicPrice, siq.QSecretNoQuestion:
+	case entity.QSecret, entity.QSecretPublicPrice, entity.QSecretNoQuestion:
 		r.systemf("Кот в мешке!")
 		r.offerSecret()
-	case siq.QStake, siq.QStakeAll:
+	case entity.QStake, entity.QStakeAll:
 		r.startAuction()
-	case siq.QNoRisk:
+	case entity.QNoRisk:
 		r.cur.price *= 2
 		r.cur.noRisk = true
 		r.cur.fixed = r.chooser
 		r.systemf("Вопрос без риска: цена удвоена, за ошибку очки не снимаются")
 		r.startQuestion()
-	case siq.QForAll:
+	case entity.QForAll:
 		r.systemf("Вопрос для всех — отвечают все игроки письменно")
 		r.startWrittenForAll()
-	case siq.QForYourself:
+	case entity.QForYourself:
 		r.cur.fixed = r.chooser
 		r.systemf("Вопрос для себя — отвечает только %s", r.seatName(r.chooser))
 		r.startQuestion()
@@ -852,7 +852,7 @@ func (r *Room) setSecretPrice(price int) error {
 
 func (r *Room) playSecret(price int) {
 	r.cur.price = price
-	if r.cur.kind == siq.QSecretNoQuestion {
+	if r.cur.kind == entity.QSecretNoQuestion {
 		r.award(r.sec.recipient, price)
 		r.systemf("%s получает %d без вопроса", r.seatName(r.sec.recipient), price)
 		r.toAnswer()
@@ -977,19 +977,19 @@ func (r *Room) finishAuction() {
 
 // ---- вопрос с кнопкой ----
 
-func readingTime(items []siq.Item) time.Duration {
+func readingTime(items []entity.Item) time.Duration {
 	var d time.Duration
 	for _, it := range items {
 		switch it.Kind() {
-		case siq.ItemText:
+		case entity.ItemText:
 			d += time.Duration(utf8.RuneCountInString(it.Value)) * 65 * time.Millisecond
-		case siq.ItemImage:
+		case entity.ItemImage:
 			if x := it.Dur(); x > 0 {
 				d += x
 			} else {
 				d += 4 * time.Second
 			}
-		case siq.ItemAudio, siq.ItemVideo:
+		case entity.ItemAudio, entity.ItemVideo:
 			if x := it.Dur(); x > 0 {
 				d += x
 			} else {

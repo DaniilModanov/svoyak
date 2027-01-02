@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"svoyak/internal/siq"
+	"svoyak/internal/entity"
 )
 
 // viewer — для кого строится View.
@@ -245,17 +245,17 @@ func (r *Room) finalView() *FinalView {
 
 func kindLabel(kind string) string {
 	switch kind {
-	case siq.QSecret, siq.QSecretPublicPrice, siq.QSecretNoQuestion:
+	case entity.QSecret, entity.QSecretPublicPrice, entity.QSecretNoQuestion:
 		return "Кот в мешке"
-	case siq.QStake:
+	case entity.QStake:
 		return "Аукцион"
-	case siq.QStakeAll:
+	case entity.QStakeAll:
 		return "Ставка для всех"
-	case siq.QNoRisk:
+	case entity.QNoRisk:
 		return "Без риска"
-	case siq.QForAll:
+	case entity.QForAll:
 		return "Вопрос для всех"
-	case siq.QForYourself:
+	case entity.QForYourself:
 		return "Вопрос для себя"
 	default:
 		return ""

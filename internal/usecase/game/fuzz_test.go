@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/siq"
 )
 
@@ -164,12 +165,12 @@ func (g *fuzzGame) playSecret() {
 }
 
 // pickOrder lists the round's questions as {theme, question}, secret first.
-func pickOrder(rd *siq.Round) [][2]int {
+func pickOrder(rd *entity.Round) [][2]int {
 	var secret, rest [][2]int
 	for ti := range rd.Themes {
 		for qi, q := range rd.Themes[ti].Questions {
 			switch q.Kind() {
-			case siq.QSecret, siq.QSecretPublicPrice, siq.QSecretNoQuestion:
+			case entity.QSecret, entity.QSecretPublicPrice, entity.QSecretNoQuestion:
 				secret = append(secret, [2]int{ti, qi})
 			default:
 				rest = append(rest, [2]int{ti, qi})
