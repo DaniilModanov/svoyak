@@ -599,7 +599,12 @@ func TestGameGoesOnAfterVote(t *testing.T) {
 				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
 					g := begin(t)
+					// On pause the wait stands still, otherwise it would end before the vote.
 					if paused {
+						if name == "picture wait" {
+							g.connectOne(g.host) // nobody here means nobody to wait for
+							g.pickPicture()
+						}
 						g.try(g.host, Action{Type: ActionPause})
 					}
 					g.loseShowman()
