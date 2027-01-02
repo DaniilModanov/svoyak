@@ -248,6 +248,10 @@ func TestFunnelScript(t *testing.T) {
 	if got := s.note(t, "tailscale"); got != "funnel status" {
 		t.Errorf("tailscale was called with %q", got)
 	}
+	// The script does not wait for caffeinate, so it may be a little late.
+	for deadline := time.Now().Add(scriptWait); s.note(t, "caffeinate") == "" && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
 	if got := s.note(t, "caffeinate"); got != "-i -w "+pid {
 		t.Errorf("caffeinate was called with %q, want the server %s", got, pid)
 	}

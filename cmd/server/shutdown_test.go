@@ -71,12 +71,22 @@ func start(t *testing.T, bin string) *process {
 // startIn starts the server with the folders of another one, as after a restart.
 func startIn(t *testing.T, bin, uploads, saves string) *process {
 	t.Helper()
+	return startWith(t, bin, uploads, saves, "")
+}
+
+// startWith starts the server with more flags and with a text on its stdin.
+func startWith(t *testing.T, bin, uploads, saves, stdin string, more ...string) *process {
+	t.Helper()
 	p := &process{
 		uploads: uploads, saves: saves, log: make(chan string, 100),
 		client: &http.Client{Transport: &http.Transport{ExpectContinueTimeout: time.Minute}},
 	}
-	p.cmd = exec.CommandContext(t.Context(), bin, //nolint:gosec // G204: программу только что собрал этот тест
-		"-addr", "127.0.0.1:0", "-packs", t.TempDir(), "-uploads", p.uploads, "-saves", p.saves)
+	args := append([]string{
+		"-addr", "127.0.0.1:0", "-packs", t.TempDir(), "-uploads", p.uploads, "-saves", p.saves,
+	}, more...)
+	//nolint:gosec // G204: программу только что собрал этот тест
+	p.cmd = exec.CommandContext(t.Context(), bin, args...)
+	p.cmd.Stdin = strings.NewReader(stdin)
 	stderr, err := p.cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
