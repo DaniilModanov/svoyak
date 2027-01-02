@@ -853,6 +853,32 @@ h3 {
   width: min(480px, 100%);
 }
 
+/* Вопрос загружается: сообщение на месте вопроса. */
+.q-wait {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.q-wait p {
+  margin: 0;
+}
+
+/* Строка в окне вопроса: файл ещё грузится или не загрузился. */
+.q-files {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  gap: var(--s2) var(--s3);
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.q-files:empty {
+  display: none;
+}
+
 .q-body > .q-frame {
   flex: 1 1 480px;
   min-height: 96px;

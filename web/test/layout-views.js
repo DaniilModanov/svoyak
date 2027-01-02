@@ -102,8 +102,33 @@ export const SCREENS = {
   answer: (role, content) => view(role, 'answer', { right: ['Pac-Man'], comment: '', answerContent: content }),
   'long answer': (role, content) =>
     view(role, 'answer', { right: [LONG_ANSWER], comment: COMMENT, answerContent: content }),
+  'loading answer': (role, content) =>
+    view(
+      role,
+      'answer',
+      { right: ['Pac-Man'], comment: '', answerContent: content },
+      { loading: { needed: true, waiting: ['Аня'] } },
+    ),
   final: (role, content) =>
     view(role, 'written', { content, theme: 'Наука', price: 0 }, { written: { final: true, participants: [0, 1, 2] } }),
+};
+
+/** Имена в строке «Ждём»: самые длинные из возможных. */
+const SLOW = Array.from({ length: 12 }, (_, index) => `Константин Константинопольский${index}`);
+
+/** Файл ещё загружается или не загрузился: до начала отсчёта и после. */
+export const LOADING_SCREENS = {
+  'ожидание вопроса': (role, content) =>
+    view(role, 'question', { content, reading: true }, { loading: { needed: false, waiting: SLOW } }),
+  'ожидание письменного': (role, content) =>
+    view(
+      role,
+      'written',
+      { content },
+      { loading: { needed: false, waiting: SLOW }, written: { final: false, participants: [0, 1, 2] } },
+    ),
+  вопрос: (role, content) => SCREENS.question(role, [text('Что на картинке?'), ...content]),
+  судейство: (role, content) => SCREENS.judging(role, content),
 };
 
 /** Ведущий проверяет ответы финала: verdicts — что он уже решил. */

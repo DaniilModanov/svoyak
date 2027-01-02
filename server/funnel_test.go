@@ -238,6 +238,10 @@ func TestFunnelGame(t *testing.T) {
 	host.act(t, game.Action{Type: game.ActionPick})
 	view := annaSees.until(t, "вопрос", func(v *game.View) bool { return v.Phase == game.PhaseQuestion })
 	anna.wantPicturePart(t, view.Pack.Logo)
+	for _, p := range []*funnelPlayer{host, anna} {
+		p.act(t, game.Action{Type: game.ActionReady, Timer: view.TimerID})
+	}
+	annaSees.until(t, "отсчёт", func(v *game.View) bool { return v.Loading == nil })
 	host.act(t, game.Action{Type: game.ActionOpenButtons})
 	annaSees.until(t, "кнопка", func(v *game.View) bool { return v.Question != nil && v.Question.ButtonsOpen })
 	anna.act(t, game.Action{Type: game.ActionBuzz})

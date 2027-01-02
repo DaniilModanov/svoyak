@@ -91,6 +91,7 @@ func (r *Room) Do(c *Client, a Action) error {
 	}
 	r.moved(c)
 	r.freeOverdue()
+	r.checkLoaded()
 	r.notify()
 	return nil
 }
@@ -110,6 +111,7 @@ func (r *Room) actionHandlers() map[ActionType]actionHandler {
 		ActionWriteAnswer:  r.onWriteAnswer,
 		ActionRemoveTheme:  r.onRemoveTheme,
 		ActionStake:        r.onStake,
+		ActionReady:        r.onReady,
 		ActionSetScore:     showmanOnly(r.onSetScore),
 		ActionFreeSeat:     showmanOnly(r.onFreeSeat),
 		ActionNext:         showmanOnly(func(Action) error { return r.next() }),
@@ -118,6 +120,7 @@ func (r *Room) actionHandlers() map[ActionType]actionHandler {
 		ActionResume:       showmanOnly(r.onResume),
 		ActionAddTime:      showmanOnly(r.onAddTime),
 		ActionNextRound:    showmanOnly(r.onNextRound),
+		ActionBegin:        showmanOnly(r.onBegin),
 		ActionOpenButtons:  showmanOnly(r.onOpenButtons),
 		ActionJudge:        showmanOnly(r.onJudge),
 		ActionJudgeWritten: showmanOnly(r.onJudgeWritten),
@@ -217,8 +220,10 @@ func (r *Room) onBid(by actor, a Action) error {
 	return r.bid(r.auc.turn, a.Kind, a.Amount)
 }
 
+// onBuzz ignores the button while the question is loading: whoever has the
+// picture first must not get ahead, and nobody has seen anything to be early for.
 func (r *Room) onBuzz(by actor, _ Action) error {
-	if by.seat < 0 || r.phase != PhaseQuestion {
+	if by.seat < 0 || r.phase != PhaseQuestion || r.loading() != nil {
 		return nil
 	}
 	return r.buzz(by.seat)
@@ -254,6 +259,9 @@ func (r *Room) answerWaits() bool {
 func (r *Room) onWriteAnswer(by actor, a Action) error {
 	if r.phase != PhaseWritten || !r.isWrittenParticipant(by.seat) {
 		return errWrongPhase
+	}
+	if r.loading() != nil {
+		return errLoading
 	}
 	s := &r.seats[by.seat]
 	s.answer = clip(strings.TrimSpace(a.Text), maxAnswerLen)
@@ -336,6 +344,9 @@ func (r *Room) onNextRound(Action) error {
 func (r *Room) onOpenButtons(Action) error {
 	if r.phase != PhaseQuestion || !r.cur.reading {
 		return errWrongPhase
+	}
+	if r.loading() != nil {
+		return errLoading
 	}
 	r.readingDone()
 	return nil
@@ -658,6 +669,9 @@ func (r *Room) roundComplete() bool {
 }
 
 func (r *Room) next() error {
+	if r.loading() != nil && r.phase != PhaseAnswer {
+		return errLoading // the question has not been seen, and a late press must not end it
+	}
 	switch r.phase {
 	case PhaseRoundIntro:
 		r.afterIntro()
@@ -989,12 +1003,11 @@ func readingTime(items []siq.Item) time.Duration {
 func (r *Room) startQuestion() {
 	r.phase = PhaseQuestion
 	c := r.cur
-	body := c.question.Body()
-	c.content = r.buildContent(body)
+	c.content = r.buildContent(c.question.Body())
 	c.reading = true
 	c.buttonsOpen = false
 	c.answerer = -1
-	r.setTimer(readingTime(body), r.readingDone)
+	r.startWhenLoaded(c.content)
 }
 
 func (r *Room) readingDone() {
@@ -1117,11 +1130,7 @@ func (r *Room) toAnswer() {
 	c.reading, c.buttonsOpen = false, false
 	c.answerer = -1
 	c.answerContent = r.buildContent(c.question.AnswerContent())
-	d := r.cfg.AnswerShowTime
-	if len(c.answerContent) > 0 {
-		d += 3 * time.Second
-	}
-	r.setTimer(d, r.afterAnswer)
+	r.startWhenLoaded(c.answerContent)
 }
 
 func (r *Room) afterAnswer() {
@@ -1150,22 +1159,22 @@ func (r *Room) startWrittenForAll() {
 	for _, i := range participants {
 		r.seats[i].stake = r.cur.price
 	}
-	r.startWritten(&written{participants: participants}, r.cfg.WrittenTime)
+	r.startWritten(&written{participants: participants})
 }
 
-func (r *Room) startWritten(w *written, answerTime time.Duration) {
+func (r *Room) startWritten(w *written) {
 	r.phase = PhaseWritten
 	r.wr = w
 	for _, i := range w.participants {
 		s := &r.seats[i]
 		s.answer, s.answerSet, s.verdict = "", false, verdictNone
 	}
-	body := r.cur.question.Body()
-	r.cur.content = r.buildContent(body)
-	r.setTimer(readingTime(body)+answerTime, r.endWritten)
+	r.cur.content = r.buildContent(r.cur.question.Body())
 	if len(w.participants) == 0 {
 		r.toAnswer()
+		return
 	}
+	r.startWhenLoaded(r.cur.content)
 }
 
 func (r *Room) isWrittenParticipant(i int) bool {
@@ -1323,7 +1332,7 @@ func (r *Room) startFinalQuestion() {
 		kind: q.Kind(), price: 0, answerer: -1, fixed: -1,
 	}
 	r.systemf("Финальный вопрос. Пишите ответы")
-	r.startWritten(&written{participants: r.fin.participants, final: true}, r.cfg.FinalTime)
+	r.startWritten(&written{participants: r.fin.participants, final: true})
 }
 
 func (r *Room) gameOver() {

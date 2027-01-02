@@ -44,7 +44,9 @@ export type ActionType =
   | 'freeSeat'
   | 'pause'
   | 'resume'
-  | 'addTime';
+  | 'addTime'
+  | 'ready'
+  | 'begin';
 
 export type BidKind =
   | 'pass'
@@ -161,6 +163,7 @@ export interface View {
   secret?: SecretView;
   written?: WrittenView;
   final?: FinalView;
+  loading?: LoadingView;
   results?: ResultView[];
   paused: boolean;
   deadline: number;
@@ -271,6 +274,11 @@ export interface QuestionView {
   wrong?: string[];
   comment?: string;
   answerContent?: Content[];
+}
+
+export interface LoadingView {
+  needed: boolean;
+  waiting: string[];
 }
 
 export interface AuctionView {

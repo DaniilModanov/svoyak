@@ -44,7 +44,8 @@ beforeEach(async () => {
 after(async () => {
   if (oldTemporary === undefined) delete process.env.TMPDIR;
   else process.env.TMPDIR = oldTemporary;
-  await rm(folders.programs, { recursive: true, force: true });
+  // Помощники убитого Chrome живут чуть дольше него и ещё могут писать в его папку.
+  await rm(folders.programs, { recursive: true, force: true, maxRetries: 5 });
 });
 
 // Вместо Chrome здесь сценарии sh, а временную папку задаёт TMPDIR: в Windows нет ни того, ни другого.

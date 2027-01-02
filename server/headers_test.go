@@ -68,6 +68,10 @@ func TestMediaServedSandboxed(t *testing.T) {
 	if got := header.Get("X-Content-Type-Options"); got != noSniff {
 		t.Fatalf("X-Content-Type-Options = %q", got)
 	}
+	// A refreshed page must not download the picture of the question again.
+	if got := header.Get("Cache-Control"); !strings.Contains(got, "immutable") || !strings.Contains(got, "private") {
+		t.Fatalf("Cache-Control = %q", got)
+	}
 }
 
 func TestMediaCSPSandboxesScripts(t *testing.T) {
