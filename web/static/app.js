@@ -1094,41 +1094,41 @@ function isThemesCut(stage, more) {
 const themesEnd = (stage) => stage.lastElementChild?.getBoundingClientRect().bottom ?? 0;
 
 /** Что написано на полосе-подсказке. */
-const WAYS = {
-  down: 'Ниже ещё темы ↓',
-  right: 'Правее ещё цены →',
-  up: 'Выше ещё темы ↑',
-  left: 'Левее ещё цены ←',
-};
+const WAYS = { down: 'Ниже ещё темы ↓', right: 'Правее ещё цены →', start: 'Вернуться к началу' };
 
 /**
- * Куда листать, чтобы увидеть остальное: сначала вперёд, а с конца — назад.
+ * Куда листать, чтобы увидеть остальное: вниз, потом вправо, а с самого конца — к началу.
  * @param {HTMLElement} stage
  * @param {HTMLElement} more
  * @returns {keyof typeof WAYS}
  */
 function hiddenWay(stage, more) {
-  const isPage = isPageScrolled(more);
-  const isBelow = isPage
+  const isBelow = isPageScrolled(more)
     ? themesEnd(stage) > more.getBoundingClientRect().top + 2
     : stage.scrollHeight - stage.scrollTop - stage.clientHeight > 2;
   if (isBelow) return 'down';
-  if (stage.scrollWidth - stage.scrollLeft - stage.clientWidth > 2) return 'right';
-  return (isPage ? scrollY : stage.scrollTop) > 2 ? 'up' : 'left';
+  return stage.scrollWidth - stage.scrollLeft - stage.clientWidth > 2 ? 'right' : 'start';
 }
 // Листается либо само табло, либо вся страница.
 // eslint-disable-next-line unicorn/prefer-observer-apis -- край задаёт панель, её высота меняется, и IntersectionObserver пришлось бы каждый раз создавать заново
 document.addEventListener('scroll', noticeThemes, { capture: true, passive: true });
 
-/** Листает туда, куда зовёт полоса-подсказка: вперёд на часть экрана, назад — сразу в начало. */
+/**
+ * Листает туда, куда зовёт полоса-подсказка. Шаг меньше экрана, чтобы не пропустить клетку на краю. Вправо — сразу
+ * с верхней темы: снизу начало следующих столбцов так и осталось бы не показанным.
+ */
 function showMoreThemes() {
   const stage = get('#r-stage', HTMLElement);
   const more = get('#r-more', HTMLElement);
   const way = hiddenWay(stage, more);
-  const pane = isPageScrolled(more) ? document.documentElement : stage;
-  if (way === 'down') pane.scrollBy({ top: pane.clientHeight * (pane === stage ? 0.7 : 0.5) });
-  else if (way === 'up') pane.scrollTo({ top: 0 });
-  else stage.scrollTo({ left: way === 'right' ? stage.scrollLeft + stage.clientWidth * 0.7 : 0 });
+  const isPage = isPageScrolled(more);
+  const pane = isPage ? document.documentElement : stage;
+  if (way === 'down') {
+    pane.scrollBy({ top: (isPage ? more.getBoundingClientRect().top : stage.clientHeight) * 0.6 });
+    return;
+  }
+  pane.scrollTo({ top: 0 });
+  stage.scrollTo({ top: 0, left: way === 'right' ? stage.scrollLeft + stage.clientWidth * 0.6 : 0 });
 }
 
 /**

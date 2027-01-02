@@ -501,7 +501,9 @@ function findBoardProblems({ names, prices, target, limits, isScrolled = false }
 
 /** Видна ли подсказка, что табло листается. Выполняется на странице. */
 const isHintShown = () =>
-  [...document.querySelectorAll('button')].some((button) => button.offsetHeight > 0 && /ещё/u.test(button.textContent));
+  [...document.querySelectorAll('button')].some(
+    (button) => button.offsetHeight > 0 && /ещё|к началу/u.test(button.textContent),
+  );
 
 /** Проверяет табло, на котором видны темы themes. */
 async function checkBoard(themes, { isPhone = false, isScrolled = false, ...rest } = {}) {
@@ -606,8 +608,8 @@ async function clickAt({ x, y }) {
 }
 
 /** Середина кнопки с такой подписью (или одной из подписей через |); undefined — её нет. */
-/** Подсказка, что дальше есть ещё: с конца она зовёт уже назад. */
-const FORWARD = 'Ниже ещё|Правее ещё';
+/** Подсказка о прокрутке, что бы она ни предлагала. */
+const HINT = 'ещё|к началу';
 const twoFrames = () =>
   open.page.run(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const buttonAt = (label) =>
@@ -758,38 +760,61 @@ test('длинное название темы раскрывается цели
   }
 });
 
-test('табло, которое не помещается, зовёт листать и по нажатию долистывает до конца', options, async () => {
-  const rounds = {
-    вниз: [BOARD_SIZES['1020×650'], themesOf(20)],
-    вправо: [BOARD_SIZES['1020×650'], themesOf(5, { questions: [14, 6] })],
-    'по телефону': [SIZES['телефон 375×667'], themesOf(7)],
-    'по телефону набок': [SIZES['телефон набок 844×390'], themesOf(7)],
+/** Что видно целиком (номера клеток и тем финала) и прокручено ли что-нибудь. Выполняется на странице. */
+function lookAround() {
+  const stage = document.querySelector('#r-stage');
+  const frame = stage.getBoundingClientRect();
+  const bottom = Math.min(frame.bottom, document.querySelector('#r-more').getBoundingClientRect().top);
+  // Названия тем при прокрутке вправо стоят на месте и закрывают левые цены.
+  const name = stage.scrollLeft > 0 && stage.querySelector('.theme');
+  const left = name ? name.getBoundingClientRect().right : frame.left;
+  const items = [...stage.querySelectorAll('.cell, .final-theme')].filter((item) => item.textContent);
+  const isWhole = (item) => {
+    const box = item.getBoundingClientRect();
+    const isAcross = box.left >= left - 1 && box.right <= frame.right + 1;
+    return isAcross && box.top >= Math.max(frame.top, 0) - 1 && box.bottom <= bottom + 1;
   };
-  for (const [name, [metrics, themes]] of Object.entries(rounds)) {
+  return {
+    count: items.length,
+    seen: items.flatMap((item, index) => (isWhole(item) ? [index] : [])),
+    isAtStart: scrollY + stage.scrollTop + stage.scrollLeft < 1,
+  };
+}
+
+test('одной подсказкой можно обойти всё табло и вернуться к началу', options, async () => {
+  const low = BOARD_SIZES['1020×650'];
+  const rounds = {
+    вниз: [low, board('viewer', themesOf(20))],
+    вправо: [low, board('viewer', themesOf(5, { questions: [14, 6] }))],
+    'вниз и вправо, 12 × 12': [low, board('viewer', themesOf(12, { questions: [12] }))],
+    'вниз и вправо, 20 × 14': [low, board('viewer', themesOf(20, { questions: [14] }))],
+    'вниз и вправо в узком окне': [{ width: 816, height: 520 }, board('host', themesOf(12, { questions: [14] }))],
+    'по телефону': [SIZES['телефон 375×667'], board('host', themesOf(7))],
+    'по телефону набок': [SIZES['телефон набок 844×390'], board('host', themesOf(7))],
+    финал: [low, finalThemes('player', 20)],
+    'финал на телефоне': [SIZES['телефон 375×667'], finalThemes('player', 7)],
+  };
+  const failed = [];
+  for (const [name, [metrics, view]] of Object.entries(rounds)) {
     await open.page.resize(metrics);
-    await open.page.run(() => scrollTo(0, 0));
-    await show(board('viewer', themes));
+    await scrollBoard(0);
+    await show(view);
+    let look = await open.page.run(lookAround);
+    const seen = new Set(look.seen);
+    assert.ok(look.isAtStart && seen.size < look.count, `${name}: табло и так видно целиком`);
     let presses = 0;
-    for (let more = await buttonAt(FORWARD); more; more = await buttonAt(FORWARD)) {
+    do {
       presses += 1;
-      assert.ok(presses < 20, `${name}: до конца не долистать`);
-      await clickAt(more);
+      await clickAt(await buttonAt(HINT));
       await twoFrames();
-    }
-    assert.ok(presses > 0, `${name}: не сказано, что табло листается`);
-    const isEndVisible = await open.page.run(() => {
-      const cells = [...document.querySelectorAll('.cell')].filter((cell) => cell.textContent);
-      const ends = cells.map((cell) => cell.getBoundingClientRect());
-      const stage = document.querySelector('#r-stage').getBoundingClientRect();
-      const edge = document.querySelector('#r-more').getBoundingClientRect().top;
-      return (
-        Math.max(...ends.map(({ right }) => right)) <= stage.right &&
-        Math.max(...ends.map(({ bottom }) => bottom)) <= Math.min(stage.bottom, edge) + 1
-      );
-    });
-    assert.ok(isEndVisible, `${name}: последней цены не видно`);
+      look = await open.page.run(lookAround);
+      for (const index of look.seen) seen.add(index);
+    } while (!look.isAtStart && presses < 40);
+    if (!look.isAtStart) failed.push(`${name}: за ${presses} нажатий к началу не вернулись`);
+    if (seen.size < look.count) failed.push(`${name}: показано ${seen.size} из ${look.count}`);
+    await scrollBoard(0);
   }
-  await open.page.run(() => scrollTo(0, 0));
+  assert.deepEqual(failed, []);
 });
 
 test('темы финала видны все: и когда убирают, и на паузе', options, async () => {
@@ -832,7 +857,7 @@ function findCovered() {
     for (const button of document.querySelectorAll('button')) {
       const { left, right: to, top } = button.getBoundingClientRect();
       const isAcross = left <= frame.left + 1 && to >= frame.right - 1;
-      if (isAcross && /ещё/u.test(button.textContent)) ends.push(top);
+      if (isAcross && /ещё|к началу/u.test(button.textContent)) ends.push(top);
     }
     const name = stage.scrollLeft > 0 && stage.querySelector('.theme');
     const left = name ? name.getBoundingClientRect().right : frame.left;
