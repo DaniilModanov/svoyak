@@ -813,6 +813,7 @@ function connect(id, token, clientId) {
       <div id="r-link" role="status"></div>
       <div id="r-pause" role="status"></div>
       <div class="stage" id="r-stage"><div class="center"><p class="stage-sub">Подключение…</p></div></div>
+      <button class="more" id="r-more" data-ui="more" hidden></button>
     </main>
     <section class="players" id="r-players" aria-label="Игроки"></section>
     <section class="actions" id="r-panel" aria-label="Ваши действия">
@@ -836,7 +837,8 @@ function connect(id, token, clientId) {
     </aside>
   </div>`;
   frameSize.disconnect();
-  for (const selector of FRAME.keys()) frameSize.observe(get(selector, HTMLElement));
+  for (const selector of [...FRAME.keys(), '#r-stage']) frameSize.observe(get(selector, HTMLElement));
+  frameSize.observe(document.documentElement);
 
   listen(id, token, clientId);
 }
@@ -1030,7 +1032,74 @@ const frameSize = new ResizeObserver(() => {
     const element = find(selector, HTMLElement);
     if (element) document.documentElement.style.setProperty(name, `${element.offsetHeight}px`);
   }
+  noticeThemes();
 });
+
+/** Где сейчас темы, которые выбирают: табло или список финала. */
+const themesShown = {
+  place: '',
+  /** Когда они последний раз появились или сдвинулись под указателем. */
+  movedAt: 0,
+};
+
+/** Сколько после сдвига не принимать щелчок по теме или цене: целились ещё в прежнее место, мс. */
+const AIM_TIME = 400;
+
+/**
+ * Замечает, что темы появились или сдвинулись (пауза, карточки игроков, размер окна), и говорит,
+ * если видны не все. Прокрутка сдвигом не считается: листает сам игрок.
+ */
+function noticeThemes() {
+  const themes = find('.board, .final-themes', HTMLElement);
+  const stage = find('#r-stage', HTMLElement);
+  const { offsetTop = 0, offsetWidth = 0, offsetHeight = 0 } = themes ?? {};
+  const place = themes ? [offsetTop, offsetWidth, offsetHeight, stage?.clientHeight].join(' ') : '';
+  if (place !== themesShown.place) Object.assign(themesShown, { place, movedAt: Date.now() });
+  const more = find('#r-more', HTMLElement);
+  if (!stage || !more) return;
+  const text = themes ? hiddenThemes(stage) : '';
+  if (!text && !more.hidden) themesShown.movedAt = Date.now(); // под исчезнувшей плашкой оказалась клетка
+  more.hidden = !text;
+  if (more.textContent !== text) more.textContent = text;
+}
+
+/**
+ * Что осталось за краем окна табло; пустая строка — видно всё.
+ * @param {HTMLElement} stage
+ */
+function hiddenThemes(stage) {
+  const frame = stage.getBoundingClientRect();
+  const panel = get('#r-panel', HTMLElement).getBoundingClientRect();
+  // Панель под табло или, на телефоне набок, сбоку от него.
+  const edge = Math.min(frame.bottom, panel.left < frame.right ? panel.top : innerHeight);
+  const end = stage.lastElementChild?.getBoundingClientRect().bottom ?? 0;
+  if (end > edge + 2) return 'Ниже ещё темы ↓';
+  return stage.scrollWidth - stage.scrollLeft - stage.clientWidth > 2 ? 'Правее ещё цены →' : '';
+}
+// Листается либо само табло, либо вся страница.
+// eslint-disable-next-line unicorn/prefer-observer-apis -- край задаёт панель, её высота меняется, и IntersectionObserver пришлось бы каждый раз создавать заново
+document.addEventListener('scroll', noticeThemes, { capture: true, passive: true });
+
+/** Листает на экран вперёд то, что листается: табло или страницу. */
+function showMoreThemes() {
+  const stage = get('#r-stage', HTMLElement);
+  const isBelow = stage.scrollHeight - stage.scrollTop - stage.clientHeight > 2;
+  const isRight = stage.scrollWidth - stage.scrollLeft - stage.clientWidth > 2;
+  if (isBelow) stage.scrollBy({ top: stage.clientHeight * 0.7 });
+  else if (isRight && stage.getBoundingClientRect().bottom <= innerHeight) stage.scrollBy({ left: stage.clientWidth });
+  else scrollBy({ top: innerHeight * 0.5 });
+}
+
+/**
+ * Щелчок по теме или цене, которая только что оказалась под указателем. С клавиатуры (detail 0) не промахнуться.
+ * @param {MouseEvent} event
+ * @param {Action['type']} type
+ */
+function isMissedThemes({ detail }, type) {
+  if (detail === 0 || (type !== 'pick' && type !== 'removeTheme')) return false;
+  noticeThemes();
+  return Date.now() - themesShown.movedAt < AIM_TIME;
+}
 
 /** @param {number | number[]} pattern */
 function vibrate(pattern) {
@@ -1499,6 +1568,7 @@ function renderRoom(view) {
   patch(get('#r-side', HTMLElement), sideHtml(view));
   renderFeed(view);
   stage.classList.toggle('armed', view.phase === 'question' && !!view.question?.buttonsOpen && !view.paused);
+  noticeThemes();
 }
 
 /** @param {View} view */
@@ -1951,16 +2021,40 @@ function cellHtml(theme, themeIndex, questionIndex, canPick) {
 /** @param {View} view */
 const isChooser = (view) => view.me.seat >= 0 && view.me.seat === view.chooser;
 
-/** @param {View} view */
+/** @param {ThemeView} theme */
+const isPlayable = (theme) => theme.questions.some((question) => !question.played);
+
+/**
+ * Табло. Темы без вопросов уходят из него вниз, в одну строку с названиями. Меняется это только между вопросами:
+ * пока игрок выбирает, клетки не сыграет никто.
+ * @param {View} view
+ */
 function boardHtml(view) {
-  const { themes } = need(view.round);
-  const columns = Math.max(1, ...themes.map((t) => t.questions.length));
   const canPick = isShowman(view) || isChooser(view);
-  const rows = themes.map((theme, themeIndex) => {
-    const cells = Array.from({ length: columns }, (_, index) => cellHtml(theme, themeIndex, index, canPick));
-    return `<div class="theme">${esc(theme.name)}</div>${cells.join('')}`;
+  const all = need(view.round).themes.map((theme, index) => ({ theme, index }));
+  const left = all.filter(({ theme }) => isPlayable(theme));
+  const done = all.filter(({ theme }) => !isPlayable(theme)).map(({ theme }) => `<s>${esc(theme.name)}</s>`);
+  const columns = Math.max(1, ...left.map(({ theme }) => theme.questions.length));
+  const prices = left.flatMap(({ theme }) => theme.questions.map((q) => (q.played ? 0 : fmt(q.price).length)));
+  const rows = left.map(({ theme, index }, row) => {
+    const cells = Array.from({ length: columns }, (_, question) => cellHtml(theme, index, question, canPick));
+    return `${themeNameHtml(theme.name, row * 2 >= left.length)}${cells.join('')}`;
   });
-  return `<div class="board" style="--cols:${columns}" role="grid" aria-label="Табло раунда">${rows.join('')}</div>`;
+  const sizes = { cols: columns, rows: left.length, chars: Math.max(3, ...prices), lines: left.length > 5 ? 2 : 3 };
+  const style = Object.entries(sizes).map(([name, value]) => `--${name}:${value}`);
+  return `<div class="board" style="${style.join(';')}" role="grid" aria-label="Табло раунда">${rows.join('')}</div>
+    ${done.length > 0 ? `<p class="board-done">Сыграны: ${done.join(' ')}</p>` : ''}`;
+}
+
+/**
+ * Название темы на табло. В колонку помещаются две-три строки; длинное раскрывается целиком
+ * под мышью, касанием или с клавиатуры.
+ * @param {string} name
+ * @param {boolean} isLow тема в нижней половине: раскрывается вверх
+ */
+function themeNameHtml(name, isLow) {
+  if (name.length <= 18) return `<div class="theme"><span class="theme-text">${esc(name)}</span></div>`;
+  return `<div class="theme long${isLow ? ' low' : ''}" tabindex="0"><span class="theme-text">${esc(name)}</span></div>`;
 }
 
 /**
@@ -2598,7 +2692,7 @@ document.addEventListener('click', (event) => {
   event.preventDefault();
   const action = actionFrom(button.dataset);
   if (action.type === 'buzz') buzz();
-  else if (!isPauseBounce(action.type)) send(action);
+  else if (!isPauseBounce(action.type) && !isMissedThemes(event, action.type)) send(action);
 });
 
 /** @param {DOMStringMap} data */
@@ -2718,6 +2812,7 @@ const UI_ACTIONS = {
   editScore,
   freeSeat: releaseSeat,
   retryFiles,
+  more: showMoreThemes,
 };
 
 /** @param {HTMLFormElement} form */

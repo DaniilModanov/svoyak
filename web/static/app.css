@@ -637,26 +637,78 @@ h3 {
   color: var(--muted);
 }
 
-/* табло */
+/* Табло помещается целиком: строки, отступы и цены сжимаются вместе с окном, но не мельче, чем можно
+   прочитать и нажать. Меньше некуда — окно табло листается, и об этом говорит .more.
+   Число строк, столбцов и знаков в самой длинной цене передаёт boardHtml. */
 .board {
+  --gap: var(--s2);
+  --row: clamp(28px, 3.8vh, 34px); /* ниже строка не бывает: в ней две строки названия, и мышью попасть легко */
+
   display: grid;
-  gap: var(--s2);
-  grid-template-columns: minmax(140px, 1.6fr) repeat(var(--cols), minmax(56px, 1fr));
-  grid-auto-rows: minmax(56px, 1fr);
-  flex: 1;
+  gap: var(--gap);
+  grid-template-columns: minmax(150px, 2fr) repeat(var(--cols), minmax(56px, 1fr));
+  grid-auto-rows: minmax(var(--row), 96px);
+  flex: 1 0 calc(var(--rows) * (var(--row) + var(--gap)) - var(--gap));
+  min-height: 0;
+}
+
+/* Пальцу нужно не меньше 44 px. */
+@media (pointer: coarse) {
+  .board {
+    --row: 44px;
+  }
 }
 
 .board .theme {
+  position: sticky; /* листают вправо — название остаётся на месте */
+  left: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  padding: var(--s2) var(--s3);
+  min-height: 0;
   background: #0c1a4a;
   border-radius: var(--r-sm);
   font-weight: 700;
   text-transform: uppercase;
-  font-size: 15px;
-  line-height: 1.25;
+  font-size: clamp(13px, 1.7vh, 15px);
+  line-height: 1.15;
   overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+.board .theme-text {
+  flex: 1;
+  min-width: 0;
+  padding-inline: var(--s2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--lines);
+  overflow: hidden;
+}
+
+.board .theme.long {
+  font-size: clamp(12px, 1.6vh, 14px);
+  text-transform: none;
+}
+
+.board .theme:is(:hover, :focus) {
+  z-index: 2;
+}
+
+/* Не поместившееся название раскрывается поверх соседних названий: строки и цены стоят на месте. */
+.board .theme.long:is(:hover, :focus) .theme-text {
+  position: absolute;
+  inset: 0 0 auto;
+  min-height: 100%;
+  padding-block: 2px;
+  -webkit-line-clamp: none;
+  border-radius: inherit;
+  background: var(--surface-2);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 60%);
+}
+
+.board .theme.long.low:is(:hover, :focus) .theme-text {
+  inset: auto 0 0;
 }
 
 .board .cell {
@@ -668,7 +720,14 @@ h3 {
   background: var(--cell);
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: clamp(20px, 2.4vw, 34px);
+  line-height: 1;
+
+  /* По ширине клетки и числу знаков в цене; по высоте окна, потому что от неё зависит высота строки. */
+  font-size: clamp(
+    14px,
+    min(3.4vh, (min(100cqi / (var(--cols) + 2), (100cqi - 150px) / var(--cols)) - var(--gap)) / (var(--chars) * 0.62)),
+    34px
+  );
   color: var(--gold);
   cursor: default;
   white-space: nowrap;
@@ -693,6 +752,51 @@ h3 {
 
 .board .cell.blank {
   background: transparent;
+}
+
+/* Сыгранные темы строк не занимают: остаются только их названия под табло. */
+.board-done {
+  flex: none;
+  margin: var(--s2) 0 0;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.board-done s {
+  margin-right: var(--s2);
+}
+
+/* Табло не поместилось: плашка лежит поверх его нижнего края и места в сетке не занимает,
+   поэтому, появляясь и исчезая, ничего не сдвигает. */
+.more {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  align-self: center;
+  flex: none;
+  height: 36px;
+  margin: -44px 0 var(--s2);
+  padding: 0 var(--s4);
+  border: 2px solid var(--board);
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--gold-ink);
+  font-weight: 700;
+  box-shadow: 0 0 16px 8px var(--board);
+  cursor: pointer;
+}
+
+.more[hidden] {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .more {
+    height: 44px;
+    margin-top: -52px;
+  }
 }
 
 .themes-list {
@@ -953,15 +1057,32 @@ h3 {
   justify-content: center;
 }
 
+/* Много тем — в два столбца, чтобы видны были все. */
+.stage .center:has(.final-themes) {
+  width: 100%;
+}
+
 .final-themes {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 560px);
+  justify-content: center;
   gap: var(--s2);
-  width: min(560px, 100%);
+  width: 100%;
+}
+
+@container (width >= 600px) {
+  .final-themes:has(> :nth-child(5)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .final-theme {
-  padding: var(--s3) var(--s4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  padding: var(--s1) var(--s4);
   border-radius: var(--r-sm);
   background: var(--cell);
   border: 0;
@@ -1542,6 +1663,71 @@ button.final-theme:hover {
     padding: var(--s3) var(--s4);
   }
 
+  .board {
+    --gap: var(--s1);
+  }
+
+  .board-done {
+    margin-top: var(--s1);
+  }
+
+  /* Пока на экране темы, высота нужна им: остальное — в одну строку. */
+  .stage:has(.board, .final-themes) {
+    padding-block: var(--s2);
+  }
+
+  .stage-wrap:has(.board, .final-themes) .pause-sign {
+    padding-block: var(--s1);
+  }
+
+  .stage-wrap:has(.board, .final-themes) .pause-sign b {
+    font-size: 20px;
+  }
+
+  .stage-wrap:has(.board, .final-themes) ~ .players .status:empty {
+    display: none;
+  }
+
+  .stage-wrap:has(.board, .final-themes) ~ .players .offline-mark {
+    line-height: 1.2;
+  }
+
+  .stage-wrap:has(.board) ~ .actions .row {
+    flex-wrap: nowrap;
+  }
+
+  .stage-wrap:has(.board) ~ .actions .hint {
+    display: none;
+  }
+
+  .stage-wrap:has(.board) ~ .actions .btn {
+    flex: none;
+  }
+
+  .center:has(.final-themes) {
+    gap: var(--s1);
+  }
+
+  .center:has(.final-themes) > .stage-title {
+    font-size: 28px;
+    line-height: 1.2;
+  }
+
+  .center:has(.final-themes) > .stage-sub {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .final-themes {
+    gap: 6px;
+  }
+
+  .final-theme {
+    min-height: 36px;
+    font-size: 14px;
+    line-height: 1.2;
+  }
+
   .q-head {
     margin-bottom: var(--s1);
   }
@@ -1651,13 +1837,12 @@ button.final-theme:hover {
   }
 
   .board {
-    grid-template-columns: minmax(96px, 1.2fr) repeat(var(--cols), minmax(44px, 1fr));
-    gap: var(--s1);
+    --gap: var(--s1);
   }
 
-  .board .theme {
-    font-size: 12px;
-    padding: var(--s1) var(--s2);
+  /* Здесь листается страница, и снизу её закрывает прилипшая панель. */
+  .more {
+    bottom: calc(var(--panel, 200px) + var(--s2));
   }
 
   .stage {
@@ -1774,32 +1959,10 @@ button.final-theme:hover {
     margin-bottom: var(--s2);
   }
 
-  /* Табло: тема строкой, под ней цены; лишние переносятся. */
-  .board {
-    grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
-    grid-auto-rows: auto;
-    align-content: start;
-  }
-
-  .board .theme {
-    grid-column: 1 / -1;
-    padding: 6px var(--s2);
-    font-size: 13px;
-  }
-
-  .board .cell {
-    min-height: 32px;
-    font-size: 20px;
-  }
-
   .board button.cell,
   button.final-theme {
     min-height: 44px;
     touch-action: manipulation;
-  }
-
-  .board .cell.blank {
-    display: none;
   }
 
   /* В лобби сначала места, потом описание пакета. */
@@ -2007,8 +2170,48 @@ button.final-theme:hover {
     border-left: 1px solid var(--line);
   }
 
+  .more {
+    bottom: var(--s2);
+  }
+
   .notes {
     max-height: none;
+  }
+}
+
+/* Табло уже восьми цен с названием сбоку (телефон, узкое окно): тема строкой, под ней цены, лишние переносятся. */
+@container (width < 630px) {
+  .board {
+    flex: none;
+    grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+    grid-auto-rows: auto;
+  }
+
+  .board .theme {
+    grid-column: 1 / -1;
+  }
+
+  /* Строка во всю ширину вмещает название целиком, раскрывать нечего. */
+  .board .theme-text,
+  .board .theme.long:is(:hover, :focus) .theme-text {
+    position: static;
+    display: block;
+    padding-block: 6px;
+    background: none;
+    box-shadow: none;
+  }
+
+  .board .theme.long {
+    font-size: 13px;
+  }
+
+  .board .cell {
+    min-height: 32px;
+    font-size: clamp(14px, 86px / var(--chars), 20px);
+  }
+
+  .board .cell.blank {
+    display: none;
   }
 }
 

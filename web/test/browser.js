@@ -33,6 +33,7 @@ const picture = (width, height) =>
 /** Раздаёт настоящий клиент, а вместо игры — состояния, которые велел показать тест. */
 export async function startSite() {
   const streams = new Set();
+  const actions = [];
   let view;
   const server = createServer(async (request, response) => {
     const { pathname } = new URL(request.url, 'http://localhost');
@@ -49,6 +50,13 @@ export async function startSite() {
       }
       case '/api/rooms/r1': {
         send('application/json', JSON.stringify({ room: { id: 'r1' }, clientId: 'c' }));
+        break;
+      }
+      case '/api/rooms/r1/action': {
+        let body = '';
+        for await (const chunk of request) body += chunk;
+        actions.push(JSON.parse(body));
+        send('application/json', '{}');
         break;
       }
       case '/api/rooms/r1/events': {
@@ -70,6 +78,8 @@ export async function startSite() {
   });
   return {
     url: `http://127.0.0.1:${server.address().port}/`,
+    /** Действия, которые прислала страница. */
+    actions,
     show(next) {
       view = next;
       for (const stream of streams) stream.write(`data: ${JSON.stringify(view)}\n\n`);

@@ -4,7 +4,17 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromePath, openPage, startSite } from './browser.js';
-import { CONTENT, crowd, finalJudge, LOADING_SCREENS, SCREENS, voting } from './layout-views.js';
+import {
+  board,
+  CONTENT,
+  crowd,
+  finalJudge,
+  finalThemes,
+  LOADING_SCREENS,
+  SCREENS,
+  themesOf,
+  voting,
+} from './layout-views.js';
 
 const SIZES = {
   'окно 1020×650': { width: 1020, height: 650 },
@@ -393,4 +403,397 @@ test('перерисовка не сбивает прокрутку, а след
   assert.equal(await scrollTop(), 90);
   await show(SCREENS['long answer']('host', CONTENT.text));
   assert.equal(await scrollTop(), 0);
+});
+
+/* ---------- табло раунда ---------- */
+
+/** Окна, в которых табло видно целиком; два последних — 1280×720 и 1440×900 при масштабе 125 %. */
+const BOARD_SIZES = {
+  '1020×650': { width: 1020, height: 650 },
+  '1280×720': { width: 1280, height: 720 },
+  '1440×900': { width: 1440, height: 900 },
+  '1280×720 при 125 %': { width: 1024, height: 576 },
+  '1440×900 при 125 %': { width: 1152, height: 720 },
+};
+const PHONES = Object.entries(SIZES).filter(([, { isPhone }]) => isPhone);
+
+const TALK = Array.from({ length: 40 }, (_, index) => ({
+  id: index + 1,
+  kind: 'chat',
+  author: 'Аня',
+  text: `Сообщение ${index}`,
+}));
+/** Что может появиться рядом с табло. */
+const NEIGHBOURS = {
+  'обычная игра': {},
+  пауза: { paused: true },
+  'шесть игроков': { seats: crowd(6) },
+  чат: { feed: TALK },
+  'всё сразу': { paused: true, seats: crowd(6), feed: TALK },
+};
+
+/** Самые мелкие размеры, которые мы себе разрешаем, px. */
+const LIMITS = { name: 12, price: 14, mouse: 28, finger: 44 };
+
+/**
+ * Что не так с табло; пустой список — всё хорошо. Смотрит на текст и на то, что его обрезает, а не на разметку.
+ * Выполняется на странице.
+ * @param expected names — темы, которые должны быть видны; prices — сколько цен; target — наименьшая высота клетки;
+ *   isScrolled — табло не помещается, и видно должно быть не всё
+ */
+function findBoardProblems({ names, prices, target, limits, isScrolled = false }) {
+  const problems = [];
+  const check = (isFine, problem) => {
+    if (!isFine) problems.push(problem);
+  };
+  const stage = document.querySelector('#r-stage');
+  const panel = document.querySelector('#r-panel').getBoundingClientRect();
+  const texts = [];
+  const walker = document.createTreeWalker(stage, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) if (walker.currentNode.data.trim()) texts.push(walker.currentNode);
+  const boxOf = (node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect();
+  };
+  const isOnScreen = ({ left, right, top, bottom }) => {
+    const frame = stage.getBoundingClientRect();
+    const edge = panel.left < frame.right ? panel.top : innerHeight;
+    const isInFrame = left >= frame.left && right <= frame.right && top >= frame.top && bottom <= frame.bottom;
+    return isInFrame && top >= 0 && bottom <= edge;
+  };
+  // eslint-disable-next-line unicorn/consistent-function-scoping -- функцию передают в браузер целиком
+  const sizeOf = (node) => Number(getComputedStyle(node.parentElement).fontSize.slice(0, -2));
+
+  for (const name of names) {
+    const node = texts.find(({ data }) => data.trim() === name);
+    if (!node) {
+      check(false, `нет темы «${name}»`);
+      continue;
+    }
+    check(isScrolled || isOnScreen(node.parentElement.getBoundingClientRect()), `тему «${name}» не видно`);
+    check(sizeOf(node) >= limits.name, `название «${name}» мелкое: ${sizeOf(node)}`);
+  }
+  const cells = texts.filter(({ data }) => /^[\d\s]+$/u.test(data));
+  check(cells.length === prices, `цен ${cells.length}, а не ${prices}`);
+  const boxes = cells.map((node) => node.parentElement.getBoundingClientRect());
+  for (const [index, node] of cells.entries()) {
+    const text = boxOf(node);
+    const cell = boxes[index];
+    const isInside =
+      text.left >= cell.left && text.right <= cell.right && text.top >= cell.top && text.bottom <= cell.bottom;
+    check(isInside, `цена ${node.data} шире клетки: ${text.width} из ${cell.width}`);
+    check(isScrolled || isOnScreen(cell), `цену ${node.data} не видно`);
+    check(sizeOf(node) >= limits.price, `цена ${node.data} мелкая: ${sizeOf(node)}`);
+    check(cell.height >= target - 0.5, `клетка ${node.data} низкая: ${cell.height}`);
+    const isOverlapped = boxes.some(
+      (other, at) =>
+        at > index &&
+        other.left < cell.right - 1 &&
+        other.right > cell.left + 1 &&
+        other.top < cell.bottom - 1 &&
+        other.bottom > cell.top + 1,
+    );
+    check(!isOverlapped, `клетка ${node.data} перекрыта`);
+  }
+  return problems;
+}
+
+/** Видна ли подсказка, что табло листается. Выполняется на странице. */
+const isHintShown = () =>
+  [...document.querySelectorAll('button')].some((button) => button.offsetHeight > 0 && /ещё/u.test(button.textContent));
+
+/** Проверяет табло, на котором видны темы themes. */
+async function checkBoard(themes, { isPhone = false, isScrolled = false, ...rest } = {}) {
+  const problems = await open.page.run(findBoardProblems, {
+    names: themes.map(({ name }) => name),
+    prices: themes.flatMap(({ questions }) => questions.filter(({ played }) => !played)).length,
+    target: isPhone ? LIMITS.finger : LIMITS.mouse,
+    limits: LIMITS,
+    isScrolled,
+    ...rest,
+  });
+  if ((await open.page.run(isHintShown)) !== isScrolled) {
+    problems.push(isScrolled ? 'не сказано, что табло листается' : 'лишняя подсказка о прокрутке');
+  }
+  return problems;
+}
+
+for (const [size, metrics] of Object.entries(BOARD_SIZES)) {
+  test(`7 тем и 8 цен видны без прокрутки: ${size}`, options, async () => {
+    await open.page.resize(metrics);
+    const themes = themesOf(7);
+    const failed = [];
+    for (const role of ROLES) {
+      for (const [name, changes] of Object.entries(NEIGHBOURS)) {
+        const shown = board(role, themes, changes);
+        // Голосуют за смену ведущего, которого нет, поэтому у него самого такого экрана не бывает.
+        const views = role === 'host' ? [shown] : [shown, voting(shown)];
+        for (const view of views) {
+          await show(view);
+          const problems = await checkBoard(themes);
+          if (problems.length > 0)
+            failed.push(`${role}, ${name}, голосование ${view !== shown}: ${problems.join('; ')}`);
+        }
+      }
+    }
+    assert.deepEqual(failed, []);
+  });
+}
+
+test('раунды любого размера: одна тема, двенадцать, разное число вопросов, вопрос без цены', options, async () => {
+  const unpriced = themesOf(7, { questions: [5] });
+  // Вопрос без цены сервер отдаёт сыгранным: цены на табло у него нет.
+  unpriced[2].questions[1] = { price: -1, played: true };
+  const rounds = {
+    'одна тема': themesOf(1),
+    'двенадцать тем': themesOf(12),
+    'разное число вопросов': themesOf(7, { questions: [8, 3, 5, 1] }),
+    'вопрос без цены': unpriced,
+  };
+  const failed = [];
+  for (const [size, metrics] of Object.entries(BOARD_SIZES)) {
+    await open.page.resize(metrics);
+    for (const [name, themes] of Object.entries(rounds)) {
+      if (themes.length > 7 && metrics.height < 650) continue; // здесь 12 тем уже листаются
+      await show(board('player', themes));
+      const problems = await checkBoard(themes);
+      if (problems.length > 0) failed.push(`${size}, ${name}: ${problems.join('; ')}`);
+    }
+  }
+  assert.deepEqual(failed, []);
+});
+
+test('окно меняют во время игры: табло каждый раз помещается', options, async () => {
+  const themes = themesOf(7);
+  await show(board('player', themes));
+  const failed = [];
+  const widths = [1440, 1020, 961, 960, 816, 1280];
+  for (const width of widths) {
+    await open.page.resize({ width, height: width === 816 ? 520 : 700 });
+    await show(board('player', themes));
+    const problems = await checkBoard(themes);
+    if (problems.length > 0) failed.push(`${width}: ${problems.join('; ')}`);
+  }
+  assert.deepEqual(failed, []);
+});
+
+test('на телефоне цены под названием темы, клетки под палец, а о прокрутке сказано', options, async () => {
+  const failed = [];
+  for (const [size, metrics] of PHONES) {
+    await open.page.resize(metrics);
+    for (const [count, isScrolled] of [
+      [1, false],
+      [7, true],
+      [12, true],
+    ]) {
+      const themes = themesOf(count);
+      await show(board('player', themes));
+      const problems = await checkBoard(themes, { isPhone: true, isScrolled });
+      const isWide = await open.page.run(() => document.documentElement.scrollWidth > innerWidth);
+      if (isWide) problems.push('страница шире экрана');
+      if (problems.length > 0) failed.push(`${size}, тем ${count}: ${problems.join('; ')}`);
+    }
+  }
+  assert.deepEqual(failed, []);
+});
+
+/** Настоящий щелчок мышью. */
+async function clickAt({ x, y }) {
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+    await open.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  }
+}
+
+/** Середина кнопки с такой подписью; undefined — её нет. */
+const buttonAt = (label) =>
+  open.page.run((text) => {
+    const button = [...document.querySelectorAll('button')].find(
+      (item) => item.offsetHeight > 0 && (item.ariaLabel ?? item.textContent).includes(text),
+    );
+    if (!button) return;
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  }, label);
+
+/** Переводит часы страницы на ms вперёд от остановленного времени: проверка не зависит от скорости машины. */
+const setClock = (ms) =>
+  open.page.run((shift) => {
+    globalThis.realNow ??= Date.now;
+    globalThis.stoppedAt ??= globalThis.realNow.call(Date);
+    Date.now = () => globalThis.stoppedAt + shift;
+  }, ms);
+const startClock = () =>
+  open.page.run(() => {
+    Date.now = globalThis.realNow;
+    delete globalThis.stoppedAt;
+  });
+
+/** Действия, которые страница отправила за время task. */
+async function actionsOf(task) {
+  const sent = open.site.actions.length;
+  await task();
+  // Запрос уходит сразу по щелчку; следующий за ним ответ значит, что и он уже дошёл.
+  await open.page.run(() => fetch('/api/rooms/r1'));
+  return open.site.actions.slice(sent);
+}
+
+test('сыгранные темы сворачиваются в строку под табло, остальные поднимаются', options, async () => {
+  await open.page.resize(BOARD_SIZES['1020×650']);
+  const themes = themesOf(7, { finished: [0, 2, 5] });
+  const left = themes.filter((theme) => theme.questions.some(({ played }) => !played));
+  await setClock(0);
+  try {
+    await show(board('player', themes));
+    assert.deepEqual(await checkBoard(left), []);
+    const done = await open.page.run(() => document.querySelector('.board-done').textContent);
+    for (const index of [0, 2, 5]) assert.ok(done.includes(themes[index].name), `нет темы «${themes[index].name}»`);
+    // Строка первая, а тема в раунде вторая: выбрать надо именно её.
+    await setClock(1000);
+    const target = await buttonAt(`${themes[1].name} за 24800`);
+    assert.deepEqual(await actionsOf(() => clickAt(target)), [{ type: 'pick', theme: 1, question: 1 }]);
+  } finally {
+    await startClock();
+  }
+});
+
+test('щелчок сразу после того, как табло сдвинулось, ничего не выбирает', options, async () => {
+  const themes = themesOf(7);
+  const label = `${themes[3].name} за 37200`;
+  const moves = {
+    'табло появилось': async () => {
+      await show(SCREENS.answer('player', []));
+      await setClock(0);
+      await show(board('player', themes));
+    },
+    'пауза кончилась': async () => {
+      await show(board('player', themes, { paused: true }));
+      await setClock(0);
+      await show(board('player', themes));
+    },
+    'карточки игроков стали выше': async () => {
+      await show(board('player', themes));
+      await setClock(0);
+      await show(board('player', themes, { seats: crowd(6) }));
+    },
+    'окно изменили': async () => {
+      await show(board('player', themes));
+      await setClock(0);
+      await open.page.resize(BOARD_SIZES['1280×720']);
+      await open.page.run(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    },
+  };
+  for (const [name, move] of Object.entries(moves)) {
+    await open.page.resize(BOARD_SIZES['1020×650']);
+    await setClock(-5000);
+    try {
+      await move();
+      const target = await buttonAt(label);
+      assert.deepEqual(await actionsOf(() => clickAt(target)), [], name);
+      await setClock(1000);
+      assert.deepEqual(await actionsOf(() => clickAt(target)), [{ type: 'pick', theme: 3, question: 2 }], name);
+    } finally {
+      await startClock();
+    }
+  }
+});
+
+test('обновление, от которого табло не сдвинулось, выбирать не мешает', options, async () => {
+  await open.page.resize(BOARD_SIZES['1020×650']);
+  const themes = themesOf(7);
+  await setClock(0);
+  try {
+    await show(board('player', themes));
+    await setClock(1000);
+    await show(board('player', themes, { feed: TALK }));
+    const target = await buttonAt(`${themes[0].name} за 12400`);
+    assert.deepEqual(await actionsOf(() => clickAt(target)), [{ type: 'pick', theme: 0, question: 0 }]);
+  } finally {
+    await startClock();
+  }
+});
+
+test('длинное название темы раскрывается целиком, а цены стоят на месте', options, async () => {
+  await open.page.resize(BOARD_SIZES['1020×650']);
+  const themes = themesOf(7);
+  await show(board('viewer', themes));
+  const look = (name) =>
+    open.page.run((wanted) => {
+      const label = [...document.querySelectorAll('#r-stage span')].find((item) => item.textContent === wanted);
+      const { left, top, bottom, width, height } = label.getBoundingClientRect();
+      const frame = document.querySelector('#r-stage').getBoundingClientRect();
+      return {
+        x: left + width / 2,
+        y: top + height / 2,
+        isWhole: label.scrollHeight <= label.clientHeight + 1 && top >= frame.top && bottom <= frame.bottom,
+        prices: [...document.querySelectorAll('.cell')].map((cell) => cell.getBoundingClientRect().top).join(' '),
+      };
+    }, name);
+  for (const { name } of [themes[2], themes[3]]) {
+    await open.page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+    const closed = await look(name);
+    assert.equal(closed.isWhole, false, `«${name}» и так помещается`);
+    await open.page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: closed.x, y: closed.y });
+    const opened = await look(name);
+    assert.equal(opened.isWhole, true, name);
+    assert.equal(opened.prices, closed.prices);
+  }
+});
+
+test('табло, которое не помещается, зовёт листать и по нажатию долистывает до конца', options, async () => {
+  const rounds = {
+    вниз: [BOARD_SIZES['1020×650'], themesOf(20)],
+    вправо: [BOARD_SIZES['1020×650'], themesOf(5, { questions: [14, 6] })],
+    'по телефону': [SIZES['телефон 375×667'], themesOf(7)],
+    'по телефону набок': [SIZES['телефон набок 844×390'], themesOf(7)],
+  };
+  for (const [name, [metrics, themes]] of Object.entries(rounds)) {
+    await open.page.resize(metrics);
+    await open.page.run(() => scrollTo(0, 0));
+    await show(board('viewer', themes));
+    let presses = 0;
+    for (let more = await buttonAt('ещё'); more; more = await buttonAt('ещё')) {
+      presses += 1;
+      assert.ok(presses < 12, `${name}: до конца не долистать`);
+      await clickAt(more);
+      await open.page.run(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
+    assert.ok(presses > 0, `${name}: не сказано, что табло листается`);
+    const isEndVisible = await open.page.run(() => {
+      const cells = [...document.querySelectorAll('.cell')].filter((cell) => cell.textContent);
+      const ends = cells.map((cell) => cell.getBoundingClientRect());
+      const stage = document.querySelector('#r-stage').getBoundingClientRect();
+      const panel = document.querySelector('#r-panel').getBoundingClientRect();
+      const edge = panel.left < stage.right ? panel.top : innerHeight;
+      return (
+        Math.max(...ends.map(({ right }) => right)) <= stage.right &&
+        Math.max(...ends.map(({ bottom }) => bottom)) <= Math.min(stage.bottom, edge)
+      );
+    });
+    assert.ok(isEndVisible, `${name}: последней цены не видно`);
+  }
+  await open.page.run(() => scrollTo(0, 0));
+});
+
+test('темы финала видны все: и когда убирают, и на паузе', options, async () => {
+  const failed = [];
+  for (const [size, metrics] of Object.entries(BOARD_SIZES)) {
+    await open.page.resize(metrics);
+    for (const [count, changes] of [
+      [3, {}],
+      [7, {}],
+      [7, NEIGHBOURS['всё сразу']],
+      [12, {}],
+    ]) {
+      const isLow = metrics.height < 650;
+      if (isLow && (count > 7 || changes.paused)) continue; // здесь список уже листается
+      for (const role of ['host', 'player']) {
+        const view = finalThemes(role, count, changes);
+        await show(view);
+        const problems = await checkBoard(view.round.themes, { prices: 0 });
+        if (problems.length > 0) failed.push(`${size}, ${role}, тем ${count}: ${problems.join('; ')}`);
+      }
+    }
+  }
+  assert.deepEqual(failed, []);
 });
