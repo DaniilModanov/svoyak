@@ -14,7 +14,7 @@ GOVULNCHECK := $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION
 # Минимальное покрытие тестами, %: уровень на момент SAN-10, поэтому снижение роняет
 # `make test`. У game запас в полпроцента: в её тестах есть случайные игры.
 # Покрытие выросло — подними порог; ниже 80 для game и siq нельзя.
-COVERAGE_MIN := total=89.50 svoyak/game=94.40 svoyak/siq=90.00
+COVERAGE_MIN := total=89.50 svoyak/internal/usecase/game=94.40 svoyak/internal/siq=90.00
 
 # Системы, под которые проект обязан собираться.
 BUILD_OS := linux darwin windows
@@ -80,7 +80,7 @@ web-test:
 
 ## contract: обновить типы протокола для клиента (web/types) по структурам Go
 contract:
-	UPDATE_CONTRACT=1 $(GO) test ./server -run '^TestWebContract$$' -count=1
+	UPDATE_CONTRACT=1 $(GO) test ./internal/httpapi -run '^TestWebContract$$' -count=1
 
 ## vuln: известные уязвимости в вызываемом коде (база обновляется, нужен интернет)
 vuln:
@@ -89,9 +89,9 @@ vuln:
 ## fuzz: короткий прогон fuzz-тестов (FUZZTIME=1m make fuzz — подольше)
 FUZZTIME ?= 10s
 fuzz:
-	$(GO) test ./siq  -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
-	$(GO) test ./siq  -run '^$$' -fuzz '^FuzzRead$$'  -fuzztime $(FUZZTIME)
-	$(GO) test ./game -run '^$$' -fuzz '^FuzzRoom$$'  -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/siq -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/siq -run '^$$' -fuzz '^FuzzRead$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/usecase/game -run '^$$' -fuzz '^FuzzRoom$$' -fuzztime $(FUZZTIME)
 
 ## pr-size: не слишком ли большой PR: коммиты ветки против origin/main (сначала git fetch origin); предел в scripts/pr-size.sh
 # В check не входит: нужен свежий origin/main, а его без сети не получить.

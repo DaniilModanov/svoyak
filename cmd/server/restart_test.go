@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"svoyak/game"
+	"svoyak/internal/usecase/game"
 )
 
 // maxLoss is how much of the game a crash may cost, as the README promises.

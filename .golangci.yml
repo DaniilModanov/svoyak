@@ -79,7 +79,7 @@ linters:
         - name: line-length-limit
           disabled: true # дублирует lll
         - name: max-public-structs
-          disabled: true # game/types.go и siq/model.go описывают протокол и формат пакета, это десятки структур
+          disabled: true # internal/usecase/game/types.go и internal/siq/model.go описывают протокол и формат пакета, это десятки структур
         - name: unhandled-error
           disabled: true # дублирует errcheck
     staticcheck:
