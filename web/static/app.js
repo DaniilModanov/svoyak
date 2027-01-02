@@ -196,6 +196,8 @@ const state = {
   hasBuzzed: false,
   /** Отправка ответа в этот ход; нет записи — ещё не отправляли. @type {Answer | undefined} */
   answer: undefined,
+  /** Выбранный вопрос, который ещё не открылся: другие щелчки по ценам не считаются. @type {{ timer: number } | undefined} */
+  pick: undefined,
   /** Номер ожидания, о готовности к которому сообщаем прямо сейчас. @type {number | undefined} */
   reporting: undefined,
   /** Звук включён переключателем. */
@@ -285,8 +287,41 @@ function toast(message, kind = 'error') {
   const element = document.createElement('div');
   element.className = `toast ${kind}`;
   element.textContent = message;
-  get('#toasts', HTMLElement).append(element);
+  const list = get('#toasts', HTMLElement);
+  // То же самое ещё раз (фальстарт за фальстартом) — не новая строка, но объявлено будет снова.
+  for (const shown of list.children) if (shown.textContent === message) shown.remove();
+  list.append(element);
+  placeToasts();
   setTimeout(() => element.remove(), message.includes('\n') ? 10_000 : 3500);
+}
+
+/** Что сообщения не закрывают. Рядом с лентой чата, на широком экране, — ещё и кнопки над ней. */
+const KEEP_CLEAR = '#r-top, #r-more, #r-panel, .chat-form';
+const KEEP_CLEAR_WIDE = `${KEEP_CLEAR}, .side-head button`;
+
+/**
+ * Ставит сообщения в самый высокий промежуток между тем, что закрывать нельзя. Промежуток меняют прокрутка,
+ * клавиатура и высота панели; не поместились все — видны последние.
+ */
+function placeToasts() {
+  const list = get('#toasts', HTMLElement);
+  if (list.children.length === 0) return;
+  const { left, right } = list.getBoundingClientRect();
+  const { offsetTop = 0, height = innerHeight } = visualViewport ?? {};
+  const end = offsetTop + height;
+  const taken = [...document.querySelectorAll(innerWidth > 960 ? KEEP_CLEAR_WIDE : KEEP_CLEAR)]
+    .map((element) => element.getBoundingClientRect())
+    .filter((box) => box.height > 0 && box.left < right && box.right > left)
+    .toSorted((a, b) => a.top - b.top);
+  const gap = { top: offsetTop, height: 0 };
+  let from = offsetTop;
+  for (const { top, bottom } of [...taken, { top: end, bottom: end }]) {
+    const free = Math.min(top, end) - from;
+    if (free > gap.height) Object.assign(gap, { top: from, height: free });
+    from = Math.max(from, bottom);
+  }
+  list.style.setProperty('--toasts-top', `${gap.top}px`);
+  list.style.setProperty('--toasts-height', `${gap.height}px`);
 }
 
 /**
@@ -844,6 +879,7 @@ function closeRoom() {
   state.view = undefined;
   state.hasBuzzed = false;
   state.answer = undefined;
+  state.pick = undefined;
   state.pauseChangedAt = 0;
   state.reporting = undefined;
   setFiles([], '');
@@ -917,6 +953,7 @@ function listen(id, token, clientId) {
     const isNewPhase = state.view?.phase !== view.phase;
     if ((state.view?.paused ?? false) !== view.paused) state.pauseChangedAt = Date.now();
     noticeAnswer(view);
+    if (view.phase !== 'choose' || view.timerId !== state.pick?.timer) state.pick = undefined;
     state.view = view;
     state.clockOffset = view.serverNow - Date.now();
     renderRoom(view);
@@ -1063,6 +1100,7 @@ function liftAboveKeyboard() {
   const isTyping = document.activeElement instanceof HTMLInputElement;
   const isKeyboard = isTyping && viewport.scale === 1 && covered >= MIN_KEYBOARD;
   style.setProperty('--keyboard', isKeyboard ? `${covered}px` : '0px');
+  placeToasts();
 }
 visualViewport?.addEventListener('resize', liftAboveKeyboard);
 visualViewport?.addEventListener('scroll', liftAboveKeyboard);
@@ -1118,6 +1156,7 @@ function noticeThemes() {
   more.hidden = !themes || !isThemesCut(stage, more);
   const text = more.hidden ? '' : WAYS[hiddenWay(stage, more)];
   if (more.textContent !== text) more.textContent = text;
+  placeToasts();
 }
 
 /** На узком экране листается вся страница, и полоса-подсказка к ней прилипает. @param {HTMLElement} more */
@@ -1190,6 +1229,31 @@ function isMissedThemes({ detail }, type) {
   if (detail === 0 || (type !== 'pick' && type !== 'removeTheme')) return false;
   noticeThemes();
   return Date.now() - themesShown.movedAt < AIM_TIME;
+}
+
+/**
+ * Выбирает вопрос. Повторные щелчки, пока он отправляется и открывается, не считаются, но и не дольше SAY_WAIT:
+ * зависший запрос не должен отнять ход.
+ * @param {Action} action
+ */
+async function pickQuestion(action) {
+  if (state.pick) return;
+  const pick = { timer: need(state.view).timerId };
+  state.pick = pick;
+  const free = () => {
+    if (state.pick === pick) state.pick = undefined;
+  };
+  const release = setTimeout(free, SAY_WAIT);
+  try {
+    await perform(action);
+    setTimeout(free, SAY_WAIT); // принят: осталось дождаться состояния с вопросом
+  } catch (error) {
+    // Вопрос уже открыт или его выбирают снова: неудача этой попытки ничего не значит.
+    if (!state.view?.question && (!state.pick || state.pick === pick)) toast(errorText(error));
+    free();
+  } finally {
+    clearTimeout(release);
+  }
 }
 
 /** @param {number | number[]} pattern */
@@ -1607,7 +1671,9 @@ function renderSound() {
   const now = state.isSoundWanted ? allowed : 'off';
   const [text = '', hint = ''] = SOUND[now];
   button.dataset['sound'] = now;
-  button.title = hint;
+  // Состояние и что сделает нажатие: подсказку под мышью программа чтения с экрана может и не прочесть.
+  button.ariaLabel = `Звук ${text}. ${hint}`;
+  button.title = button.ariaLabel;
   patch(button, `Звук${now === 'waiting' ? '&nbsp;' : ' '}${text}`);
 }
 
@@ -2855,7 +2921,10 @@ document.addEventListener('click', (event) => {
   event.preventDefault();
   const action = actionFrom(button.dataset);
   if (action.type === 'buzz') buzz();
-  else if (!isPauseBounce(action.type) && !isMissedThemes(event, action.type)) send(action);
+  else if (!isPauseBounce(action.type) && !isMissedThemes(event, action.type)) {
+    if (action.type === 'pick') pickQuestion(action);
+    else send(action);
+  }
 });
 
 /** @param {DOMStringMap} data */

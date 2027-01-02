@@ -12,6 +12,8 @@ class FakeElement extends EventTarget {
   innerHTML = '';
   textContent = '';
   value = '';
+  children = [];
+  style = { setProperty() {} };
 
   attributes = new Map();
 
@@ -20,6 +22,10 @@ class FakeElement extends EventTarget {
   setPointerCapture() {}
 
   select() {}
+
+  getBoundingClientRect() {
+    return { left: 0, right: 0, top: 0, bottom: 0, height: 0 };
+  }
 
   hasAttribute(name) {
     return this.attributes.has(name);
@@ -30,7 +36,7 @@ class FakeElement extends EventTarget {
   }
 
   append(child) {
-    this.children = [...(this.children ?? []), child];
+    this.children = [...this.children, child];
   }
 
   closest() {}
@@ -193,6 +199,8 @@ Object.assign(globalThis, {
   HTMLMediaElement: FakePlayer,
   HTMLFieldSetElement: FakeElement,
   scrollTo() {},
+  innerWidth: 360,
+  innerHeight: 640,
   ResizeObserver: class {
     observe() {}
 
@@ -204,6 +212,7 @@ Object.assign(globalThis, {
   document: {
     title: '',
     querySelector: (selector) => elements[selector],
+    querySelectorAll: () => [],
     visibilityState: 'visible',
     documentElement: { clientHeight: 640, style: { setProperty: (name, value) => rootStyle.set(name, value) } },
     body: new FakeElement(),
@@ -810,6 +819,90 @@ test('быстрый второй щелчок мыши отправлен од�
   assert.equal(sentActions().length, 3);
 });
 
+/** Ведущий выбирает вопрос, а запросы ждут: исход каждого решает тест. */
+async function startPicking(t) {
+  await show(gameView({ timerId: 7 }));
+  const pass = stopClock(t);
+  const calls = [];
+  t.mock.method(
+    globalThis,
+    'fetch',
+    (url, { body }) =>
+      new Promise((resolve, reject) => {
+        calls.push({ body: JSON.parse(body), resolve, reject });
+      }),
+  );
+  const finish = async (index, outcome) => {
+    if (outcome === 'lost') calls[index].reject(new TypeError('Failed to fetch'));
+    else if (outcome === 'taken') calls[index].resolve(Response.json({ ok: true }));
+    else calls[index].resolve(Response.json({ error: 'Сейчас это действие недоступно' }, { status: 409 }));
+    await pass();
+  };
+  return { calls, pass, finish };
+}
+const pick = (question = 0) => click(new FakeButton({ act: 'pick', theme: '0', question: String(question) }), 1);
+const toastTexts = () => elements['#toasts'].children.map((toast) => toast.textContent);
+const openQuestion = () => push(gameView({ phase: 'question', timerId: 8, question: questionView().question }));
+
+test('повторный щелчок по цене не отправляют, пока вопрос выбирается и открывается', async (t) => {
+  const { calls, finish } = await startPicking(t);
+  pick(1);
+  pick(1);
+  push(gameView({ timerId: 7, feed: [] })); // чужое событие: ход ещё тот же
+  pick(2);
+  await finish(0, 'taken');
+  pick(1); // сервер принял, а вопрос на экране ещё не открыт
+  openQuestion();
+  assert.deepEqual(
+    calls.map(({ body }) => body),
+    [{ type: 'pick', theme: 0, question: 1 }],
+  );
+  assert.deepEqual(toastTexts(), []);
+
+  push(gameView({ timerId: 9 })); // следующий выбор — сразу
+  pick(3);
+  assert.equal(calls.length, 2);
+});
+
+test('после отказа, обрыва и зависшего запроса цену можно выбрать снова', async (t) => {
+  const { calls, pass, finish } = await startPicking(t);
+  pick();
+  await finish(0, 'refused');
+  pick();
+  await finish(1, 'lost');
+  assert.deepEqual(toastTexts(), ['Сейчас это действие недоступно', 'Нет связи с сервером']);
+  pick();
+  await pass(3999);
+  pick();
+  assert.equal(calls.length, 3);
+  await pass(1);
+  pick();
+  assert.equal(calls.length, 4);
+  // Первый из двух всё-таки дошёл: отказ второму — не ошибка.
+  await finish(2, 'taken');
+  openQuestion();
+  await finish(3, 'refused');
+  assert.equal(toastTexts().length, 2);
+});
+
+test('принятый выбор, после которого вопрос так и не пришёл, не запирает табло', async (t) => {
+  const { calls, pass, finish } = await startPicking(t);
+  pick();
+  await finish(0, 'taken');
+  await pass(4000);
+  pick();
+  assert.equal(calls.length, 2);
+});
+
+test('пока вопрос выбирается, ошибки других действий видны', async (t) => {
+  const { calls, finish } = await startPicking(t);
+  pick();
+  click(new FakeButton({ act: 'nextRound' }), 1);
+  assert.equal(calls.length, 2);
+  await finish(1, 'refused');
+  assert.deepEqual(toastTexts(), ['Сейчас это действие недоступно']);
+});
+
 test('вибрация различает фальстарт и успех, чужой ответ её не вызывает', async (t) => {
   const patterns = [];
   stubNavigator(t, { vibrate: (pattern) => void patterns.push(pattern) });
@@ -1095,10 +1188,11 @@ test('на паузе таймер стоит, а после неё идёт с 
   const seconds = Object.assign(new FakeElement(), {});
   const bar = Object.assign(new FakeElement(), { style: {} });
   elements['#r-left'] = seconds;
+  const { querySelectorAll } = document;
   document.querySelectorAll = () => [bar];
   t.after(() => {
     delete elements['#r-left'];
-    delete document.querySelectorAll;
+    document.querySelectorAll = querySelectorAll;
   });
   const now = Date.now();
   let shift = 0;
@@ -1926,6 +2020,19 @@ async function reload(name) {
 }
 
 const AUDIO = questionView({ content: [{ kind: 'audio', url: '/song.mp3' }] });
+
+test('программа чтения с экрана узнаёт, что со звуком и что сделает нажатие', async (t) => {
+  fakeSlot(t);
+  await reload('label');
+  await show(AUDIO);
+  await settle();
+  const button = elements['#soundBtn'];
+  assert.match(button.ariaLabel, /^Звук ждёт нажатия\. Браузер включит звук/);
+  await clickSound();
+  assert.equal(button.ariaLabel, 'Звук включён. Выключить звук');
+  await clickSound();
+  assert.equal(button.ariaLabel, 'Звук выключен. Включить звук');
+});
 
 test('звук выключают и включают, медиа и игра при этом не останавливаются', async (t) => {
   fakeSlot(t);
