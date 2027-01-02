@@ -864,7 +864,7 @@ h3 {
   margin: 0;
 }
 
-/* Строка между темой и вопросом: файл ещё грузится или не загрузился. */
+/* Строка в окне вопроса: файл ещё грузится или не загрузился. */
 .q-files {
   display: flex;
   flex-wrap: wrap;
@@ -875,8 +875,8 @@ h3 {
   color: var(--muted);
 }
 
-.q-files:not(:empty) {
-  margin-bottom: var(--s2);
+.q-files:empty {
+  display: none;
 }
 
 .q-body > .q-frame {

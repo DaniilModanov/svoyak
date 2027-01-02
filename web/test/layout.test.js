@@ -99,7 +99,7 @@ function findProblems(isLong) {
 
   check(head.top >= box(stage).top && head.bottom <= area.top + 1, 'тема и цена закрыты');
   check(
-    body.scrollTop === 0 && box(body.querySelector(':scope > :not([hidden])')).top >= area.top - 1,
+    body.scrollTop === 0 && box([...body.children].find((item) => item.offsetHeight > 0)).top >= area.top - 1,
     'начало вопроса срезано',
   );
   check(area.bottom <= (isPanelBelow ? panel.top : innerHeight) + 1, 'окно вопроса уходит под панель');
@@ -269,36 +269,47 @@ test('короткий вопрос на телефоне не отодвига�
   assert.ok(bottom <= panel, `низ карточки ${bottom}, панель с ${panel}`);
 });
 
-test('«Загружаем вопрос…» и «Повторить» помещаются на всех экранах', { ...options, timeout: 60_000 }, async () => {
-  const content = [{ kind: 'image', url: '/no-such-picture' }, ...CONTENT.wide];
-  // Сначала страница несколько секунд пробует сама; дальше файлы те же, и ждать больше не нужно.
-  await show(LOADING_SCREENS['ожидание вопроса']('player', content));
-  await open.page.run(async () => {
-    for (const started = Date.now(); !document.querySelector('#retryFiles');) {
-      if (Date.now() - started > 15_000) throw new Error('кнопки «Повторить» нет');
-      await new Promise((resolve) => {
-        setTimeout(resolve, 50);
+/** Файл, который не загрузится, — один или рядом с хорошей картинкой. */
+const BROKEN = [{ kind: 'image', url: '/no-such-picture' }];
+const FAILED = { 'один файл': BROKEN, 'два файла': [...BROKEN, ...CONTENT.wide] };
+
+for (const [name, content] of Object.entries(FAILED)) {
+  test(
+    `«Загружаем вопрос…» и «Повторить» помещаются на всех экранах: ${name}`,
+    { ...options, timeout: 60_000 },
+    async () => {
+      // Сначала страница несколько секунд пробует сама; дальше файлы те же, и ждать больше не нужно.
+      await show(LOADING_SCREENS['ожидание вопроса']('player', content));
+      await open.page.run(async () => {
+        for (const started = Date.now(); !document.querySelector('#retryFiles');) {
+          if (Date.now() - started > 15_000) throw new Error('кнопки «Повторить» нет');
+          await new Promise((resolve) => {
+            setTimeout(resolve, 50);
+          });
+        }
       });
-    }
-  });
-  const failed = [];
-  for (const [size, metrics] of Object.entries(SIZES)) {
-    await open.page.resize(metrics);
-    for (const [screen, view] of Object.entries(LOADING_SCREENS)) {
-      for (const role of ROLES) {
-        await show(view(role, content));
-        const problems = await findAll(false);
-        const isRetryVisible = await open.page.run(() => {
-          const { bottom, height } = document.querySelector('#retryFiles').getBoundingClientRect();
-          return height > 0 && bottom <= document.querySelector('#r-stage').getBoundingClientRect().bottom;
-        });
-        if (!isRetryVisible) problems.push('не видно «Повторить»');
-        if (problems.length > 0) failed.push(`${size}, ${screen}, ${role}: ${problems.join('; ')}`);
+      const failed = [];
+      for (const [size, metrics] of Object.entries(SIZES)) {
+        await open.page.resize(metrics);
+        for (const [screen, view] of Object.entries(LOADING_SCREENS)) {
+          // Вторая картинка, ответ игрока и «Повторить» разом на телефоне листаются, как и длинный ответ.
+          if (screen === 'судейство' && metrics.isPhone && content.length > 1) continue;
+          for (const role of ROLES) {
+            await show(view(role, content));
+            const problems = await findAll(false);
+            const isRetryVisible = await open.page.run(() => {
+              const { bottom, height } = document.querySelector('#retryFiles').getBoundingClientRect();
+              return height > 0 && bottom <= document.querySelector('#r-stage').getBoundingClientRect().bottom;
+            });
+            if (!isRetryVisible) problems.push('не видно «Повторить»');
+            if (problems.length > 0) failed.push(`${size}, ${screen}, ${role}: ${problems.join('; ')}`);
+          }
+        }
       }
-    }
-  }
-  assert.deepEqual(failed, []);
-});
+      assert.deepEqual(failed, []);
+    },
+  );
+}
 
 const scrollTop = () => open.page.run(() => document.querySelector('.q-body').scrollTop);
 

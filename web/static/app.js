@@ -1308,17 +1308,21 @@ function filesHtml() {
 
 /** Сколько имён назвать, прежде чем написать «и ещё». */
 const MAX_WAITING = 2;
+/** Имя длиннее этого сокращаем: место нужно и для «Повторить». */
+const MAX_WAITING_NAME = 20;
 
 /** @param {LoadingView} loading */
 function waitingText({ waiting }) {
   if (waiting.length === 0) return 'Все готовы';
-  const names = waiting.slice(0, MAX_WAITING).map((name) => esc(name));
+  const names = waiting
+    .slice(0, MAX_WAITING)
+    .map((name) => esc(name.length > MAX_WAITING_NAME ? `${name.slice(0, MAX_WAITING_NAME)}…` : name));
   const rest = waiting.length - names.length;
   return `Ждём: ${names.join(', ')}${rest > 0 ? ` и ещё ${rest}` : ''}`;
 }
 
 /**
- * Сообщения о файлах: во время ожидания — на весь экран вопроса, потом — строкой над ним.
+ * Сообщения о файлах: во время ожидания — вместо вопроса, потом — строкой в нём.
  * @param {View} view
  */
 function renderFiles(view) {
@@ -1617,9 +1621,12 @@ function contentHtml(items) {
  * @param {View} view
  */
 const questionContentHtml = (view) =>
-  view.loading
-    ? questionBodyHtml(view, '<div class="q-wait" id="q-files" role="status"></div>')
-    : FILES_HTML + questionBodyHtml(view, contentHtml(need(view.question).content));
+  questionBodyHtml(
+    view,
+    view.loading
+      ? '<div class="q-wait" id="q-files" role="status"></div>'
+      : FILES_HTML + contentHtml(need(view.question).content),
+  );
 
 /** Место для сообщений о файлах, которые ещё грузятся или не загрузились: его заполняет renderFiles. */
 const FILES_HTML = '<div class="q-files" id="q-files" role="status"></div>';
@@ -1688,10 +1695,9 @@ const STAGE = {
     const q = need(view.question);
     return (
       questionHeadHtml(q) +
-      FILES_HTML +
       questionBodyHtml(
         view,
-        `${answerTextHtml(q)}
+        `${answerTextHtml(q)}${FILES_HTML}
         ${q.answerContent?.length ? contentHtml(q.answerContent) : ''}
         ${q.comment ? `<p class="q-replic">${esc(q.comment)}</p>` : ''}`,
       )
