@@ -25,6 +25,10 @@ class FakeElement extends EventTarget {
     return this.attributes.has(name);
   }
 
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+
   append(child) {
     this.children = [...(this.children ?? []), child];
   }
@@ -68,8 +72,12 @@ class FakeButton extends FakeElement {
 /** Проигрыватель: как в iOS, молчит, пока его не запустят или не загрузят внутри жеста. */
 class FakePlayer extends FakeElement {
   static hasGesture = false;
+  static HAVE_FUTURE_DATA = 3;
+  static NETWORK_IDLE = 1;
   isAllowed = false;
   paused = true;
+  readyState = 0;
+  networkState = 2;
 
   set src(url) {
     this.attributes.set('src', url);
@@ -77,10 +85,6 @@ class FakePlayer extends FakeElement {
 
   get src() {
     return this.attributes.get('src');
-  }
-
-  removeAttribute(name) {
-    this.attributes.delete(name);
   }
 
   load() {
@@ -100,6 +104,20 @@ class FakePlayer extends FakeElement {
 }
 
 class FakeVideo extends FakePlayer {}
+
+class FakeImage extends FakeElement {
+  /** Сколько раз запрашивали картинку. */
+  requests = 0;
+
+  set src(url) {
+    this.requests += 1;
+    this.attributes.set('src', url);
+  }
+
+  get src() {
+    return this.attributes.get('src');
+  }
+}
 
 class FakeEventSource extends EventTarget {
   static OPEN = 1;
@@ -137,6 +155,7 @@ const elements = {
   '#r-host': new FakeElement(),
   '#r-link': new FakeElement(),
   '#r-pause': new FakeElement(),
+  '#q-files': new FakeElement(),
   '#soundBtn': new FakeElement(),
 };
 /** Переменные CSS, заданные на <html>. */
@@ -185,7 +204,7 @@ Object.assign(globalThis, {
     documentElement: { clientHeight: 640, style: { setProperty: (name, value) => rootStyle.set(name, value) } },
     body: new FakeElement(),
     createElement(tag) {
-      const Type = { audio: FakePlayer, video: FakeVideo }[tag] ?? FakeElement;
+      const Type = { audio: FakePlayer, video: FakeVideo, img: FakeImage }[tag] ?? FakeElement;
       created[tag] = new Type();
       return created[tag];
     },
@@ -534,23 +553,27 @@ function push(view) {
   FakeEventSource.opened.at(-1).dispatchEvent(message);
 }
 
+/** Место для файла в окне вопроса; поставленный в него элемент виден в replacement. */
+function fakeSlot(t) {
+  const slot = Object.assign(new FakeElement(), {
+    dataset: { file: '0' },
+    replaceWith(element) {
+      slot.replacement = element;
+    },
+  });
+  const stage = elements['#r-stage'];
+  stage.querySelectorAll = (selector) => (selector === '[data-file]' ? [slot] : []);
+  t.after(() => delete stage.querySelectorAll);
+  return slot;
+}
+
 // Первым из тех, где есть click: звук разрешает самый первый жест на странице.
 test('один жест разрешает звук всем следующим вопросам', async (t) => {
-  const stage = elements['#r-stage'];
-  let placeholder;
-  stage.querySelectorAll = (tag) => (tag === 'video' && placeholder ? [placeholder] : []);
+  const slot = fakeSlot(t);
   t.after(() => {
-    delete stage.querySelectorAll;
     FakePlayer.hasGesture = false;
   });
   const ask = async (url) => {
-    const slot = Object.assign(new FakePlayer(), {
-      dataset: { src: url },
-      replaceWith(element) {
-        slot.replacement = element;
-      },
-    });
-    placeholder = slot;
     await show(questionView({ content: [{ kind: 'video', url }] }));
     await settle();
     return slot.replacement;
@@ -569,7 +592,6 @@ test('один жест разрешает звук всем следующим 
   const next = await ask('/two.mp4');
   assert.deepEqual([next.src, next.paused], ['/two.mp4', false]);
 
-  placeholder = undefined;
   await show(gameView());
   assert.equal(next.hasAttribute('src'), false);
 });
@@ -1077,17 +1099,7 @@ test('медиа вопроса стоит вместе с игрой и про�
 });
 
 test('медиа, появившееся на паузе, ждёт продолжения игры', async (t) => {
-  const stage = elements['#r-stage'];
-  t.after(() => {
-    delete stage.querySelectorAll;
-  });
-  const slot = Object.assign(new FakePlayer(), {
-    dataset: { src: '/three.mp3' },
-    replaceWith(element) {
-      slot.replacement = element;
-    },
-  });
-  stage.querySelectorAll = (tag) => (tag === 'audio' ? [slot] : []);
+  const slot = fakeSlot(t);
   const view = questionView({ content: [{ kind: 'audio', url: '/three.mp3' }] });
   await show(paused(view));
   await settle();
@@ -1097,6 +1109,128 @@ test('медиа, появившееся на паузе, ждёт продол�
   push({ ...view, paused: false });
   await settle();
   assert.equal(player.paused, false);
+});
+
+/** Вопрос, который ещё загружается. */
+const loadingView = (content, { needed = true, waiting = ['Аня', 'Боря'], ...changes } = {}) => ({
+  ...questionView({ content, reading: true, buttonsOpen: false }),
+  timerId: 7,
+  loading: { needed, waiting },
+  ...changes,
+});
+const PICTURE = { kind: 'image', url: '/cat.png' };
+const note = () => elements['#q-files'].innerHTML;
+const readyReports = () =>
+  server.requests
+    .filter(({ method }) => method === 'POST')
+    .map(({ body }) => JSON.parse(body))
+    .filter(({ type }) => type === 'ready');
+
+test('о готовности сообщают один раз, когда загрузились все файлы', async () => {
+  await show(loadingView([PICTURE, { kind: 'audio', url: '/cat.mp3' }]));
+  assert.match(note(), /Загружаем вопрос[^]*Ждём: Аня, Боря/);
+  assert.doesNotMatch(elements['#r-stage'].innerHTML, /cat/); // раньше других картинку не видно
+  assert.match(elements['#r-actions'].innerHTML, /disabled>Загружаем вопрос…/);
+  listeners.keydown({ code: 'Space', target: new FakeElement(), preventDefault() {} });
+
+  created.img.dispatchEvent(new Event('load'));
+  await settle();
+  assert.deepEqual(sentActions(), []); // звук ещё не готов, а нажатие не считается
+  created.audio.dispatchEvent(new Event('suspend')); // опоздало от прежнего файла
+  await settle();
+  assert.deepEqual(sentActions(), []);
+
+  created.audio.readyState = 3;
+  created.audio.dispatchEvent(new Event('canplay'));
+  created.audio.dispatchEvent(new Event('suspend'));
+  await settle();
+  assert.deepEqual(readyReports(), [{ type: 'ready', timer: 7 }]);
+  assert.equal(created.audio.paused, true); // звук начнётся вместе с отсчётом
+  created.audio.readyState = 0;
+});
+
+test('браузер, который без жеста звук не грузит, никого не задерживает', async () => {
+  await show(loadingView([{ kind: 'audio', url: '/blocked.mp3' }]));
+  created.audio.networkState = 1;
+  created.audio.dispatchEvent(new Event('suspend'));
+  created.audio.networkState = 2;
+  await settle();
+  assert.equal(readyReports().length, 1);
+});
+
+test('зритель о готовности не сообщает, а обновлённая страница сообщает снова', async () => {
+  await show(loadingView([PICTURE], { needed: false }));
+  created.img.dispatchEvent(new Event('load'));
+  await settle();
+  assert.deepEqual(readyReports(), []);
+  push(loadingView([PICTURE])); // сервер забыл: поток прерывался
+  await settle();
+  assert.equal(readyReports().length, 1);
+});
+
+test('не дошедшее сообщение о готовности повторяют, пока его ждут', async (t) => {
+  await show(loadingView([PICTURE]));
+  const pass = stopClock(t);
+  server.answers['POST /api/rooms/r1/action'] = [502, {}];
+  created.img.dispatchEvent(new Event('load'));
+  await pass();
+  await pass(1000);
+  assert.equal(readyReports().length, 2);
+  assert.equal(elements['#toasts'].children.length, 0);
+  push(questionView({ content: [PICTURE] })); // отсчёт пошёл
+  await pass(5000);
+  assert.equal(readyReports().length, 2);
+});
+
+test('незагрузившийся файл пробуют снова сами, потом говорят об этом и дают повторить', async (t) => {
+  await show(loadingView([PICTURE]));
+  const pass = stopClock(t);
+  const { img } = created;
+  const fail = () => img.dispatchEvent(new Event('error'));
+  for (const pause of [1000, 2000, 4000]) {
+    fail();
+    await pass(pause - 1);
+    const before = img.requests;
+    await pass(1);
+    assert.equal(img.requests, before + 1);
+  }
+  assert.doesNotMatch(note(), /Повторить/);
+  fail();
+  await pass();
+  assert.match(note(), /Картинка не загрузилась[^]*retryFiles[^]*Повторить/);
+  assert.equal(readyReports().length, 1); // ждать больше нечего, остальные играют
+
+  push(questionView({ content: [PICTURE] }));
+  assert.match(note(), /Картинка не загрузилась[^]*Повторить/);
+  assert.equal(img.hidden, true);
+  click(new FakeButton({ ui: 'retryFiles' }), 1);
+  assert.match(note(), /Картинка ещё загружается/);
+  img.dispatchEvent(new Event('load'));
+  assert.equal(note(), '');
+  assert.equal(img.hidden, false);
+});
+
+test('о файле, которого нет в пакете, сказано сразу и без «Повторить»', async () => {
+  await show(questionView({ content: [{ kind: 'image' }] }));
+  assert.match(note(), /Файла этого вопроса нет в пакете/);
+  assert.doesNotMatch(note(), /Повторить/);
+});
+
+test('ведущий может начать, не дожидаясь остальных', async () => {
+  const me = { id: 'host', name: 'Ведущий', role: 'showman', seat: -1, isHost: true };
+  await show(loadingView([PICTURE], { me, waiting: ['Аня', 'Боря', 'Вика', 'Гена', 'Дима'] }));
+  assert.match(note(), /Ждём: Аня, Боря и ещё 3/);
+  assert.match(elements['#r-actions'].innerHTML, /data-act="begin" data-timer="7"/);
+  assert.doesNotMatch(elements['#r-actions'].innerHTML, /openButtons/);
+});
+
+test('письменный ответ нельзя набрать, пока вопрос загружается', async () => {
+  const written = { final: false, participants: [0] };
+  const view = loadingView([PICTURE], { phase: 'written', written });
+  await show(view);
+  assert.doesNotMatch(elements['#r-actions'].innerHTML, /writtenAnswer/);
+  push({ ...view, loading: undefined });
+  assert.match(elements['#r-actions'].innerHTML, /writtenAnswer/);
 });
 
 test('ведущий видит, что таймер ответа игру не двигает', async () => {

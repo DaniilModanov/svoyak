@@ -55,10 +55,11 @@ type Client struct {
 	Token string
 	Name  string
 
-	conns int
-	subs  map[chan struct{}]struct{}
-	away  *away // nil — на связи
-	left  *left // nil — места не лишался
+	conns  int
+	lostAt time.Time // когда закрылось последнее соединение
+	subs   map[chan struct{}]struct{}
+	away   *away // nil — на связи
+	left   *left // nil — места не лишался
 }
 
 type seat struct {
@@ -250,6 +251,7 @@ func (r *Room) Subscribe(c *Client) (updates <-chan struct{}, unsubscribe func()
 	c.conns++
 	c.setBack()
 	r.freeOverdue() // права создателя могли ждать, пока кто-нибудь появится
+	r.checkLoaded()
 	r.present(c)
 	r.notify()
 	return ch, func() {
@@ -259,6 +261,7 @@ func (r *Room) Subscribe(c *Client) (updates <-chan struct{}, unsubscribe func()
 		r.present(c)
 		if c.conns == 0 {
 			r.setAway(c)
+			r.lost(c)
 		}
 		r.notify()
 		r.mu.Unlock()
@@ -416,6 +419,7 @@ func (r *Room) timerFunc(current func() bool, fn func()) func() {
 		}
 		fn()
 		r.freeOverdue()
+		r.checkLoaded()
 		r.notify()
 	}
 }
@@ -533,7 +537,10 @@ func (r *Room) buildContent(items []siq.Item) []Content {
 			}
 			c.Text = v
 		case it.IsRef:
-			c.URL = r.mediaURL(it.MediaPath())
+			// No URL — the file is not in the pack, there is nothing to wait for.
+			if _, ok := r.pack.Archive.Media(it.MediaPath()); ok {
+				c.URL = r.mediaURL(it.MediaPath())
+			}
 		default:
 			c.URL = v
 		}

@@ -138,6 +138,9 @@ type savedCountdown struct {
 	Full  time.Duration `json:"full"`
 	Added time.Duration `json:"added,omitempty"`
 	Rest  time.Duration `json:"rest"`
+	// Loading: it was the wait for media. Saves of versions without it do not
+	// have the field, and their timers go on as what they are.
+	Loading bool `json:"loading,omitempty"`
 }
 
 // ---- saving ----
@@ -276,7 +279,7 @@ func (t *countdown) save() *savedCountdown {
 	if t == nil {
 		return nil
 	}
-	return &savedCountdown{Full: t.full, Added: t.added, Rest: t.left()}
+	return &savedCountdown{Full: t.full, Added: t.added, Rest: t.left(), Loading: t.load != nil}
 }
 
 // ---- restoring ----
@@ -468,6 +471,10 @@ func (r *Room) restoreTimer(t *savedCountdown) {
 		return
 	}
 	r.timer = &countdown{id: r.timerID, full: t.Full, added: t.Added, rest: max(0, t.Rest), fn: r.timeUp()}
+	if t.Loading && r.inPhase(PhaseQuestion, PhaseWritten, PhaseAnswer) {
+		l := &loading{ready: map[string]bool{}}
+		r.timer.load, r.timer.fn, r.timer.rest = l, r.loadTimeUp(l), min(r.timer.rest, maxLoading)
+	}
 }
 
 // timeUp is what happens when the timer of the current phase runs out; nil —

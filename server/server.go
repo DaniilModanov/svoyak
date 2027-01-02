@@ -624,7 +624,10 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(r.Header.Get("Range"), ",") {
 		r.Header.Del("Range")
 	}
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	// A room never changes its pack, so the file at this address is always the
+	// same. Without immutable, some browsers download it anew when the page is
+	// refreshed: there is no ETag to ask by.
+	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
 	mw := &mediaWriter{
 		ResponseWriter: w,
 		stall:          s.opt.Timeouts.Media,

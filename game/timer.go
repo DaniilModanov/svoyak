@@ -130,6 +130,7 @@ type countdown struct {
 	rest  time.Duration // what is left; valid while it stands still
 	fn    func()        // nil — it is only shown, the showman decides
 	clock *time.Timer
+	load  *loading // not nil — it is the wait for media, see loading.go
 }
 
 // setTimer запускает таймер фазы. Предыдущий таймер отменяется. На паузе новый
@@ -195,7 +196,7 @@ func (t *countdown) left() time.Duration {
 // until the showman resumes it.
 func worksOnPause(t ActionType) bool {
 	switch t { //nolint:exhaustive // остальные действия двигают игру и ждут конца паузы
-	case ActionChat, ActionSeat, ActionSetScore, ActionFreeSeat, ActionPause, ActionResume, ActionAddTime:
+	case ActionChat, ActionSeat, ActionSetScore, ActionFreeSeat, ActionPause, ActionResume, ActionAddTime, ActionReady:
 		return true
 	default:
 		return false
@@ -257,7 +258,8 @@ func (r *Room) onAddTime(a Action) error {
 	return nil
 }
 
-func (t *countdown) extendable() bool { return t.added+addTimeStep <= maxAddTime }
+// extendable: the wait for media is never longer than maxLoading.
+func (t *countdown) extendable() bool { return t.load == nil && t.added+addTimeStep <= maxAddTime }
 
 // timerView fills in the part of the View about the clock.
 func (r *Room) timerView(v *View) {
@@ -267,6 +269,9 @@ func (r *Room) timerView(v *View) {
 		return
 	}
 	v.TimerID = t.id
+	if t.load != nil {
+		return // the clock of the question has not started, there is none to show
+	}
 	v.TimerManual = t.fn == nil
 	v.CanAddTime = t.extendable()
 	v.DeadlineDur = t.full.Milliseconds()

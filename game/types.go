@@ -111,6 +111,8 @@ const (
 	ActionPause        ActionType = "pause"
 	ActionResume       ActionType = "resume"
 	ActionAddTime      ActionType = "addTime"
+	ActionReady        ActionType = "ready" // картинки, звук и видео загрузились
+	ActionBegin        ActionType = "begin" // начать, не дожидаясь загрузки у всех
 )
 
 // BidKind — вид ставки в аукционе.
@@ -181,6 +183,7 @@ type Action struct {
 	Online bool   `json:"online,omitempty"`
 	// Timer is the timerId the showman saw when adding time, or the player when
 	// sending an answer: one that was held up on the way is not for a later question.
+	// The same goes for ready and begin, where it names the wait for media.
 	Timer int `json:"timer,omitempty"`
 }
 
@@ -204,6 +207,7 @@ type View struct {
 	Secret      *SecretView   `json:"secret,omitempty"`
 	Written     *WrittenView  `json:"written,omitempty"`
 	Final       *FinalView    `json:"final,omitempty"`
+	Loading     *LoadingView  `json:"loading,omitempty"` // отсчёт ждёт, пока загрузятся медиа
 	Results     []ResultView  `json:"results,omitempty"` // только после конца игры
 	Paused      bool          `json:"paused"`
 	Deadline    int64         `json:"deadline"`    // unix ms, 0 — таймера нет или он стоит
@@ -305,7 +309,7 @@ type CellView struct {
 type Content struct {
 	Kind      string `json:"kind"` // text | image | audio | video | html
 	Text      string `json:"text,omitempty"`
-	URL       string `json:"url,omitempty"`
+	URL       string `json:"url,omitempty"` // у медиа пусто, если файла нет в пакете
 	Placement string `json:"placement,omitempty"`
 }
 
@@ -326,6 +330,13 @@ type QuestionView struct {
 	Wrong         []string  `json:"wrong,omitempty"`
 	Comment       string    `json:"comment,omitempty"`
 	AnswerContent []Content `json:"answerContent,omitempty"`
+}
+
+// LoadingView — ожидание картинок, звука и видео вопроса или ответа. Каким
+// вопрос будет, до начала отсчёта видно только по медиа: текст придёт вместе с ним.
+type LoadingView struct {
+	Needed  bool     `json:"needed"`  // ждут и этого клиента: загрузив всё, он шлёт ready с timerId
+	Waiting []string `json:"waiting"` // имена тех, у кого ещё не загрузилось
 }
 
 // AuctionView — ход аукциона.

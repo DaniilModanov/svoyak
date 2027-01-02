@@ -5,7 +5,7 @@
 /**
  * @import {
  *   Action, CreateReq, ErrorResp, HostResp, JoinReq, JoinResp, LeftView, PackInfo, Person, Phase, Role, RoomInfo,
- *   ResultView, RoomResp, Content, QuestionView, SeatView, ThemeView, TimerOptions, TimerPreset, TimerSettings, TimerValues, View,
+ *   ResultView, RoomResp, Content, LoadingView, QuestionView, SeatView, ThemeView, TimerOptions, TimerPreset, TimerSettings, TimerValues, View,
  * } from '../types/contract.d.ts'
  */
 
@@ -147,6 +147,8 @@ const state = {
   hasBuzzed: false,
   /** Отправка ответа в этот ход; нет записи — ещё не отправляли. @type {Answer | undefined} */
   answer: undefined,
+  /** Номер ожидания, о готовности к которому сообщаем прямо сейчас. @type {number | undefined} */
+  reporting: undefined,
   /** Браузер уже разрешил звук: на странице был жест. */
   isSoundOn: false,
   /** Когда игру последний раз поставили на паузу или продолжили. */
@@ -792,8 +794,8 @@ function closeRoom() {
   state.hasBuzzed = false;
   state.answer = undefined;
   state.pauseChangedAt = 0;
-  heldMedia.clear();
-  for (const element of Object.values(mediaPlayers)) unload(element);
+  state.reporting = undefined;
+  setFiles([], '');
   keepAwake();
 }
 
@@ -1037,7 +1039,7 @@ function vibrate(pattern) {
 
 /** Нажатие игровой кнопки: касание, клавиша или программа чтения с экрана. */
 async function buzz() {
-  if (state.view?.paused) return;
+  if (state.view?.paused || state.view?.loading) return;
   const isEarly = !state.view?.question?.buttonsOpen;
   state.hasBuzzed = true;
   const isAccepted = await send({ type: 'buzz' });
@@ -1122,31 +1124,244 @@ function unload(element) {
   element.load(); // без этого файл остаётся открытым
 }
 
+/* ---------- файлы вопроса: картинки, звук и видео ---------- */
+
 /**
- * Запускает медиа нового вопроса. Первые аудио и видео играют общие
- * проигрыватели, остальные — элементы из разметки.
- * @param {HTMLElement} stage
+ * Файл вопроса. failed — сами больше не пробуем, missing — его нет в пакете, и пробовать нечего.
+ * @typedef {{
+ *   kind: 'image' | 'audio' | 'video', url: string, element: HTMLElement,
+ *   status: 'loading' | 'ready' | 'failed' | 'missing', attempts: number,
+ *   retryTimer?: ReturnType<typeof setTimeout> | undefined,
+ * }} QuestionFile
  */
-function startMedia(stage) {
-  heldMedia.clear();
-  for (const kind of /** @type {const} */ (['audio', 'video'])) {
-    const [first, ...others] = stage.querySelectorAll(kind);
-    const player = mediaPlayers[kind];
-    if (!first) {
-      unload(player);
-      continue;
-    }
-    player.className = first.className;
-    player.controls = true;
-    if (player instanceof HTMLVideoElement) player.playsInline = true;
-    first.replaceWith(player);
-    player.src = need(first.dataset['src']);
-    play(player);
-    for (const element of others) {
-      element.src = need(element.dataset['src']);
-      play(element);
-    }
+
+/** Файлы того, что сейчас на табло; key — что это за файлы, isStarted — звук и видео уже запускали. */
+const files = { key: '', isStarted: false, list: /** @type {QuestionFile[]} */ ([]) };
+
+/** Паузы перед новыми попытками загрузить файл, мс. */
+const FILE_RETRIES = [1000, 2000, 4000];
+
+/** @param {Content} item */
+const isFile = ({ kind }) => ['image', 'audio', 'video'].includes(kind);
+
+/** Какие файлы нужны на этом экране. @param {View} view */
+function filesOf({ phase, question }) {
+  if (!question) return [];
+  if (phase === 'answer') return (question.answerContent ?? []).filter((item) => isFile(item));
+  return phase === 'question' || phase === 'written' ? question.content.filter((item) => isFile(item)) : [];
+}
+
+/** Начинает загрузку файлов, как только они стали другими. @param {View} view */
+function syncFiles(view) {
+  const wanted = filesOf(view);
+  const stage = view.phase === 'answer' ? 'answer' : 'question';
+  const key = wanted.length > 0 ? JSON.stringify([stage, wanted.map(({ kind, url }) => [kind, url])]) : '';
+  if (key !== files.key) setFiles(wanted, key);
+}
+
+/**
+ * @param {Content[]} wanted
+ * @param {string} key
+ */
+function setFiles(wanted, key) {
+  for (const file of files.list) {
+    clearTimeout(file.retryTimer);
+    if (file.element instanceof HTMLMediaElement) unload(file.element);
+    else file.element.removeAttribute('src'); // картинка прошлого вопроса не должна занимать канал
   }
+  heldMedia.clear();
+  Object.assign(files, { key, isStarted: false, list: [] });
+  for (const { kind, url = '' } of wanted) {
+    files.list.push(openFile(/** @type {QuestionFile['kind']} */ (kind), url));
+  }
+}
+
+/**
+ * Первые аудио и видео играют общие проигрыватели, остальным нужны свои.
+ * @param {QuestionFile['kind']} kind
+ * @param {string} url
+ * @returns {QuestionFile}
+ */
+function openFile(kind, url) {
+  /** @type {QuestionFile} */
+  const file = { kind, url, element: fileElement(kind), status: url ? 'loading' : 'missing', attempts: 0 };
+  if (url) requestFile(file);
+  return file;
+}
+
+/** @param {QuestionFile['kind']} kind */
+function fileElement(kind) {
+  if (kind === 'image') {
+    const image = document.createElement('img');
+    image.className = 'q-media';
+    image.alt = 'Изображение к вопросу';
+    image.addEventListener('load', () => settleFile(image, 'ready'));
+    image.addEventListener('error', () => settleFile(image, 'failed'));
+    return image;
+  }
+  const isFirst = files.list.every((file) => file.kind !== kind);
+  return isFirst ? mediaPlayers[kind] : preparePlayer(document.createElement(kind));
+}
+
+/**
+ * Звуку и видео хватает того, что можно начать играть: весь файл ждать незачем.
+ * suspend — браузер дальше сам не грузит: бережёт трафик или ждёт жеста. Ждать от него больше нечего.
+ * @template {HTMLMediaElement} T
+ * @param {T} player
+ * @returns {T}
+ */
+function preparePlayer(player) {
+  player.className = player instanceof HTMLVideoElement ? 'q-media' : 'q-audio';
+  player.controls = true;
+  player.preload = 'auto';
+  if (player instanceof HTMLVideoElement) player.playsInline = true;
+  for (const event of ['canplay', 'suspend']) {
+    player.addEventListener(event, () => {
+      // Проигрыватель общий: событие могло остаться от прежнего файла, а состояние у него уже новое.
+      const { readyState, networkState } = player;
+      const isPlayable = readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+      if (isPlayable || networkState === HTMLMediaElement.NETWORK_IDLE) settleFile(player, 'ready');
+    });
+  }
+  player.addEventListener('error', () => {
+    if (player.error) settleFile(player, 'failed');
+  });
+  return player;
+}
+for (const player of Object.values(mediaPlayers)) preparePlayer(player);
+
+/** @param {QuestionFile} file */
+function requestFile(file) {
+  file.status = 'loading';
+  file.attempts += 1;
+  const element = /** @type {HTMLImageElement | HTMLMediaElement} */ (file.element);
+  element.removeAttribute('src'); // тот же адрес после ошибки иначе могут и не запросить
+  element.src = file.url;
+  if (files.isStarted && element instanceof HTMLMediaElement) play(element);
+}
+
+/**
+ * Файл загрузился или нет. Неудачу сначала исправляем сами, и только потом о ней говорим.
+ * @param {HTMLElement} element
+ * @param {'ready' | 'failed'} result
+ */
+function settleFile(element, result) {
+  const file = files.list.find((other) => other.element === element);
+  if (!file || !element.hasAttribute('src')) return;
+  if (result === 'ready') {
+    if (file.status !== 'loading') return;
+    file.status = 'ready';
+  } else {
+    clearTimeout(file.retryTimer);
+    const pause = FILE_RETRIES[file.attempts - 1];
+    file.status = pause === undefined ? 'failed' : 'loading';
+    if (pause !== undefined) file.retryTimer = setTimeout(requestFile, pause, file);
+  }
+  if (state.view) renderFiles(state.view);
+  reportReady();
+}
+
+/** Кнопка «Повторить». */
+function retryFiles() {
+  for (const file of files.list) {
+    if (file.status !== 'failed') continue;
+    file.attempts = 0;
+    requestFile(file);
+  }
+  if (state.view) renderFiles(state.view);
+}
+
+/** Ставит файлы на их места в новой разметке. @param {HTMLElement} stage */
+function placeFiles(stage) {
+  for (const slot of stage.querySelectorAll('[data-file]')) {
+    const file = slot instanceof HTMLElement ? files.list[Number(slot.dataset['file'])] : undefined;
+    if (file) slot.replaceWith(file.element);
+  }
+}
+
+/** Отсчёт пошёл: вопрос виден, звук и видео играют. */
+function startFiles() {
+  if (files.isStarted) return;
+  files.isStarted = true;
+  for (const { element, url } of files.list) if (url && element instanceof HTMLMediaElement) play(element);
+}
+
+/** Как сказать о файле: [ещё грузится, не загрузился]. */
+const FILE_TEXT = {
+  image: ['Картинка ещё загружается…', 'Картинка не загрузилась'],
+  audio: ['Звук ещё загружается…', 'Звук не загрузился'],
+  video: ['Видео ещё загружается…', 'Видео не загрузилось'],
+};
+
+/** Что у нас с файлами: одна строка о каждом виде бед и «Повторить», если есть что. */
+function filesHtml() {
+  const lines = new Set();
+  for (const { kind, status: now } of files.list) {
+    if (now === 'missing') lines.add('Файла этого вопроса нет в пакете');
+    else if (now !== 'ready') lines.add(FILE_TEXT[kind][now === 'loading' ? 0 : 1]);
+  }
+  const retry = files.list.some((file) => file.status === 'failed')
+    ? ' <button class="btn small" data-ui="retryFiles" id="retryFiles">Повторить</button>'
+    : '';
+  return [...lines].map((line) => `<span>${line}</span>`).join(' ') + retry;
+}
+
+/** Сколько имён назвать, прежде чем написать «и ещё». */
+const MAX_WAITING = 2;
+
+/** @param {LoadingView} loading */
+function waitingText({ waiting }) {
+  if (waiting.length === 0) return 'Все готовы';
+  const names = waiting.slice(0, MAX_WAITING).map((name) => esc(name));
+  const rest = waiting.length - names.length;
+  return `Ждём: ${names.join(', ')}${rest > 0 ? ` и ещё ${rest}` : ''}`;
+}
+
+/**
+ * Сообщения о файлах: во время ожидания — на весь экран вопроса, потом — строкой над ним.
+ * @param {View} view
+ */
+function renderFiles(view) {
+  for (const { element, status: now } of files.list) element.hidden = now === 'failed' || now === 'missing';
+  const area = find('#q-files', HTMLElement);
+  if (!area) return;
+  const isHidden = !!view.loading && view.phase !== 'answer';
+  const problem = files.list.some((file) => file.status === 'failed') ? `<p class="q-files">${filesHtml()}</p>` : '';
+  patch(
+    area,
+    isHidden
+      ? `<p class="stage-sub"><b>Загружаем вопрос…</b></p>${problem}
+        <p class="hint">${waitingText(need(view.loading))}. Начнём не позже чем через 15 секунд</p>`
+      : filesHtml(),
+  );
+}
+
+/** Через сколько повторить сообщение о готовности, если оно не дошло, мс. */
+const REPORT_RETRY = 1000;
+
+/**
+ * Говорит серверу, что у нас всё загрузилось, — или что загрузить не вышло и ждать нас незачем.
+ * Решает сервер: это сообщение только перестаёт задерживать остальных.
+ */
+async function reportReady() {
+  const { view } = state;
+  const isLoading = files.list.some((file) => file.status === 'loading');
+  if (isLoading || !view?.loading?.needed || state.outage || state.reporting === view.timerId) return;
+  const timer = view.timerId;
+  state.reporting = timer;
+  try {
+    await perform({ type: 'ready', timer });
+  } catch {
+    // Связь пропала или отсчёт уже пошёл. Во втором случае новое состояние отменит повтор.
+    await new Promise((resolve) => {
+      setTimeout(resolve, REPORT_RETRY);
+    });
+    if (state.reporting !== timer) return;
+    state.reporting = undefined;
+    reportReady();
+    return;
+  }
+  if (state.reporting === timer) state.reporting = undefined;
 }
 
 /** Разрешает звук на всю игру. Работает только внутри жеста пользователя. */
@@ -1155,7 +1370,10 @@ function enableSound() {
   state.isSoundOn = true;
   for (const element of Object.values(mediaPlayers)) {
     if (!element.hasAttribute('src')) element.load();
-    else if (element.paused && !element.ended) play(element);
+    else if (element.paused && !element.ended) {
+      play(element);
+      if (!files.isStarted) element.pause(); // жест засчитан, а звук начнётся вместе с отсчётом
+    }
   }
   const button = find('#soundBtn', HTMLElement);
   if (button) button.hidden = true;
@@ -1257,9 +1475,13 @@ function renderRoom(view) {
   patch(get('#r-top', HTMLElement), topHtml(view));
   const shown = rendered.get(stage);
   patch(get('#r-pause', HTMLElement), pauseHtml(view));
+  syncFiles(view);
   patch(stage, frozen(view, STAGE[view.phase]?.(view) ?? ''));
-  if (rendered.get(stage) !== shown) startMedia(stage);
+  if (rendered.get(stage) !== shown) placeFiles(stage);
+  if (!view.loading) startFiles();
   syncMedia(stage, view.paused);
+  renderFiles(view);
+  reportReady();
   patch(get('#r-players', HTMLElement), playersHtml(view));
   patch(get('#r-me', HTMLElement), myScoreHtml(view));
   const isHadAnswerForm = !!find('#sayText', HTMLInputElement);
@@ -1355,9 +1577,12 @@ const longClass = (text = '', limit = 0) => (text.length > limit ? ' long' : '')
 const questionBodyHtml = ({ phase }, html) =>
   `<div class="q-body" id="q-${phase}" data-scroll tabindex="0" role="region" aria-label="Вопрос">${html}</div>`;
 
-/** @param {Content} item */
-function contentItemHtml(item) {
-  const url = esc(item.url);
+/**
+ * Картинку, звук и видео грузим сами (файлы вопроса), а в разметке держим для них место.
+ * @param {Content} item
+ * @param {number} file какой это по счёту файл
+ */
+function contentItemHtml(item, file) {
   switch (item.kind) {
     case 'text': {
       return item.placement === 'replic'
@@ -1365,16 +1590,14 @@ function contentItemHtml(item) {
         : `<p class="q-text${longClass(item.text, 200)}">${esc(item.text).replaceAll('\n', '<br>')}</p>`;
     }
     case 'image': {
-      return `<img class="q-media" src="${url}" alt="Изображение к вопросу">`;
+      return `<img data-file="${file}" data-src="${esc(item.url)}" alt="">`;
     }
-    case 'audio': {
-      return `<audio class="q-audio" data-src="${url}" controls></audio>`;
-    }
+    case 'audio':
     case 'video': {
-      return `<video class="q-media" data-src="${url}" controls playsinline></video>`;
+      return `<i data-file="${file}" data-src="${esc(item.url)}"></i>`;
     }
     case 'html': {
-      return `<iframe class="q-frame" src="${url}" sandbox="allow-scripts" title="Материал вопроса"></iframe>`;
+      return `<iframe class="q-frame" src="${esc(item.url)}" sandbox="allow-scripts" title="Материал вопроса"></iframe>`;
     }
     default: {
       return '';
@@ -1383,8 +1606,23 @@ function contentItemHtml(item) {
 }
 
 /** @param {Content[]} items */
-const contentHtml = (items) =>
-  items.length > 0 ? items.map((item) => contentItemHtml(item)).join('') : '<p class="q-replic">Слушайте ведущего</p>';
+function contentHtml(items) {
+  if (items.length === 0) return '<p class="q-replic">Слушайте ведущего</p>';
+  let file = 0;
+  return items.map((item) => contentItemHtml(item, isFile(item) ? file++ : -1)).join('');
+}
+
+/**
+ * Окно вопроса. Пока он загружается, его не видит никто: у кого картинка уже есть, тот не думает дольше других.
+ * @param {View} view
+ */
+const questionContentHtml = (view) =>
+  view.loading
+    ? questionBodyHtml(view, '<div class="q-wait" id="q-files" role="status"></div>')
+    : FILES_HTML + questionBodyHtml(view, contentHtml(need(view.question).content));
+
+/** Место для сообщений о файлах, которые ещё грузятся или не загрузились: его заполняет renderFiles. */
+const FILES_HTML = '<div class="q-files" id="q-files" role="status"></div>';
 
 /**
  * @param {QuestionView} q
@@ -1440,16 +1678,17 @@ const STAGE = {
   auction: auctionHtml,
   question(view) {
     const q = need(view.question);
-    return questionHeadHtml(q) + questionBodyHtml(view, contentHtml(q.content));
+    return questionHeadHtml(q) + questionContentHtml(view);
   },
   written(view) {
-    return writtenHeadHtml(view) + questionBodyHtml(view, contentHtml(need(view.question).content));
+    return writtenHeadHtml(view) + questionContentHtml(view);
   },
   writtenJudge: writtenJudgeHtml,
   answer(view) {
     const q = need(view.question);
     return (
       questionHeadHtml(q) +
+      FILES_HTML +
       questionBodyHtml(
         view,
         `${answerTextHtml(q)}
@@ -1768,12 +2007,13 @@ const PLAYER_STATUS = {
   },
   question(s, view) {
     const q = need(view.question);
+    if (view.loading) return '';
     if (q.answerer === s.index) return q.spoken ? 'ждёт решения' : 'отвечает';
     if (q.fixed === s.index) return 'отвечает после чтения';
     return s.tried ? 'уже отвечал' : '';
   },
-  written(s) {
-    if (!s.participant) return '';
+  written(s, view) {
+    if (!s.participant || view.loading) return '';
     return s.answerSet ? 'ответ записан' : 'пишет ответ…';
   },
   finalRemove: (s, view) => (need(view.final).turn === s.index ? 'убирает тему' : ''),
@@ -1996,9 +2236,17 @@ function spokenHtml(view) {
   return spoken ? `<div class="spoken">${esc(nameOf(view, answerer))}: «${esc(spoken)}»</div>` : '';
 }
 
+/**
+ * Вопрос загружается: ведущий может не ждать остальных.
+ * @param {View} view
+ */
+const beginHtml = (view) =>
+  `${status('Вопрос загружается')}<button class="btn" ${act({ type: 'begin', timer: view.timerId })}>Начать, не дожидаясь</button>`;
+
 /** @param {View} view */
 function showmanControls(view) {
   const q = need(view.question);
+  if (view.loading) return beginHtml(view);
   if (q.reading) {
     return `${status('Идёт чтение вопроса')}<button class="btn" ${act({ type: 'openButtons' })}>${q.fixed >= 0 ? 'Дать слово игроку' : 'Открыть кнопки'}</button>`;
   }
@@ -2027,6 +2275,7 @@ const showmanQuestionActions = (view) =>
 /** @param {View} view */
 function viewerQuestionActions(view) {
   const { answerer } = need(view.question);
+  if (view.loading) return status('Вопрос загружается');
   return spokenHtml(view) + status(answerer >= 0 ? answererText(view) : 'Идёт вопрос');
 }
 
@@ -2082,12 +2331,13 @@ function playerQuestionActions(view) {
 function buzzHtml(view) {
   const q = need(view.question);
   const hasTried = need(view.seats[view.me.seat]).tried;
-  const isDisabled = hasTried || q.answerer >= 0 || view.paused;
+  const isDisabled = hasTried || q.answerer >= 0 || view.paused || !!view.loading;
   let label = q.buttonsOpen ? 'Ответить' : 'Ждите — рано жать';
   if (hasTried) label = 'Вы уже отвечали';
   else if (q.spoken) label = 'Ответ ждёт ведущего';
   else if (q.answerer >= 0) label = `Отвечает ${nameOf(view, q.answerer)}`;
   else if (view.paused) label = 'Пауза';
+  else if (view.loading) label = 'Загружаем вопрос…';
   return `<button class="buzz ${!isDisabled && q.buttonsOpen ? 'armed' : ''}" id="buzz" ${act({ type: 'buzz' })} ${isDisabled ? 'disabled' : ''}>${esc(label)}</button>`;
 }
 
@@ -2095,6 +2345,11 @@ function buzzHtml(view) {
 function writtenActions(view) {
   const q = need(view.question);
   const { final: isFinal, participants } = need(view.written);
+  if (view.loading) {
+    return isShowman(view)
+      ? `${notesHtml(view)}<div class="row">${beginHtml(view)}</div>`
+      : status('Вопрос загружается. Ответ можно будет написать, когда он появится');
+  }
   if (isShowman(view)) {
     const done = participants.filter((index) => view.seats[index]?.answerSet).length;
     return `${notesHtml(view)}<div class="row">${status(`Ответили ${done} из ${participants.length}`)}<button class="btn" ${act({ type: 'next' })}>Завершить приём ответов</button></div>`;
@@ -2431,6 +2686,7 @@ const UI_ACTIONS = {
   sound: enableSound,
   editScore,
   freeSeat: releaseSeat,
+  retryFiles,
 };
 
 /** @param {HTMLFormElement} form */

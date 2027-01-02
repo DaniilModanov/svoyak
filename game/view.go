@@ -49,6 +49,7 @@ func (r *Room) View(c *Client) View {
 		Secret:    r.secretView(),
 		Written:   r.writtenView(),
 		Final:     r.finalView(),
+		Loading:   r.loadingView(who),
 		Results:   r.resultViews(who),
 		Feed:      append([]FeedEntry{}, r.feed...),
 	}
@@ -185,6 +186,10 @@ func (r *Room) questionView(who viewer) *QuestionView {
 	}
 	if r.inPhase(PhaseQuestion, PhaseWritten, PhaseWrittenJudge, PhaseAnswer) {
 		v.Content = cq.content
+	}
+	if r.loading() != nil && r.phase != PhaseAnswer {
+		// Only what has to be loaded: the text is for everybody at the same moment.
+		v.Content = slices.DeleteFunc(slices.Clone(cq.content), func(c Content) bool { return !isMedia(c) })
 	}
 	v.Content = nonNil(v.Content)
 	if who.showman || r.inPhase(PhaseWrittenJudge, PhaseAnswer) {

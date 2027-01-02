@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromePath, openPage, startSite } from './browser.js';
-import { CONTENT, crowd, finalJudge, SCREENS } from './layout-views.js';
+import { CONTENT, crowd, finalJudge, LOADING_SCREENS, SCREENS } from './layout-views.js';
 
 const SIZES = {
   'окно 1020×650': { width: 1020, height: 650 },
@@ -58,7 +58,9 @@ async function recordVideo() {
 async function settle(mark) {
   const isReady = () =>
     document.querySelector('#r-top')?.textContent.includes(mark) &&
-    [...document.querySelectorAll('#r-stage :is(img, video)')].every((item) => item.naturalWidth || item.videoWidth);
+    [...document.querySelectorAll('#r-stage :is(img, video):not([hidden])')].every(
+      (item) => item.naturalWidth || item.videoWidth,
+    );
   for (const started = Date.now(); !isReady();) {
     if (Date.now() - started > 5000) throw new Error('страница не показала состояние или его медиа');
     await new Promise((resolve) => {
@@ -96,7 +98,10 @@ function findProblems(isLong) {
   const isPanelBelow = panel.left < area.right;
 
   check(head.top >= box(stage).top && head.bottom <= area.top + 1, 'тема и цена закрыты');
-  check(body.scrollTop === 0 && box(body.firstElementChild).top >= area.top - 1, 'начало вопроса срезано');
+  check(
+    body.scrollTop === 0 && box(body.querySelector(':scope > :not([hidden])')).top >= area.top - 1,
+    'начало вопроса срезано',
+  );
   check(area.bottom <= (isPanelBelow ? panel.top : innerHeight) + 1, 'окно вопроса уходит под панель');
   check(
     area.height >= 140 || body.scrollHeight <= body.clientHeight + 1,
@@ -104,7 +109,7 @@ function findProblems(isLong) {
   );
   check(body.scrollWidth <= body.clientWidth, 'вопрос шире окна');
   check(isLong || body.scrollHeight <= body.clientHeight + 1, 'содержимое не поместилось');
-  for (const media of body.querySelectorAll('.q-media, .q-frame')) {
+  for (const media of body.querySelectorAll(':is(.q-media, .q-frame):not([hidden])')) {
     const { height, width } = box(media);
     check(height >= 90 && height <= area.height + 1 && width <= area.width, `медиа ${width}×${height} не помещается`);
   }
@@ -262,6 +267,37 @@ test('короткий вопрос на телефоне не отодвига�
     panel: document.querySelector('#r-panel').getBoundingClientRect().top,
   }));
   assert.ok(bottom <= panel, `низ карточки ${bottom}, панель с ${panel}`);
+});
+
+test('«Загружаем вопрос…» и «Повторить» помещаются на всех экранах', { ...options, timeout: 60_000 }, async () => {
+  const content = [{ kind: 'image', url: '/no-such-picture' }, ...CONTENT.wide];
+  // Сначала страница несколько секунд пробует сама; дальше файлы те же, и ждать больше не нужно.
+  await show(LOADING_SCREENS['ожидание вопроса']('player', content));
+  await open.page.run(async () => {
+    for (const started = Date.now(); !document.querySelector('#retryFiles');) {
+      if (Date.now() - started > 15_000) throw new Error('кнопки «Повторить» нет');
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+    }
+  });
+  const failed = [];
+  for (const [size, metrics] of Object.entries(SIZES)) {
+    await open.page.resize(metrics);
+    for (const [screen, view] of Object.entries(LOADING_SCREENS)) {
+      for (const role of ROLES) {
+        await show(view(role, content));
+        const problems = await findAll(false);
+        const isRetryVisible = await open.page.run(() => {
+          const { bottom, height } = document.querySelector('#retryFiles').getBoundingClientRect();
+          return height > 0 && bottom <= document.querySelector('#r-stage').getBoundingClientRect().bottom;
+        });
+        if (!isRetryVisible) problems.push('не видно «Повторить»');
+        if (problems.length > 0) failed.push(`${size}, ${screen}, ${role}: ${problems.join('; ')}`);
+      }
+    }
+  }
+  assert.deepEqual(failed, []);
 });
 
 const scrollTop = () => open.page.run(() => document.querySelector('.q-body').scrollTop);
