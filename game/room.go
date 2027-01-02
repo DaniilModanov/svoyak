@@ -134,6 +134,8 @@ type Room struct {
 	byToken   map[string]*Client
 	hostID    string
 	showmanID string
+	formerID  string       // чьё место ведущего освободилось и ещё никем не занято
+	vote      *showmanVote // nil — ведущий в сети или его место свободно
 	seats     []seat
 	phase     Phase
 	roundIdx  int
@@ -215,7 +217,7 @@ func (r *Room) Join(name string, role Role, password string) (*Client, error) {
 	switch role {
 	case RoleShowman:
 		if r.showmanID == "" {
-			r.showmanID = c.ID
+			r.takeShowman(c)
 		}
 	case RolePlayer:
 		if i := r.emptySeat(); i >= 0 {
@@ -224,6 +226,7 @@ func (r *Room) Join(name string, role Role, password string) (*Client, error) {
 	case RoleViewer: // неизвестная роль — тоже зритель
 	}
 	r.setAway(c) // до первого подключения; не подключится — место тоже освободится
+	r.watchShowman()
 	r.systemf("%s входит в комнату как %s", c.Name, r.roleLabel(c))
 	r.moved(c)
 	r.notify()
@@ -250,6 +253,7 @@ func (r *Room) Subscribe(c *Client) (updates <-chan struct{}, unsubscribe func()
 	c.subs[ch] = struct{}{}
 	c.conns++
 	c.setBack()
+	r.returnShowman(c)
 	r.freeOverdue() // права создателя могли ждать, пока кто-нибудь появится
 	r.checkLoaded()
 	r.present(c)
@@ -262,6 +266,7 @@ func (r *Room) Subscribe(c *Client) (updates <-chan struct{}, unsubscribe func()
 		if c.conns == 0 {
 			r.setAway(c)
 			r.lost(c)
+			r.freeOverdue() // ушёл ведущий или тот, чьего голоса не хватало
 		}
 		r.notify()
 		r.mu.Unlock()
@@ -297,6 +302,7 @@ func (r *Room) Close() {
 		}
 		clear(c.subs)
 	}
+	r.watchShowman()
 	r.mu.Unlock()
 }
 

@@ -45,6 +45,7 @@ func contractTypes() []reflect.Type {
 		reflect.TypeFor[game.Content](),
 		reflect.TypeFor[game.QuestionView](),
 		reflect.TypeFor[game.LoadingView](),
+		reflect.TypeFor[game.ShowmanVoteView](),
 		reflect.TypeFor[game.AuctionView](),
 		reflect.TypeFor[game.BidView](),
 		reflect.TypeFor[game.SecretView](),

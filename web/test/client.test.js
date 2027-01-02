@@ -148,6 +148,7 @@ const elements = {
   '#r-stage': new FakeElement(),
   '#r-players': new FakeElement(),
   '#r-actions': new FakeElement(),
+  '#r-vote': new FakeElement(),
   '#r-panel': new FakeElement(),
   '#r-side': new FakeElement(),
   '#r-feed': new FakeElement(),
@@ -635,7 +636,7 @@ test('вернувшийся слишком поздно узнаёт о мес�
   assert.match(actions.innerHTML, /Ведущий освободил ваше место\.<[^]*Свободных мест сейчас нет/);
 
   await show(gameView({ me: { ...me, left: { role: 'showman', byShowman: false, score: 0 } } }));
-  assert.match(actions.innerHTML, /место ведущего освободилось/);
+  assert.match(actions.innerHTML, /место ведущего освободилось\. Теперь ведёт Ведущий\./);
   assert.doesNotMatch(actions.innerHTML, /Вернуться за стол/);
 });
 
@@ -645,6 +646,36 @@ test('без ведущего игра предлагает его место л
   assert.match(elements['#r-actions'].innerHTML, /data-role="showman">Стать ведущим/);
   await show(gameView({ showman: undefined, me, phase: 'gameOver' }));
   assert.doesNotMatch(elements['#r-actions'].innerHTML, /Стать ведущим/);
+});
+
+test('пока ведущего нет, игроки голосуют за его смену, а зрители видят счёт', async () => {
+  const showman = { id: 'host', name: 'Ведущий', online: false };
+  const player = { id: 'b', name: 'Боря', role: 'player', seat: 1, isHost: false };
+  const voting = (vote, changes) =>
+    gameView({
+      showman,
+      me: player,
+      showmanVote: { id: 'v1', votes: 1, needed: 2, canVote: true, ...vote },
+      ...changes,
+    });
+  const area = elements['#r-vote'];
+
+  await show(voting({}, { paused: true }));
+  assert.match(area.innerHTML, /data-act="voteShowman" data-vote="v1" >Сменить ведущего \(1 из 2\)</);
+  server.requests = [];
+  click(new FakeButton({ act: 'voteShowman', vote: 'v1' }), 1);
+  await settle();
+  assert.deepEqual(JSON.parse(server.requests[0].body), { type: 'voteShowman', vote: 'v1' });
+
+  push(voting({ voted: true }));
+  assert.match(area.innerHTML, /disabled>Вы за смену ведущего \(1 из 2\)</);
+  push(voting({ canVote: false }, { me: { ...player, role: 'viewer', seat: -1 } }));
+  assert.match(area.innerHTML, /Игроки голосуют за смену ведущего: 1 из 2/);
+  assert.doesNotMatch(area.innerHTML, /<button/);
+  push(voting({ votes: 0, needed: 0, canVote: false }));
+  assert.equal(area.innerHTML, '');
+  push(gameView({ me: player }));
+  assert.equal(area.innerHTML, '');
 });
 
 test('касание жмёт кнопку сразу и один раз, а клавиатура — по click', async () => {

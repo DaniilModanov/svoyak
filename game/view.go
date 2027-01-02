@@ -51,7 +51,9 @@ func (r *Room) View(c *Client) View {
 		Final:     r.finalView(),
 		Loading:   r.loadingView(who),
 		Results:   r.resultViews(who),
-		Feed:      append([]FeedEntry{}, r.feed...),
+
+		ShowmanVote: r.showmanVoteView(who),
+		Feed:        append([]FeedEntry{}, r.feed...),
 	}
 	r.timerView(&v)
 	return v

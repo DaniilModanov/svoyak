@@ -164,7 +164,7 @@ func (g *game) seen() []View {
 	views := make([]View, 0, len(g.players)+1)
 	for _, c := range append([]*Client{g.host}, g.players...) {
 		v := g.r.View(c)
-		v.ServerNow, v.Room.Online, v.Feed = 0, 0, nil
+		v.ServerNow, v.Room.Online, v.Feed, v.ShowmanVote = 0, 0, nil, nil
 		if v.Showman != nil {
 			v.Showman.Online, v.Showman.FreesAt = false, 0
 		}
@@ -468,6 +468,9 @@ func TestRestoreRefusesDamage(t *testing.T) {
 		"same token twice":     {choosing, func(s *Saved) { s.Clients[0].Token = s.Clients[1].Token }},
 		"unknown host":         {choosing, func(s *Saved) { s.Host = "x" }},
 		"unknown showman":      {choosing, func(s *Saved) { s.Showman = "x" }},
+		"unknown former":       {choosing, func(s *Saved) { s.Showman, s.Former = "", "x" }},
+		"former and showman":   {choosing, func(s *Saved) { s.Former = s.Showman }},
+		"former in a seat":     {choosing, func(s *Saved) { s.Showman, s.Former = "", s.Seats[0].Client }},
 		"no seats":             {choosing, func(s *Saved) { s.Seats = nil }},
 		"too many seats":       {choosing, func(s *Saved) { s.Seats = make([]savedSeat, 1000) }},
 		"unknown player":       {choosing, func(s *Saved) { s.Seats[0].Client = "x" }},

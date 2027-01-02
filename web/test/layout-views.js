@@ -131,6 +131,16 @@ export const LOADING_SCREENS = {
   судейство: (role, content) => SCREENS.judging(role, content),
 };
 
+/** Ведущего нет в сети: игроки голосуют за его смену, числа — самые длинные из возможных. */
+export function voting(shown, vote = {}) {
+  const canVote = shown.me.role === 'player';
+  return {
+    ...shown,
+    showman: { ...shown.showman, online: false, freesAt: new Date(2030, 0, 1, 21, 5).getTime() },
+    showmanVote: { id: 'v', votes: 10, needed: 12, canVote, voted: false, ...vote },
+  };
+}
+
 /** Ведущий проверяет ответы финала: verdicts — что он уже решил. */
 export function finalJudge(role, verdicts = []) {
   const shown = view(

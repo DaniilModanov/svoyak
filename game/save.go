@@ -35,6 +35,7 @@ type Saved struct {
 	Config   Config          `json:"config"`
 	Host     string          `json:"host"`
 	Showman  string          `json:"showman,omitempty"`
+	Former   string          `json:"former,omitempty"` // whose showman's place is free; saves of older versions lack it
 	Clients  []savedClient   `json:"clients"`
 	Seats    []savedSeat     `json:"seats"`
 	Phase    Phase           `json:"phase"`
@@ -63,6 +64,7 @@ type savedLeft struct {
 	Role      Role `json:"role"`
 	ByShowman bool `json:"byShowman,omitempty"`
 	Score     int  `json:"score"`
+	Host      bool `json:"host,omitempty"`  // the creator's rights went with the place
 	Tried     bool `json:"tried,omitempty"` // has already answered the current question
 }
 
@@ -156,7 +158,7 @@ func (r *Room) Save(since int) (s *Saved, revision int) {
 	}
 	s = &Saved{
 		ID: r.ID, Name: r.Name, Password: r.password, MediaKey: r.mediaKey, Config: r.cfg,
-		Host: r.hostID, Showman: r.showmanID, Clients: r.saveClients(), Seats: r.saveSeats(),
+		Host: r.hostID, Showman: r.showmanID, Former: r.formerID, Clients: r.saveClients(), Seats: r.saveSeats(),
 		Phase: r.phase, Round: r.roundIdx, Chooser: r.chooser,
 		Question: r.cur.save(), Auction: r.auc.save(), Secret: r.sec.save(), Final: r.fin.save(), Written: r.wr.save(),
 		Records: r.saveRecords(), Feed: slices.Clone(r.feed), Timer: r.timer.save(), TimerID: r.timerID,
@@ -186,7 +188,7 @@ func (r *Room) saveClients() []savedClient {
 		sc := savedClient{ID: c.ID, Token: c.Token, Name: c.Name}
 		if l := c.left; l != nil {
 			sc.Left = &savedLeft{
-				Role: l.role, ByShowman: l.byShowman, Score: l.score, Tried: l.tried != nil && l.tried == r.cur,
+				Role: l.role, ByShowman: l.byShowman, Host: l.host, Score: l.score, Tried: l.tried != nil && l.tried == r.cur,
 			}
 		}
 		out = append(out, sc)
@@ -343,6 +345,7 @@ func (r *Room) reopen() {
 	for _, c := range r.clients {
 		r.setAway(c)
 	}
+	r.watchShowman()
 }
 
 func (r *Room) restoreClients(s *Saved) error {
@@ -353,7 +356,7 @@ func (r *Room) restoreClients(s *Saved) error {
 			return errSaveMembers
 		}
 		if l := sc.Left; l != nil {
-			c.left = &left{role: l.Role, byShowman: l.ByShowman, score: l.Score}
+			c.left = &left{role: l.Role, byShowman: l.ByShowman, host: l.Host, score: l.Score}
 			if l.Tried {
 				c.left.tried = r.cur
 			}
@@ -363,7 +366,10 @@ func (r *Room) restoreClients(s *Saved) error {
 	if r.clients[s.Host] == nil || (s.Showman != "" && r.clients[s.Showman] == nil) {
 		return errSaveMembers
 	}
-	r.hostID, r.showmanID = s.Host, s.Showman
+	if s.Former != "" && (r.clients[s.Former] == nil || s.Showman != "") {
+		return errSaveMembers
+	}
+	r.hostID, r.showmanID, r.formerID = s.Host, s.Showman, s.Former
 	return nil
 }
 
@@ -378,7 +384,7 @@ func (r *Room) restoreSeats(seats []savedSeat) error {
 			continue
 		}
 		c := r.clients[ss.Client]
-		if c == nil || r.roleOf(c) != RoleViewer { // unknown, or already has a place
+		if c == nil || r.roleOf(c) != RoleViewer || c.ID == r.formerID { // unknown, or already has a place
 			return errSaveSeats
 		}
 		r.seats[i] = seat{

@@ -78,7 +78,7 @@ func (r *Room) Do(c *Client, a Action) error {
 	if !ok {
 		return errUnknownAction
 	}
-	if r.suspended && (a.Type == ActionResume || !worksOnPause(a.Type)) {
+	if r.suspended && (a.Type == ActionResume || a.Type == ActionVoteShowman || !worksOnPause(a.Type)) {
 		return errStopping
 	}
 	if r.paused && !worksOnPause(a.Type) {
@@ -112,6 +112,7 @@ func (r *Room) actionHandlers() map[ActionType]actionHandler {
 		ActionRemoveTheme:  r.onRemoveTheme,
 		ActionStake:        r.onStake,
 		ActionReady:        r.onReady,
+		ActionVoteShowman:  r.onVoteShowman,
 		ActionSetScore:     showmanOnly(r.onSetScore),
 		ActionFreeSeat:     showmanOnly(r.onFreeSeat),
 		ActionNext:         showmanOnly(func(Action) error { return r.next() }),
@@ -391,9 +392,10 @@ func (r *Room) changeSeat(c *Client, role Role, idx int) error {
 	}
 	from := r.seatOf(c)
 	if role == RoleShowman {
-		r.showmanID = c.ID
-		c.left = nil
+		r.takeShowman(c)
 		r.strikeOff(c)
+	} else if r.formerID == c.ID {
+		r.formerID = "" // they have chosen another place
 	}
 	if from >= 0 {
 		r.vacate(from)

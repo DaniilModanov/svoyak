@@ -560,9 +560,8 @@ func TestNoPenaltyWithoutShowman(t *testing.T) {
 		g.with(func(r *Room) { r.afterAnswer() })
 		g.fails(p[0], Action{Type: ActionPick, Question: 1}, "Нужен ведущий")
 
-		_, back := g.r.Subscribe(g.host)
+		_, back := g.r.Subscribe(g.host) // the place is still free
 		defer back()
-		g.ok(g.host, Action{Type: ActionSeat, Role: RoleShowman})
 		g.ok(p[0], Action{Type: ActionPick, Question: 1})
 	})
 }
@@ -811,7 +810,7 @@ func TestLeavingAtAnyMoment(t *testing.T) {
 }
 
 func randomAction(rng *rand.Rand, g *game) Action {
-	seat := rng.IntN(3)
+	seat := rng.IntN(len(g.players))
 	if rng.IntN(5) == 0 {
 		name := g.r.View(g.host).Seats[seat].Name
 		return Action{Type: ActionFreeSeat, Seat: seat, Name: name, Online: true}

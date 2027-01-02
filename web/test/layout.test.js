@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromePath, openPage, startSite } from './browser.js';
-import { CONTENT, crowd, finalJudge, LOADING_SCREENS, SCREENS } from './layout-views.js';
+import { CONTENT, crowd, finalJudge, LOADING_SCREENS, SCREENS, voting } from './layout-views.js';
 
 const SIZES = {
   'окно 1020×650': { width: 1020, height: 650 },
@@ -258,6 +258,57 @@ test('карточки игроков у ведущего вмещают имя,
   }
   assert.deepEqual(failed, []);
 });
+
+/** Сколько от низа «Ответить» до низа панели. */
+const underBuzz = () => {
+  const buzz = document.querySelector('#buzz');
+  const panel = document.querySelector('#r-panel');
+  return buzz ? panel.getBoundingClientRect().bottom - buzz.getBoundingClientRect().bottom : undefined;
+};
+
+/** Видно ли голосование целиком и не закрывает ли оно «Ответить». Выполняется на странице. */
+function findVoteProblems() {
+  const areas = [...document.querySelectorAll('.vote')].filter((area) => area.offsetHeight > 0);
+  if (areas.length !== 1) return [`голосований на экране: ${areas.length}`];
+  const problems = [];
+  const { left, right, top, bottom } = areas[0].getBoundingClientRect();
+  const frame = areas[0].closest('.actions, .side').getBoundingClientRect();
+  if (left < frame.left || right > frame.right || top < frame.top || bottom > Math.min(frame.bottom, innerHeight)) {
+    problems.push('голосование вышло за панель');
+  }
+  const button = areas[0].querySelector('button');
+  if (button && button.scrollWidth > button.clientWidth) problems.push('надпись на кнопке не помещается');
+  const buzz = document.querySelector('#buzz')?.getBoundingClientRect();
+  if (buzz && buzz.left < right && buzz.right > left && buzz.top < bottom && buzz.bottom > top) {
+    problems.push('голосование закрывает «Ответить»');
+  }
+  return problems;
+}
+
+const VOTE_SCREENS = { ...SCREENS, ...LOADING_SCREENS };
+
+for (const [size, metrics] of Object.entries(SIZES)) {
+  test(`голосование за смену ведущего не мешает играть: ${size}`, { ...options, timeout: 60_000 }, async () => {
+    await open.page.resize(metrics);
+    const failed = [];
+    for (const [screen, view] of Object.entries(VOTE_SCREENS)) {
+      for (const role of ['player', 'viewer']) {
+        const shown = view(role, CONTENT['text+picture']);
+        await show(shown);
+        const space = await open.page.run(underBuzz);
+        for (const isVoted of [false, true]) {
+          await show(voting(shown, { voted: isVoted }));
+          // Кнопка занимает строку, и на телефоне картинку с подписью приходится листать.
+          const isLong = metrics.isPhone || isScrollable(size, screen, 'text+picture');
+          const problems = [...(await findAll(isLong)), ...(await open.page.run(findVoteProblems))];
+          if ((await open.page.run(underBuzz)) !== space) problems.push('«Ответить» сдвинулась');
+          if (problems.length > 0) failed.push(`${screen}, ${role}: ${problems.join('; ')}`);
+        }
+      }
+    }
+    assert.deepEqual(failed, []);
+  });
+}
 
 test('короткий вопрос на телефоне не отодвигает игроков за экран', options, async () => {
   await open.page.resize(SIZES['телефон 375×667']);

@@ -111,8 +111,9 @@ const (
 	ActionPause        ActionType = "pause"
 	ActionResume       ActionType = "resume"
 	ActionAddTime      ActionType = "addTime"
-	ActionReady        ActionType = "ready" // картинки, звук и видео загрузились
-	ActionBegin        ActionType = "begin" // начать, не дожидаясь загрузки у всех
+	ActionReady        ActionType = "ready"       // картинки, звук и видео загрузились
+	ActionBegin        ActionType = "begin"       // начать, не дожидаясь загрузки у всех
+	ActionVoteShowman  ActionType = "voteShowman" // сменить ведущего, которого нет в сети
 )
 
 // BidKind — вид ставки в аукционе.
@@ -185,38 +186,42 @@ type Action struct {
 	// sending an answer: one that was held up on the way is not for a later question.
 	// The same goes for ready and begin, where it names the wait for media.
 	Timer int `json:"timer,omitempty"`
+	// Vote is the id of the vote the player saw: a late press is not for the next one.
+	Vote string `json:"vote,omitempty"`
 }
 
 // ---- Представление для клиента ----
 
 // View — состояние комнаты глазами одного участника.
 type View struct {
-	ServerNow   int64         `json:"serverNow"`
-	Room        RoomInfo      `json:"room"`
-	Me          MeView        `json:"me"`
-	Phase       Phase         `json:"phase"`
-	HostID      string        `json:"hostId"`
-	Showman     *Person       `json:"showman"`
-	Seats       []SeatView    `json:"seats"`
-	Viewers     []Person      `json:"viewers"`
-	Pack        PackView      `json:"pack"`
-	Round       *RoundView    `json:"round,omitempty"`
-	Chooser     int           `json:"chooser"`
-	Question    *QuestionView `json:"question,omitempty"`
-	Auction     *AuctionView  `json:"auction,omitempty"`
-	Secret      *SecretView   `json:"secret,omitempty"`
-	Written     *WrittenView  `json:"written,omitempty"`
-	Final       *FinalView    `json:"final,omitempty"`
-	Loading     *LoadingView  `json:"loading,omitempty"` // отсчёт ждёт, пока загрузятся медиа
-	Results     []ResultView  `json:"results,omitempty"` // только после конца игры
-	Paused      bool          `json:"paused"`
-	Deadline    int64         `json:"deadline"`    // unix ms, 0 — таймера нет или он стоит
-	DeadlineDur int64         `json:"deadlineDur"` // полная длительность, ms
-	TimeLeft    int64         `json:"timeLeft"`    // сколько осталось, ms, пока таймер стоит на паузе
-	TimerID     int           `json:"timerId"`     // какой это таймер, для addTime
-	TimerManual bool          `json:"timerManual"` // время показывается, но решает ведущий
-	CanAddTime  bool          `json:"canAddTime"`
-	Feed        []FeedEntry   `json:"feed"`
+	ServerNow int64         `json:"serverNow"`
+	Room      RoomInfo      `json:"room"`
+	Me        MeView        `json:"me"`
+	Phase     Phase         `json:"phase"`
+	HostID    string        `json:"hostId"`
+	Showman   *Person       `json:"showman"`
+	Seats     []SeatView    `json:"seats"`
+	Viewers   []Person      `json:"viewers"`
+	Pack      PackView      `json:"pack"`
+	Round     *RoundView    `json:"round,omitempty"`
+	Chooser   int           `json:"chooser"`
+	Question  *QuestionView `json:"question,omitempty"`
+	Auction   *AuctionView  `json:"auction,omitempty"`
+	Secret    *SecretView   `json:"secret,omitempty"`
+	Written   *WrittenView  `json:"written,omitempty"`
+	Final     *FinalView    `json:"final,omitempty"`
+	Loading   *LoadingView  `json:"loading,omitempty"` // отсчёт ждёт, пока загрузятся медиа
+	// ShowmanVote есть, пока ведущего нет в сети и его можно сменить голосованием.
+	ShowmanVote *ShowmanVoteView `json:"showmanVote,omitempty"`
+	Results     []ResultView     `json:"results,omitempty"` // только после конца игры
+	Paused      bool             `json:"paused"`
+	Deadline    int64            `json:"deadline"`    // unix ms, 0 — таймера нет или он стоит
+	DeadlineDur int64            `json:"deadlineDur"` // полная длительность, ms
+	TimeLeft    int64            `json:"timeLeft"`    // сколько осталось, ms, пока таймер стоит на паузе
+	TimerID     int              `json:"timerId"`     // какой это таймер, для addTime
+	TimerManual bool             `json:"timerManual"` // время показывается, но решает ведущий
+	CanAddTime  bool             `json:"canAddTime"`
+	Feed        []FeedEntry      `json:"feed"`
 }
 
 // RoomInfo — сведения о комнате для списка на главной.
@@ -337,6 +342,15 @@ type QuestionView struct {
 type LoadingView struct {
 	Needed  bool     `json:"needed"`  // ждут и этого клиента: загрузив всё, он шлёт ready с timerId
 	Waiting []string `json:"waiting"` // имена тех, у кого ещё не загрузилось
+}
+
+// ShowmanVoteView — голосование за смену ведущего. Считаются только игроки за столом, которые в сети.
+type ShowmanVoteView struct {
+	ID      string `json:"id"` // приложить к voteShowman
+	Votes   int    `json:"votes"`
+	Needed  int    `json:"needed"`  // сколько голосов нужно всего, 0 — голосовать некому
+	CanVote bool   `json:"canVote"` // у этого клиента есть голос
+	Voted   bool   `json:"voted"`   // и он уже отдан
 }
 
 // AuctionView — ход аукциона.
