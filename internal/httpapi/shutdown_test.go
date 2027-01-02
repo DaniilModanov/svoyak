@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -155,7 +156,7 @@ func startEndlessUpload(t *testing.T, base string) (giveUp func() error) {
 // request is refused instead of finding a half-closed server.
 func TestShutdownStopsRooms(t *testing.T) {
 	t.Parallel()
-	cfg := game.DefaultConfig()
+	cfg := entity.DefaultConfig()
 	cfg.IntroTime = 50 * time.Millisecond
 	sv := serve(t, &Options{Game: cfg})
 	pack := testPackBytes(t)
@@ -183,7 +184,7 @@ func TestShutdownStopsRooms(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(4 * cfg.IntroTime)
-	if phase := room.Info().Phase; phase != game.PhaseRoundIntro {
+	if phase := room.Info().Phase; phase != entity.PhaseRoundIntro {
 		t.Errorf("phase = %s: a timer of a closed room has fired", phase)
 	}
 	w := httptest.NewRecorder()

@@ -32,13 +32,13 @@ type Saved struct {
 	Name     string          `json:"name"`
 	Password string          `json:"password,omitempty"`
 	MediaKey string          `json:"mediaKey"`
-	Config   Config          `json:"config"`
+	Config   entity.Config   `json:"config"`
 	Host     string          `json:"host"`
 	Showman  string          `json:"showman,omitempty"`
 	Former   string          `json:"former,omitempty"` // whose showman's place is free; saves of older versions lack it
 	Clients  []savedClient   `json:"clients"`
 	Seats    []savedSeat     `json:"seats"`
-	Phase    Phase           `json:"phase"`
+	Phase    entity.Phase    `json:"phase"`
 	Round    int             `json:"round"`
 	Played   [][2]int        `json:"played,omitempty"`
 	Chooser  int             `json:"chooser"`
@@ -61,11 +61,11 @@ type savedClient struct {
 }
 
 type savedLeft struct {
-	Role      Role `json:"role"`
-	ByShowman bool `json:"byShowman,omitempty"`
-	Score     int  `json:"score"`
-	Host      bool `json:"host,omitempty"`  // the creator's rights went with the place
-	Tried     bool `json:"tried,omitempty"` // has already answered the current question
+	Role      entity.Role `json:"role"`
+	ByShowman bool        `json:"byShowman,omitempty"`
+	Score     int         `json:"score"`
+	Host      bool        `json:"host,omitempty"`  // the creator's rights went with the place
+	Tried     bool        `json:"tried,omitempty"` // has already answered the current question
 }
 
 type savedSeat struct {
@@ -384,7 +384,7 @@ func (r *Room) restoreSeats(seats []savedSeat) error {
 			continue
 		}
 		c := r.clients[ss.Client]
-		if c == nil || r.roleOf(c) != RoleViewer || c.ID == r.formerID { // unknown, or already has a place
+		if c == nil || r.roleOf(c) != entity.RoleViewer || c.ID == r.formerID { // unknown, or already has a place
 			return errSaveSeats
 		}
 		r.seats[i] = seat{
@@ -455,7 +455,7 @@ func (r *Room) restoreQuestion(s *Saved) error {
 	if sq.Shown {
 		r.cur.content = r.buildContent(q.Body())
 	}
-	if r.phase == PhaseAnswer {
+	if r.phase == entity.PhaseAnswer {
 		r.cur.answerContent = r.buildContent(q.AnswerContent())
 	}
 	return nil
@@ -477,7 +477,7 @@ func (r *Room) restoreTimer(t *savedCountdown) {
 		return
 	}
 	r.timer = &countdown{id: r.timerID, full: t.Full, added: t.Added, rest: max(0, t.Rest), fn: r.timeUp()}
-	if t.Loading && r.inPhase(PhaseQuestion, PhaseWritten, PhaseAnswer) {
+	if t.Loading && r.inPhase(entity.PhaseQuestion, entity.PhaseWritten, entity.PhaseAnswer) {
 		l := &loading{ready: map[string]bool{}}
 		r.timer.load, r.timer.fn, r.timer.rest = l, r.loadTimeUp(l), min(r.timer.rest, maxLoading)
 	}
@@ -487,9 +487,9 @@ func (r *Room) restoreTimer(t *savedCountdown) {
 // nothing, the showman decides. It must match what setTimer was given.
 func (r *Room) timeUp() func() {
 	switch r.phase {
-	case PhaseRoundIntro:
+	case entity.PhaseRoundIntro:
 		return r.afterIntro
-	case PhaseQuestion:
+	case entity.PhaseQuestion:
 		switch {
 		case r.cur == nil:
 		case r.cur.reading:
@@ -499,14 +499,14 @@ func (r *Room) timeUp() func() {
 		case !r.cfg.ManualAnswer:
 			return r.answerTimeUp
 		}
-	case PhaseWritten:
+	case entity.PhaseWritten:
 		return r.endWritten
-	case PhaseAnswer:
+	case entity.PhaseAnswer:
 		return r.afterAnswer
-	case PhaseFinalStake:
+	case entity.PhaseFinalStake:
 		return r.stakesTimeUp
-	case PhaseLobby, PhaseChoose, PhaseSecretTransfer, PhaseSecretPrice, PhaseAuction, PhaseWrittenJudge,
-		PhaseFinalRemove, PhaseGameOver:
+	case entity.PhaseLobby, entity.PhaseChoose, entity.PhaseSecretTransfer, entity.PhaseSecretPrice,
+		entity.PhaseAuction, entity.PhaseWrittenJudge, entity.PhaseFinalRemove, entity.PhaseGameOver:
 	}
 	return nil
 }
@@ -517,22 +517,23 @@ func (r *Room) consistent() bool {
 	if r.roundIdx < -1 || r.roundIdx >= len(r.rounds()) || r.chooser < -1 || r.chooser >= len(r.seats) {
 		return false
 	}
-	if r.inPhase(PhaseLobby, PhaseGameOver) {
+	if r.inPhase(entity.PhaseLobby, entity.PhaseGameOver) {
 		return true
 	}
-	timed := r.inPhase(PhaseRoundIntro, PhaseQuestion, PhaseWritten, PhaseAnswer, PhaseFinalStake) && !r.answerWaits()
+	timed := r.inPhase(entity.PhaseRoundIntro, entity.PhaseQuestion, entity.PhaseWritten, entity.PhaseAnswer,
+		entity.PhaseFinalStake) && !r.answerWaits()
 	return r.round() != nil && (!timed || r.timer != nil) && r.phaseConsistent()
 }
 
 func (r *Room) phaseConsistent() bool {
 	switch r.phase { //nolint:exhaustive // лобби и итоги проверяет consistent
-	case PhaseRoundIntro:
+	case entity.PhaseRoundIntro:
 		return true
-	case PhaseChoose:
+	case entity.PhaseChoose:
 		return !r.round().IsFinal()
-	case PhaseFinalRemove:
+	case entity.PhaseFinalRemove:
 		return r.fin != nil && r.playing(r.fin.participants) && slices.Contains(r.fin.participants, r.fin.turn)
-	case PhaseFinalStake:
+	case entity.PhaseFinalStake:
 		return r.fin != nil && r.playing(r.fin.participants) && r.hasCell(r.fin.theme, 0)
 	default:
 		return r.cur != nil && r.questionConsistent()
@@ -542,18 +543,18 @@ func (r *Room) phaseConsistent() bool {
 // questionConsistent is consistent for the phases with a question on.
 func (r *Room) questionConsistent() bool {
 	switch r.phase { //nolint:exhaustive // остальные фазы проверяет phaseConsistent
-	case PhaseSecretTransfer:
+	case entity.PhaseSecretTransfer:
 		return r.sec != nil && r.playing(r.sec.candidates)
-	case PhaseSecretPrice:
+	case entity.PhaseSecretPrice:
 		return r.sec != nil && len(r.sec.options) > 0 && r.validSeat(r.sec.recipient)
-	case PhaseAuction:
+	case entity.PhaseAuction:
 		return r.auc != nil && r.validSeat(r.auc.turn) && r.seatOrNone(r.auc.leader)
-	case PhaseQuestion:
+	case entity.PhaseQuestion:
 		return r.seatOrNone(r.cur.fixed) && r.seatOrNone(r.cur.answerer)
-	case PhaseWritten, PhaseWrittenJudge:
+	case entity.PhaseWritten, entity.PhaseWrittenJudge:
 		return r.wr != nil && r.playing(r.wr.participants)
 	default:
-		return r.phase == PhaseAnswer // or it is an unknown one
+		return r.phase == entity.PhaseAnswer // or it is an unknown one
 	}
 }
 

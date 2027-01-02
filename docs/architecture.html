@@ -415,19 +415,20 @@
         <tbody>
           <tr><td><code>cmd/server</code></td><td>main.go</td><td>Флаги <code>-addr</code>, <code>-packs</code>, <code>-uploads</code>, <code>-saves</code>, <code>-web</code>; запуск HTTP-сервера</td><td class="num">47</td></tr>
           <tr><td><code>internal/httpapi</code></td><td>server.go, packs.go</td><td>Маршруты API, SSE-поток, приём действий, раздача медиа, загрузка и кэш пакетов, удаление пустых комнат</td><td class="num">351 + 148</td></tr>
-          <tr><td><code>internal/usecase/game</code></td><td>types.go</td><td>Тайминги, фазы, роли, формат действий и View</td><td class="num">239</td></tr>
+          <tr><td><code>internal/usecase/game</code></td><td>types.go</td><td>Формат действий и View</td><td class="num">320</td></tr>
           <tr><td></td><td>room.go</td><td>Комната, вход участников, подписки, таймеры, лента событий, сборка контента вопроса</td><td class="num">437</td></tr>
           <tr><td></td><td>flow.go</td><td>Правила: раунды, выбор, кот в мешке, аукцион, кнопка и вердикт, письменные ответы, финал</td><td class="num">1001</td></tr>
           <tr><td></td><td>view.go</td><td>Персональная View: скрывает ответ, чужие ставки и ответы</td><td class="num">156</td></tr>
           <tr><td><code>internal/siq</code></td><td>archive.go, media.go</td><td>Чтение пакета SIGame v5: content.xml и медиа из zip-архива</td><td class="num">214 + 168</td></tr>
           <tr><td><code>internal/entity</code></td><td>pack.go, validate.go</td><td>Модель пакета и проверка, что по нему можно играть</td><td class="num">250 + 92</td></tr>
+          <tr><td></td><td>role.go, phase.go, timers.go</td><td>Роли, фазы, тайминги и наборы таймеров</td><td class="num">11 + 21 + 178</td></tr>
           <tr><td><code>cmd/siqdump</code></td><td>main.go</td><td>Печать структуры пакета в консоль или JSON</td><td class="num">101</td></tr>
           <tr><td><code>web</code></td><td>embed.go, static/*</td><td>Клиент: index.html, app.js, app.css. Встраивается в бинарник</td><td class="num">15 + 920 + 300</td></tr>
         </tbody>
       </table>
     </div>
     <div class="prose">
-      <p>Зависимости идут в одну сторону: <code>cmd/server</code> → <code>httpapi</code> → <code>game</code> → <code>siq</code> → <code>entity</code>. Модель пакета из <code>entity</code> нужна и в <code>game</code>, сам <code>entity</code> от других пакетов проекта не зависит. Пакет <code>game</code> ничего не знает об HTTP, поэтому правила можно тестировать и переиспользовать отдельно от сервера.</p>
+      <p>Зависимости идут в одну сторону: <code>cmd/server</code> → <code>httpapi</code> → <code>game</code> → <code>siq</code> → <code>entity</code>. Данные из <code>entity</code> нужны и в <code>game</code>, <code>httpapi</code> и <code>cmd/server</code>, сам <code>entity</code> от других пакетов проекта не зависит. Пакет <code>game</code> ничего не знает об HTTP, поэтому правила можно тестировать и переиспользовать отдельно от сервера.</p>
     </div>
   </section>
 
@@ -461,7 +462,7 @@
     </div>
     <div class="table-wrap">
       <table>
-        <caption>Тайминги по умолчанию (<code>game.DefaultConfig()</code>)</caption>
+        <caption>Тайминги по умолчанию (<code>entity.DefaultConfig()</code>)</caption>
         <thead><tr><th scope="col">Этап</th><th scope="col">Длительность</th></tr></thead>
         <tbody>
           <tr><td>Заставка раунда</td><td class="num">4 с</td></tr>

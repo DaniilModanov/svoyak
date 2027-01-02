@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -14,7 +15,7 @@ func TestCreateRoomWithTimers(t *testing.T) {
 	_, ts := newTestServer(t, &Options{})
 	var packs []PackInfo
 	call(t, http.MethodGet, ts.URL+"/api/packs", nil, &packs)
-	var options game.TimerOptions
+	var options entity.TimerOptions
 	if code := call(t, http.MethodGet, ts.URL+"/api/timers", nil, &options); code != http.StatusOK {
 		t.Fatalf("timers: %d", code)
 	}
@@ -22,19 +23,21 @@ func TestCreateRoomWithTimers(t *testing.T) {
 	tooLong.Answer++
 
 	for name, c := range map[string]struct {
-		timers *game.TimerSettings
+		timers *entity.TimerSettings
 		code   int
 		answer int64 // мс на устный ответ
 	}{
-		"none":    {nil, http.StatusOK, 20_000},
-		"normal":  {&game.TimerSettings{Preset: game.TimersNormal}, http.StatusOK, 20_000},
-		"fast":    {&game.TimerSettings{Preset: game.TimersFast}, http.StatusOK, 12_000},
-		"custom":  {&game.TimerSettings{Preset: game.TimersCustom, Custom: &options.Max}, http.StatusOK, 300_000},
-		"empty":   {&game.TimerSettings{Preset: game.TimersCustom, Custom: &game.TimerValues{}}, http.StatusBadRequest, 0},
-		"too big": {&game.TimerSettings{Preset: game.TimersCustom, Custom: &tooLong}, http.StatusBadRequest, 0},
-		"unknown": {&game.TimerSettings{Preset: "instant"}, http.StatusBadRequest, 0},
+		"none":   {nil, http.StatusOK, 20_000},
+		"normal": {&entity.TimerSettings{Preset: entity.TimersNormal}, http.StatusOK, 20_000},
+		"fast":   {&entity.TimerSettings{Preset: entity.TimersFast}, http.StatusOK, 12_000},
+		"custom": {&entity.TimerSettings{Preset: entity.TimersCustom, Custom: &options.Max}, http.StatusOK, 300_000},
+		"empty": {
+			&entity.TimerSettings{Preset: entity.TimersCustom, Custom: &entity.TimerValues{}}, http.StatusBadRequest, 0,
+		},
+		"too big": {&entity.TimerSettings{Preset: entity.TimersCustom, Custom: &tooLong}, http.StatusBadRequest, 0},
+		"unknown": {&entity.TimerSettings{Preset: "instant"}, http.StatusBadRequest, 0},
 	} {
-		req := createReq{UserName: showmanName, PackID: packs[0].ID, Role: game.RoleShowman, Timers: c.timers}
+		req := createReq{UserName: showmanName, PackID: packs[0].ID, Role: entity.RoleShowman, Timers: c.timers}
 		var host joinResp
 		if code := call(t, http.MethodPost, ts.URL+"/api/rooms", req, &host); code != c.code {
 			t.Errorf("%s: %d, want %d", name, code, c.code)

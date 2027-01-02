@@ -3,6 +3,8 @@ package game
 import (
 	"slices"
 	"time"
+
+	"svoyak/internal/entity"
 )
 
 // This file decides when an absent participant loses their place. What that
@@ -20,7 +22,7 @@ type away struct {
 
 // left is what a participant who lost their place gets back on return.
 type left struct {
-	role      Role
+	role      entity.Role
 	byShowman bool // freed by hand, not by the timeout
 	host      bool // the creator's rights went with the showman's place, see takeShowman
 	score     int
@@ -128,7 +130,7 @@ func (a *away) expire() {
 // (formerID) until someone else takes it.
 func (r *Room) freeShowman(c *Client) {
 	r.showmanID, r.formerID = "", c.ID
-	c.left = &left{role: RoleShowman}
+	c.left = &left{role: entity.RoleShowman}
 	r.watchShowman()
 }
 
@@ -164,18 +166,18 @@ func (r *Room) seatHeld(i int) bool {
 		return true
 	}
 	switch r.phase {
-	case PhaseWritten:
+	case entity.PhaseWritten:
 		return r.isWrittenParticipant(i) && r.seats[i].answerSet
-	case PhaseWrittenJudge:
+	case entity.PhaseWrittenJudge:
 		return r.isWrittenParticipant(i)
-	case PhaseQuestion:
+	case entity.PhaseQuestion:
 		return r.answerWaits() && r.cur.answerer == i
-	case PhaseAnswer:
+	case entity.PhaseAnswer:
 		return r.fin != nil
-	case PhaseGameOver:
+	case entity.PhaseGameOver:
 		return true
-	case PhaseLobby, PhaseRoundIntro, PhaseChoose, PhaseSecretTransfer, PhaseSecretPrice, PhaseAuction,
-		PhaseFinalRemove, PhaseFinalStake:
+	case entity.PhaseLobby, entity.PhaseRoundIntro, entity.PhaseChoose, entity.PhaseSecretTransfer,
+		entity.PhaseSecretPrice, entity.PhaseAuction, entity.PhaseFinalRemove, entity.PhaseFinalStake:
 	}
 	return false
 }
@@ -183,7 +185,7 @@ func (r *Room) seatHeld(i int) bool {
 // freeSeat takes the seat from its player, who stays in the room as a viewer.
 func (r *Room) freeSeat(i int) *left {
 	s := r.seats[i]
-	l := &left{role: RolePlayer, score: s.score}
+	l := &left{role: entity.RolePlayer, score: s.score}
 	if s.tried {
 		l.tried = r.cur
 	}
@@ -196,16 +198,16 @@ func (r *Room) freeSeat(i int) *left {
 // during this game gets the score back.
 func (r *Room) takeSeat(c *Client, i int) {
 	s := seat{clientID: c.ID, name: c.Name}
-	if l := c.left; l != nil && l.role == RolePlayer {
+	if l := c.left; l != nil && l.role == entity.RolePlayer {
 		s.score = l.score
 		s.tried = l.tried != nil && l.tried == r.cur
 	}
 	c.left = nil
 	r.seats[i] = s
-	if r.phase != PhaseLobby {
+	if r.phase != entity.PhaseLobby {
 		r.ensureChooser() // everyone had left, and there was nobody to choose
 	}
-	if !r.inPhase(PhaseLobby, PhaseGameOver) { // before the start or after the end is not playing
+	if !r.inPhase(entity.PhaseLobby, entity.PhaseGameOver) { // before the start or after the end is not playing
 		r.enroll(c)
 	}
 }
@@ -234,7 +236,7 @@ func (r *Room) replaceHost() {
 		ids = append(ids, s.clientID)
 	}
 	if i := slices.IndexFunc(ids, r.online); i >= 0 {
-		if c.left != nil && c.left.role == RoleShowman {
+		if c.left != nil && c.left.role == entity.RoleShowman {
 			c.left.host = true
 		}
 		r.hostID = ids[i]

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -133,7 +134,7 @@ func TestRoomOfStrangersCloses(t *testing.T) {
 	s, ts := newTestServer(t, &Options{RoomIdleTTL: time.Nanosecond, RoomQuiet: time.Nanosecond})
 	_, info := uploadPack(t, ts.URL, testPackBytes(t))
 	var member joinResp
-	req := createReq{UserName: showmanName, PackID: info.ID, Role: game.RoleShowman}
+	req := createReq{UserName: showmanName, PackID: info.ID, Role: entity.RoleShowman}
 	if code := call(t, http.MethodPost, ts.URL+"/api/rooms", req, &member); code != http.StatusOK {
 		t.Fatalf("create: %d", code)
 	}

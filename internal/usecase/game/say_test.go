@@ -48,7 +48,7 @@ func oralGame(t *testing.T, kind string, manual bool) (g *game, off map[*Client]
 // no clock is running.
 func (g *game) wantWaiting() {
 	g.t.Helper()
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	g.wantScores(1000, 500)
 	for _, c := range append([]*Client{g.host}, g.players...) {
 		v := g.r.View(c)
@@ -202,7 +202,7 @@ func showmanReturns(g *game) *Client {
 func showmanReplaced(g *game) *Client {
 	wait(time.Hour)
 	g.wantWaiting()
-	c := join(g.t, g.r, "Сменщик", RoleShowman)
+	c := join(g.t, g.r, "Сменщик", entity.RoleShowman)
 	if v := g.r.View(c); v.Question.Spoken != sentText || v.Question.Right == nil {
 		g.t.Fatalf("the new showman sees %+v", v.Question)
 	}
@@ -212,7 +212,7 @@ func showmanReplaced(g *game) *Client {
 // The one who answered takes over as the showman: they may not judge themselves.
 func TestSentAnswerAuthorBecomesShowman(t *testing.T) {
 	t.Parallel()
-	for kind, phase := range map[string]Phase{"": PhaseQuestion, entity.QForYourself: PhaseAnswer} {
+	for kind, phase := range map[string]entity.Phase{"": entity.PhaseQuestion, entity.QForYourself: entity.PhaseAnswer} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -220,7 +220,7 @@ func TestSentAnswerAuthorBecomesShowman(t *testing.T) {
 				g.ok(g.players[0], say(sentText))
 				off[g.host]()
 				wait(awayTime)
-				g.ok(g.players[0], Action{Type: ActionSeat, Role: RoleShowman})
+				g.ok(g.players[0], Action{Type: ActionSeat, Role: entity.RoleShowman})
 				g.fails(g.players[0], Action{Type: ActionJudge, Correct: true}, "недоступно")
 				g.wantPhase(phase)
 				g.with(func(r *Room) {

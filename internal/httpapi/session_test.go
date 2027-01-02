@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -66,7 +67,7 @@ func getStream(t *testing.T, link string, header http.Header, cookies ...*http.C
 func joinRoom(t *testing.T, base, roomID, name string) joinResp {
 	t.Helper()
 	var res joinResp
-	req := joinReq{UserName: name, Role: game.RolePlayer}
+	req := joinReq{UserName: name, Role: entity.RolePlayer}
 	if code := call(t, http.MethodPost, base+"/api/rooms/"+roomID+"/join", req, &res); code != http.StatusOK {
 		t.Fatalf("join: %d", code)
 	}

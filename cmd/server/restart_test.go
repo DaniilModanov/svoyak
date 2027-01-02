@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/usecase/game"
 )
 
@@ -59,7 +60,7 @@ func TestGameSurvivesKill(t *testing.T) {
 	p.act(t, room, anna.Token, `{"type":"buzz"}`)
 	p.act(t, room, anna.Token, `{"type":"say","text":"Кот"}`)
 	want := map[string]game.View{host: p.state(t, room, host), anna.Token: p.state(t, room, anna.Token)}
-	if v := want[anna.Token]; v.Phase != game.PhaseQuestion || v.Question.Spoken != "Кот" || v.Seats[0].Score != 300 {
+	if v := want[anna.Token]; v.Phase != entity.PhaseQuestion || v.Question.Spoken != "Кот" || v.Seats[0].Score != 300 {
 		t.Fatalf("before: %+v", v)
 	}
 	time.Sleep(maxLoss)
@@ -84,7 +85,7 @@ func TestGameSurvivesKill(t *testing.T) {
 
 	p.act(t, room, host, `{"type":"resume"}`)
 	p.act(t, room, host, `{"type":"judge","correct":true}`)
-	if v := p.state(t, room, anna.Token); v.Phase != game.PhaseAnswer || v.Seats[0].Score != 400 {
+	if v := p.state(t, room, anna.Token); v.Phase != entity.PhaseAnswer || v.Seats[0].Score != 400 {
 		t.Errorf("the game does not go on: %+v", v)
 	}
 	if files, err := filepath.Glob(filepath.Join(p.saves, "*")); err != nil || len(files) != 1 {

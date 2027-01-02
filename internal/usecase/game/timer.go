@@ -2,122 +2,25 @@ package game
 
 import (
 	"errors"
-	"fmt"
 	"time"
+
+	"svoyak/internal/entity"
 )
 
-// This file is about the clock: how long the phases of a room last, the one
-// timer that moves the game on by itself, and how the showman holds it.
+// This file is about the clock: the one timer that moves the game on by itself,
+// and how the showman holds it. How long the phases last is set in entity.Config.
 
 var (
 	errPaused       = errors.New("Игра на паузе")
 	errStopping     = errors.New("Сервер останавливается")
 	errTimerGone    = errors.New("Этот таймер уже закончился")
 	errTimeAddedMax = errors.New("Больше времени к этому таймеру не добавить — поставьте паузу")
-	errTimerPreset  = errors.New("Неизвестный набор таймеров")
-	errTimerCustom  = errors.New("Укажите свои значения таймеров")
-	errTimerRange   = errors.New("Недопустимое время")
 )
 
 const (
 	addTimeStep = 10 * time.Second
 	maxAddTime  = 2 * time.Minute // к одному таймеру за всё время
 )
-
-// ---- настройка при создании комнаты ----
-
-// timerField связывает одну настройку с её значением в Config. Числа — секунды.
-type timerField struct {
-	label      string
-	value      func(*TimerValues) *int
-	time       func(*Config) *time.Duration
-	fast, slow int
-	low, high  int
-}
-
-func timerFields() []timerField {
-	return []timerField{
-		{
-			label: "время на кнопку", fast: 3, slow: 8, low: 2, high: 60,
-			value: func(v *TimerValues) *int { return &v.Button },
-			time:  func(c *Config) *time.Duration { return &c.ButtonTime },
-		},
-		{
-			label: "устный ответ", fast: 12, slow: 35, low: 5, high: 300,
-			value: func(v *TimerValues) *int { return &v.Answer },
-			time:  func(c *Config) *time.Duration { return &c.AnswerTime },
-		},
-		{
-			label: "показ правильного ответа", fast: 4, slow: 8, low: 2, high: 60,
-			value: func(v *TimerValues) *int { return &v.AnswerShow },
-			time:  func(c *Config) *time.Duration { return &c.AnswerShowTime },
-		},
-		{
-			label: "письменный ответ", fast: 20, slow: 60, low: 10, high: 600,
-			value: func(v *TimerValues) *int { return &v.Written },
-			time:  func(c *Config) *time.Duration { return &c.WrittenTime },
-		},
-		{
-			label: "ставка в финале", fast: 20, slow: 45, low: 10, high: 300,
-			value: func(v *TimerValues) *int { return &v.FinalStake },
-			time:  func(c *Config) *time.Duration { return &c.FinalStakeTime },
-		},
-		{
-			label: "ответ в финале", fast: 30, slow: 90, low: 10, high: 600,
-			value: func(v *TimerValues) *int { return &v.Final },
-			time:  func(c *Config) *time.Duration { return &c.FinalTime },
-		},
-	}
-}
-
-// TimerOptions — что предложить при создании комнаты. «Обычно» — сами cfg.
-func (cfg Config) TimerOptions() TimerOptions {
-	fast := TimerPresetView{Preset: TimersFast}
-	normal := TimerPresetView{Preset: TimersNormal}
-	slow := TimerPresetView{Preset: TimersSlow}
-	var o TimerOptions
-	for _, f := range timerFields() {
-		*f.value(&fast.Values) = f.fast
-		*f.value(&normal.Values) = int(*f.time(&cfg) / time.Second)
-		*f.value(&slow.Values) = f.slow
-		*f.value(&o.Min) = f.low
-		*f.value(&o.Max) = f.high
-	}
-	o.Presets = []TimerPresetView{fast, normal, slow}
-	return o
-}
-
-// WithTimers применяет настройки комнаты к таймингам сервера. Без настроек
-// тайминги остаются прежними.
-func (cfg Config) WithTimers(s *TimerSettings) (Config, error) {
-	if s == nil {
-		return cfg, nil
-	}
-	cfg.ManualAnswer = s.ManualAnswer
-	if s.Preset == TimersCustom && s.Custom == nil {
-		return cfg, errTimerCustom
-	}
-	for _, f := range timerFields() {
-		var seconds int
-		switch s.Preset {
-		case TimersNormal:
-			continue
-		case TimersFast:
-			seconds = f.fast
-		case TimersSlow:
-			seconds = f.slow
-		case TimersCustom:
-			seconds = *f.value(s.Custom)
-			if seconds < f.low || seconds > f.high {
-				return cfg, fmt.Errorf("%w: %s — от %d до %d с", errTimerRange, f.label, f.low, f.high)
-			}
-		default:
-			return cfg, errTimerPreset
-		}
-		*f.time(&cfg) = time.Duration(seconds) * time.Second
-	}
-	return cfg, nil
-}
 
 // ---- таймер фазы ----
 
@@ -205,7 +108,7 @@ func worksOnPause(t ActionType) bool {
 }
 
 func (r *Room) onPause(Action) error {
-	if r.inPhase(PhaseLobby, PhaseGameOver) {
+	if r.inPhase(entity.PhaseLobby, entity.PhaseGameOver) {
 		return errWrongPhase
 	}
 	if r.paused {
@@ -218,7 +121,7 @@ func (r *Room) onPause(Action) error {
 
 // hold puts the game on pause, if there is one to pause.
 func (r *Room) hold() {
-	if r.paused || r.inPhase(PhaseLobby, PhaseGameOver) {
+	if r.paused || r.inPhase(entity.PhaseLobby, entity.PhaseGameOver) {
 		return
 	}
 	r.holdTimer()

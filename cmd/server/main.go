@@ -21,8 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/httpapi"
-	"svoyak/internal/usecase/game"
 	"svoyak/web"
 )
 
@@ -62,7 +62,7 @@ func main() {
 		"файл с ключом хозяина («-» — stdin): без ключа нельзя загружать пакеты, создавать комнаты и видеть их список")
 	flag.StringVar(&f.instance, "instance", "",
 		"метка запуска, которую вернёт GET /api/host: по ней скрипт узнаёт свой сервер")
-	flag.DurationVar(&f.offlineTimeout, "offline-timeout", game.DefaultConfig().OfflineTimeout,
+	flag.DurationVar(&f.offlineTimeout, "offline-timeout", entity.DefaultConfig().OfflineTimeout,
 		"сколько ждать отключившегося, прежде чем освободить его место, например 5m или 90s")
 	flag.Parse()
 
@@ -144,8 +144,8 @@ func closeRoot(root *os.Root) {
 	}
 }
 
-func gameConfig(offlineTimeout time.Duration) (game.Config, error) {
-	config := game.DefaultConfig()
+func gameConfig(offlineTimeout time.Duration) (entity.Config, error) {
+	config := entity.DefaultConfig()
 	config.OfflineTimeout = offlineTimeout
 	if offlineTimeout < minOfflineTimeout {
 		return config, fmt.Errorf("%w: %v, нужно не меньше %v: столько занимает перезагрузка страницы",

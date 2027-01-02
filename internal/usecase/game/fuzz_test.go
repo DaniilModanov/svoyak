@@ -72,8 +72,8 @@ func FuzzRoom(f *testing.F) {
 		r := NewRoom("fuzz", "", &Pack{ID: "fuzz", Archive: &siq.Archive{Package: pkg}}, 3, frozenConfig())
 		defer r.Close()
 
-		g := &fuzzGame{t: t, r: r, host: join(t, r, "Ведущий", RoleShowman)}
-		g.clients = []*Client{g.host, join(t, r, "Аня", RolePlayer), join(t, r, "Боря", RolePlayer)}
+		g := &fuzzGame{t: t, r: r, host: join(t, r, "Ведущий", entity.RoleShowman)}
+		g.clients = []*Client{g.host, join(t, r, "Аня", entity.RolePlayer), join(t, r, "Боря", entity.RolePlayer)}
 		if err := r.Do(g.host, Action{Type: ActionStart}); err != nil {
 			t.Fatalf("start: %v", err)
 		}
@@ -119,10 +119,10 @@ func (g *fuzzGame) playRound() bool {
 	g.r.mu.Lock()
 	phase, rd := g.r.phase, g.r.round()
 	g.r.mu.Unlock()
-	if phase == PhaseGameOver {
+	if phase == entity.PhaseGameOver {
 		return false
 	}
-	if phase == PhaseChoose && rd != nil {
+	if phase == entity.PhaseChoose && rd != nil {
 		// Pick a question still on the board, secret ones first so
 		// that transfer and numberOptions get exercised.
 		for _, k := range pickOrder(rd) {
@@ -148,7 +148,7 @@ func (g *fuzzGame) playSecret() {
 		to = sec.candidates[0]
 	}
 	r.mu.Unlock()
-	if phase == PhaseSecretTransfer && to >= 0 {
+	if phase == entity.PhaseSecretTransfer && to >= 0 {
 		g.try(Action{Type: ActionTransfer, Seat: to})
 	}
 
@@ -159,7 +159,7 @@ func (g *fuzzGame) playSecret() {
 		price, ok = sec.options[0], true
 	}
 	r.mu.Unlock()
-	if phase == PhaseSecretPrice && ok {
+	if phase == entity.PhaseSecretPrice && ok {
 		g.try(Action{Type: ActionSecretPrice, Amount: price})
 	}
 }

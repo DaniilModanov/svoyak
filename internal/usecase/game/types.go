@@ -7,41 +7,9 @@
 package game
 
 import (
-	"time"
-
+	"svoyak/internal/entity"
 	"svoyak/internal/siq"
 )
-
-// Config задаёт тайминги игры.
-type Config struct {
-	IntroTime      time.Duration `json:"introTime"`      // заставка раунда
-	ButtonTime     time.Duration `json:"buttonTime"`     // окно для нажатия кнопки после чтения
-	AnswerTime     time.Duration `json:"answerTime"`     // время на устный ответ
-	AnswerShowTime time.Duration `json:"answerShowTime"` // показ правильного ответа
-	WrittenTime    time.Duration `json:"writtenTime"`    // письменный ответ на «вопрос для всех»
-	FinalStakeTime time.Duration `json:"finalStakeTime"` // ставки в финале
-	FinalTime      time.Duration `json:"finalTime"`      // письменный ответ в финале
-	FalseStart     time.Duration `json:"falseStart"`     // блокировка кнопки за фальстарт
-	// OfflineTimeout — сколько ждать отключившегося, прежде чем освободить его место.
-	// Это настройка сервера, а не комнаты, поэтому с комнатой она не сохраняется.
-	OfflineTimeout time.Duration `json:"-"`
-	ManualAnswer   bool          `json:"manualAnswer"` // время на устный ответ показывается, но решает ведущий
-}
-
-// DefaultConfig — тайминги по умолчанию.
-func DefaultConfig() Config {
-	return Config{
-		IntroTime:      4 * time.Second,
-		ButtonTime:     5 * time.Second,
-		AnswerTime:     20 * time.Second,
-		AnswerShowTime: 5 * time.Second,
-		WrittenTime:    30 * time.Second,
-		FinalStakeTime: 30 * time.Second,
-		FinalTime:      45 * time.Second,
-		FalseStart:     time.Second,
-		OfflineTimeout: 5 * time.Minute,
-	}
-}
 
 // Pack — загруженный пакет вопросов.
 type Pack struct {
@@ -51,36 +19,6 @@ type Pack struct {
 
 // Name — название пакета.
 func (p *Pack) Name() string { return p.Archive.Package.Name }
-
-// Role — роль участника комнаты.
-type Role string
-
-// Роли участников.
-const (
-	RoleShowman Role = "showman"
-	RolePlayer  Role = "player"
-	RoleViewer  Role = "viewer"
-)
-
-// Phase — фаза игры, состояние автомата из flow.go.
-type Phase string
-
-// Фазы игры.
-const (
-	PhaseLobby          Phase = "lobby"
-	PhaseRoundIntro     Phase = "roundIntro"
-	PhaseChoose         Phase = "choose"
-	PhaseSecretTransfer Phase = "secretTransfer"
-	PhaseSecretPrice    Phase = "secretPrice"
-	PhaseAuction        Phase = "auction"
-	PhaseQuestion       Phase = "question"
-	PhaseWritten        Phase = "written"
-	PhaseWrittenJudge   Phase = "writtenJudge"
-	PhaseAnswer         Phase = "answer"
-	PhaseFinalRemove    Phase = "finalRemove"
-	PhaseFinalStake     Phase = "finalStake"
-	PhaseGameOver       Phase = "gameOver"
-)
 
 // ActionType — вид действия клиента.
 type ActionType string
@@ -126,58 +64,17 @@ const (
 	BidRaise BidKind = "raise"
 )
 
-// TimerPreset — набор таймеров комнаты.
-type TimerPreset string
-
-// Наборы таймеров.
-const (
-	TimersFast   TimerPreset = "fast"
-	TimersNormal TimerPreset = "normal"
-	TimersSlow   TimerPreset = "slow"
-	TimersCustom TimerPreset = "custom"
-)
-
-// TimerSettings — таймеры, выбранные при создании комнаты.
-type TimerSettings struct {
-	Preset       TimerPreset  `json:"preset"`
-	Custom       *TimerValues `json:"custom,omitempty"` // только для TimersCustom
-	ManualAnswer bool         `json:"manualAnswer"`     // время на устный ответ вышло — решает ведущий
-}
-
-// TimerValues — длительности в секундах.
-type TimerValues struct {
-	Button     int `json:"button"`     // нажать кнопку после чтения
-	Answer     int `json:"answer"`     // устный ответ
-	AnswerShow int `json:"answerShow"` // показ правильного ответа
-	Written    int `json:"written"`    // письменный ответ, кроме времени на чтение
-	FinalStake int `json:"finalStake"` // ставка в финале
-	Final      int `json:"final"`      // ответ в финале, кроме времени на чтение
-}
-
-// TimerOptions — готовые наборы таймеров и границы своих значений.
-type TimerOptions struct {
-	Presets []TimerPresetView `json:"presets"`
-	Min     TimerValues       `json:"min"`
-	Max     TimerValues       `json:"max"`
-}
-
-// TimerPresetView — готовый набор таймеров.
-type TimerPresetView struct {
-	Preset TimerPreset `json:"preset"`
-	Values TimerValues `json:"values"`
-}
-
 // Action — команда клиента. Набор полей зависит от Type.
 type Action struct {
-	Type     ActionType `json:"type"`
-	Role     Role       `json:"role,omitempty"`
-	Seat     int        `json:"seat,omitempty"`
-	Theme    int        `json:"theme,omitempty"`
-	Question int        `json:"question,omitempty"`
-	Amount   int        `json:"amount,omitempty"`
-	Kind     BidKind    `json:"kind,omitempty"`
-	Text     string     `json:"text,omitempty"`
-	Correct  bool       `json:"correct,omitempty"`
+	Type     ActionType  `json:"type"`
+	Role     entity.Role `json:"role,omitempty"`
+	Seat     int         `json:"seat,omitempty"`
+	Theme    int         `json:"theme,omitempty"`
+	Question int         `json:"question,omitempty"`
+	Amount   int         `json:"amount,omitempty"`
+	Kind     BidKind     `json:"kind,omitempty"`
+	Text     string      `json:"text,omitempty"`
+	Correct  bool        `json:"correct,omitempty"`
 	// Name and Online are what the showman saw when freeing a seat. By the time
 	// the action arrives, the player may be back or the seat may be someone else's.
 	Name   string `json:"name,omitempty"`
@@ -197,7 +94,7 @@ type View struct {
 	ServerNow int64         `json:"serverNow"`
 	Room      RoomInfo      `json:"room"`
 	Me        MeView        `json:"me"`
-	Phase     Phase         `json:"phase"`
+	Phase     entity.Phase  `json:"phase"`
 	HostID    string        `json:"hostId"`
 	Showman   *Person       `json:"showman"`
 	Seats     []SeatView    `json:"seats"`
@@ -226,33 +123,33 @@ type View struct {
 
 // RoomInfo — сведения о комнате для списка на главной.
 type RoomInfo struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	HasPassword bool   `json:"hasPassword"`
-	PackName    string `json:"packName"`
-	Players     int    `json:"players"`
-	MaxPlayers  int    `json:"maxPlayers"`
-	HasShowman  bool   `json:"hasShowman"`
-	Phase       Phase  `json:"phase"`
-	Online      int    `json:"online"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	HasPassword bool         `json:"hasPassword"`
+	PackName    string       `json:"packName"`
+	Players     int          `json:"players"`
+	MaxPlayers  int          `json:"maxPlayers"`
+	HasShowman  bool         `json:"hasShowman"`
+	Phase       entity.Phase `json:"phase"`
+	Online      int          `json:"online"`
 }
 
 // MeView — кто такой сам клиент.
 type MeView struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Role   Role   `json:"role"`
-	Seat   int    `json:"seat"`
-	IsHost bool   `json:"isHost"`
+	ID     string      `json:"id"`
+	Name   string      `json:"name"`
+	Role   entity.Role `json:"role"`
+	Seat   int         `json:"seat"`
+	IsHost bool        `json:"isHost"`
 	// Left is set while the client is without the place they lost.
 	Left *LeftView `json:"left,omitempty"`
 }
 
 // LeftView — какого места лишился клиент, пока его не было.
 type LeftView struct {
-	Role      Role `json:"role"`
-	ByShowman bool `json:"byShowman"` // место освободил ведущий, а не таймаут
-	Score     int  `json:"score"`     // вернётся, если снова сесть за стол
+	Role      entity.Role `json:"role"`
+	ByShowman bool        `json:"byShowman"` // место освободил ведущий, а не таймаут
+	Score     int         `json:"score"`     // вернётся, если снова сесть за стол
 }
 
 // Person — ведущий или зритель.

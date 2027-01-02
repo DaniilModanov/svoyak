@@ -27,8 +27,8 @@ import (
 	"testing/fstest"
 	"testing/synctest"
 
+	"svoyak/internal/entity"
 	"svoyak/internal/httpapi"
-	"svoyak/internal/usecase/game"
 )
 
 // pinnedPack is played by the saved games in testdata/saves. They know it by
@@ -239,7 +239,7 @@ func newBench(t *testing.T, opt *httpapi.Options) *bench {
 		opt.UploadDir = t.TempDir()
 	}
 	opt.Static = fstest.MapFS{"index.html": {Data: []byte("the page")}}
-	opt.Game = game.DefaultConfig()
+	opt.Game = entity.DefaultConfig()
 	opt.ClientIPHeader = ipHeader
 	srv, err := httpapi.New(opt)
 	if err != nil {

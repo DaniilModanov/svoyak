@@ -45,8 +45,8 @@ func numberSet(minimum, maximum, step int) entity.Param {
 }
 
 // frozenConfig has timers so long that nothing fires on its own during a test.
-func frozenConfig() Config {
-	cfg := DefaultConfig()
+func frozenConfig() entity.Config {
+	cfg := entity.DefaultConfig()
 	for _, d := range []*time.Duration{
 		&cfg.IntroTime, &cfg.ButtonTime, &cfg.AnswerTime, &cfg.AnswerShowTime,
 		&cfg.WrittenTime, &cfg.FinalStakeTime, &cfg.FinalTime, &cfg.OfflineTimeout,
@@ -57,7 +57,7 @@ func frozenConfig() Config {
 }
 
 // join adds a participant to the room.
-func join(t *testing.T, r *Room, name string, role Role) *Client {
+func join(t *testing.T, r *Room, name string, role entity.Role) *Client {
 	t.Helper()
 	c, err := r.Join(name, role, "")
 	if err != nil {
@@ -87,9 +87,9 @@ func newGame(t *testing.T, players int, qs []entity.Question, finalThemes int) *
 	r := NewRoom(pkg.Name, "", &Pack{ID: pkg.Name, Archive: &siq.Archive{Package: pkg}}, players, frozenConfig())
 	t.Cleanup(r.Close)
 
-	g := &game{t: t, r: r, host: join(t, r, "Ведущий", RoleShowman)}
+	g := &game{t: t, r: r, host: join(t, r, "Ведущий", entity.RoleShowman)}
 	for i := range players {
-		c := join(t, r, "Игрок"+string(rune('1'+i)), RolePlayer)
+		c := join(t, r, "Игрок"+string(rune('1'+i)), entity.RolePlayer)
 		if seat := g.seat(c); seat != i {
 			t.Fatalf("player %d got seat %d", i, seat)
 		}
@@ -97,7 +97,7 @@ func newGame(t *testing.T, players int, qs []entity.Question, finalThemes int) *
 	}
 	g.ok(g.host, Action{Type: ActionStart})
 	g.ok(g.host, Action{Type: ActionNext}) // round intro → choose
-	g.wantPhase(PhaseChoose)
+	g.wantPhase(entity.PhaseChoose)
 	g.setChooser(0)
 	return g
 }
@@ -172,13 +172,13 @@ func (g *game) fails(c *Client, a Action, wantErr string) {
 	}
 }
 
-func (g *game) phase() Phase {
-	var p Phase
+func (g *game) phase() entity.Phase {
+	var p entity.Phase
 	g.with(func(r *Room) { p = r.phase })
 	return p
 }
 
-func (g *game) wantPhase(want Phase) {
+func (g *game) wantPhase(want entity.Phase) {
 	g.t.Helper()
 	if got := g.phase(); got != want {
 		g.t.Fatalf("phase = %q, want %q", got, want)
@@ -234,7 +234,7 @@ func TestButton(t *testing.T) {
 	p := g.players
 	g.setChooser(2) // so that "the right answerer chooses next" is observable
 	g.pick(0)
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 
 	// False start: buzzing while the question is being read blocks the button for FalseStart.
 	before := time.Now()
@@ -266,7 +266,7 @@ func TestButton(t *testing.T) {
 	g.fails(p[1], Action{Type: ActionJudge, Correct: true}, "только ведущий")
 	g.ok(g.host, Action{Type: ActionJudge, Correct: false})
 	g.wantScores(0, -100, 0)
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	g.fails(p[1], Action{Type: ActionBuzz}, "уже отвечали")
 
 	// The block expires; the player who false-started may buzz now.
@@ -279,9 +279,9 @@ func TestButton(t *testing.T) {
 	// Right answer: plus price, the answerer chooses next.
 	g.ok(g.host, Action{Type: ActionJudge, Correct: true})
 	g.wantScores(100, -100, 0)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 	g.ok(g.host, Action{Type: ActionNext})
-	g.wantPhase(PhaseChoose)
+	g.wantPhase(entity.PhaseChoose)
 	g.with(func(r *Room) {
 		if r.chooser != 0 {
 			t.Errorf("chooser = %d, want 0 (last right answer)", r.chooser)
@@ -302,7 +302,7 @@ func TestButtonNobodyLeft(t *testing.T) {
 	}
 	// Everyone tried and failed: the answer is shown.
 	g.wantScores(-100, -100)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 }
 
 // ---- secret ----
@@ -312,7 +312,7 @@ func TestSecret(t *testing.T) {
 	g := newGame(t, 3, []entity.Question{question(300, entity.QSecret), question(100, "")}, 0)
 	p := g.players
 	g.pick(0)
-	g.wantPhase(PhaseSecretTransfer)
+	g.wantPhase(entity.PhaseSecretTransfer)
 
 	g.with(func(r *Room) {
 		if got := r.sec.candidates; len(got) != 2 || slices.Contains(got, 0) {
@@ -324,7 +324,7 @@ func TestSecret(t *testing.T) {
 	g.ok(p[0], Action{Type: ActionTransfer, Seat: 2})
 
 	// No numberSet: the question's own price, and only the recipient answers.
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	if pr := g.price(); pr != 300 {
 		t.Fatalf("price = %d, want 300", pr)
 	}
@@ -338,7 +338,7 @@ func TestSecret(t *testing.T) {
 	}
 	g.ok(g.host, Action{Type: ActionJudge, Correct: false})
 	g.wantScores(0, 0, -300)
-	g.wantPhase(PhaseAnswer) // a fixed answerer gets one try
+	g.wantPhase(entity.PhaseAnswer) // a fixed answerer gets one try
 }
 
 func TestSecretSelectionModeAny(t *testing.T) {
@@ -352,7 +352,7 @@ func TestSecretSelectionModeAny(t *testing.T) {
 		}
 	})
 	g.ok(g.players[0], Action{Type: ActionTransfer, Seat: 0})
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 }
 
 func TestSecretPublicPrice(t *testing.T) {
@@ -362,7 +362,7 @@ func TestSecretPublicPrice(t *testing.T) {
 	p := g.players
 	g.pick(0)
 	g.ok(p[0], Action{Type: ActionTransfer, Seat: 1})
-	g.wantPhase(PhaseSecretPrice)
+	g.wantPhase(entity.PhaseSecretPrice)
 	g.with(func(r *Room) {
 		if got := r.sec.options; len(got) != 3 || got[0] != 100 || got[2] != 300 {
 			t.Errorf("options = %v, want [100 200 300]", got)
@@ -371,7 +371,7 @@ func TestSecretPublicPrice(t *testing.T) {
 	g.fails(p[2], Action{Type: ActionSecretPrice, Amount: 200}, "не ваш ход")
 	g.fails(p[1], Action{Type: ActionSecretPrice, Amount: 250}, "предложенных цен")
 	g.ok(p[1], Action{Type: ActionSecretPrice, Amount: 200})
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	if pr := g.price(); pr != 200 {
 		t.Fatalf("price = %d, want 200", pr)
 	}
@@ -385,7 +385,7 @@ func TestSecretFixedNumberSet(t *testing.T) {
 	q := question(300, entity.QSecret, numberSet(700, 700, 0))
 	g := newGame(t, 2, []entity.Question{q, question(100, "")}, 0)
 	g.pick(0) // two players: the only candidate gets it automatically
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	if pr := g.price(); pr != 700 {
 		t.Fatalf("price = %d, want 700 (min == max)", pr)
 	}
@@ -398,7 +398,7 @@ func TestSecretNoQuestion(t *testing.T) {
 	g.ok(g.players[0], Action{Type: ActionTransfer, Seat: 2})
 	// The recipient just gets the price; the answer is shown.
 	g.wantScores(0, 0, 400)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 }
 
 // ---- auction ----
@@ -409,7 +409,7 @@ func TestAuctionRaiseAndAllIn(t *testing.T) {
 	p := g.players
 	g.setScores(1000, 500, 300)
 	g.pick(0)
-	g.wantPhase(PhaseAuction)
+	g.wantPhase(entity.PhaseAuction)
 
 	g.fails(p[0], Action{Type: ActionBid, Kind: BidPass}, "Первую ставку пропустить нельзя")
 	g.fails(p[1], Action{Type: ActionBid, Kind: BidRaise, Amount: 300}, "не ваш ход")
@@ -427,7 +427,7 @@ func TestAuctionRaiseAndAllIn(t *testing.T) {
 	g.ok(p[0], Action{Type: ActionBid, Kind: BidAllIn})
 
 	// Nobody can outbid 1000: seat 0 wins and answers for 1000.
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	if pr := g.price(); pr != 1000 {
 		t.Fatalf("price = %d, want 1000", pr)
 	}
@@ -445,11 +445,11 @@ func TestAuctionAllInOverAllIn(t *testing.T) {
 	p := g.players
 	g.setScores(500, 1000)
 	g.pick(0)
-	g.wantPhase(PhaseAuction)
+	g.wantPhase(entity.PhaseAuction)
 	g.ok(p[0], Action{Type: ActionBid, Kind: BidAllIn})
 	g.fails(p[1], Action{Type: ActionBid, Kind: BidRaise, Amount: 900}, "После ва-банка")
 	g.ok(p[1], Action{Type: ActionBid, Kind: BidAllIn})
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	if pr := g.price(); pr != 1000 {
 		t.Fatalf("price = %d, want 1000", pr)
 	}
@@ -468,7 +468,7 @@ func TestAuctionAllPass(t *testing.T) {
 	g.ok(p[1], Action{Type: ActionBid, Kind: BidPass})
 	g.ok(p[2], Action{Type: ActionBid, Kind: BidPass})
 	// Everyone else passed: the nominal bid wins.
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	if pr := g.price(); pr != 200 {
 		t.Fatalf("price = %d, want 200", pr)
 	}
@@ -492,7 +492,7 @@ func TestNoRisk(t *testing.T) {
 	t.Parallel()
 	g := newGame(t, 3, []entity.Question{question(200, entity.QNoRisk), question(100, entity.QNoRisk)}, 0)
 	g.pick(0)
-	g.wantPhase(PhaseQuestion)
+	g.wantPhase(entity.PhaseQuestion)
 	if pr := g.price(); pr != 400 {
 		t.Fatalf("price = %d, want doubled 400", pr)
 	}
@@ -502,7 +502,7 @@ func TestNoRisk(t *testing.T) {
 	}
 	g.ok(g.host, Action{Type: ActionJudge, Correct: false})
 	g.wantScores(0, 0, 0) // no penalty
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 
 	g.ok(g.host, Action{Type: ActionNext})
 	g.setChooser(1)
@@ -517,13 +517,13 @@ func TestForAll(t *testing.T) {
 	g := newGame(t, 3, []entity.Question{question(300, entity.QForAll), question(100, "")}, 0)
 	p := g.players
 	g.pick(0)
-	g.wantPhase(PhaseWritten)
+	g.wantPhase(entity.PhaseWritten)
 	g.fails(g.host, Action{Type: ActionWriteAnswer, Text: "x"}, "недоступно")
 	g.ok(p[0], Action{Type: ActionWriteAnswer, Text: rightAnswer})
 	g.ok(p[1], Action{Type: ActionWriteAnswer, Text: "нет"})
-	g.wantPhase(PhaseWritten)
+	g.wantPhase(entity.PhaseWritten)
 	g.ok(p[2], Action{Type: ActionWriteAnswer, Text: rightAnswer})
-	g.wantPhase(PhaseWrittenJudge) // everyone answered
+	g.wantPhase(entity.PhaseWrittenJudge) // everyone answered
 
 	g.fails(p[0], Action{Type: ActionJudgeWritten, Seat: 0, Correct: true}, "только ведущий")
 	g.ok(g.host, Action{Type: ActionJudgeWritten, Seat: 0, Correct: true})
@@ -531,7 +531,7 @@ func TestForAll(t *testing.T) {
 	g.wantScores(0, 0, 0) // scores change only after every verdict
 	g.ok(g.host, Action{Type: ActionJudgeWritten, Seat: 2, Correct: true})
 	g.wantScores(300, -300, 300)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 }
 
 func TestForYourself(t *testing.T) {
@@ -549,7 +549,7 @@ func TestForYourself(t *testing.T) {
 	}
 	g.ok(g.host, Action{Type: ActionJudge, Correct: false})
 	g.wantScores(0, -200, 0)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 }
 
 // ---- final ----
@@ -560,9 +560,9 @@ func TestFinal(t *testing.T) {
 	p := g.players
 	g.setScores(500, 300, 0)
 	g.ok(g.host, Action{Type: ActionNextRound})
-	g.wantPhase(PhaseRoundIntro)
+	g.wantPhase(entity.PhaseRoundIntro)
 	g.ok(g.host, Action{Type: ActionNext})
-	g.wantPhase(PhaseFinalRemove)
+	g.wantPhase(entity.PhaseFinalRemove)
 
 	// Only players with a positive score play; the lowest removes first.
 	g.with(func(r *Room) {
@@ -579,7 +579,7 @@ func TestFinal(t *testing.T) {
 	g.ok(p[0], Action{Type: ActionRemoveTheme, Theme: 2})
 
 	// One theme is left: stakes.
-	g.wantPhase(PhaseFinalStake)
+	g.wantPhase(entity.PhaseFinalStake)
 	g.with(func(r *Room) {
 		if r.fin.theme != 1 {
 			t.Fatalf("final theme = %d, want 1", r.fin.theme)
@@ -589,21 +589,21 @@ func TestFinal(t *testing.T) {
 	g.fails(p[0], Action{Type: ActionStake, Amount: 0}, "от 1 до вашего счёта")
 	g.fails(p[0], Action{Type: ActionStake, Amount: 501}, "от 1 до вашего счёта")
 	g.ok(p[0], Action{Type: ActionStake, Amount: 400})
-	g.wantPhase(PhaseFinalStake)
+	g.wantPhase(entity.PhaseFinalStake)
 	g.ok(p[1], Action{Type: ActionStake, Amount: 300})
 
 	// All stakes are in: written answers.
-	g.wantPhase(PhaseWritten)
+	g.wantPhase(entity.PhaseWritten)
 	g.fails(p[2], Action{Type: ActionWriteAnswer, Text: "x"}, "недоступно")
 	g.ok(p[0], Action{Type: ActionWriteAnswer, Text: rightAnswer})
 	g.ok(p[1], Action{Type: ActionWriteAnswer, Text: "нет"})
-	g.wantPhase(PhaseWrittenJudge)
+	g.wantPhase(entity.PhaseWrittenJudge)
 	g.ok(g.host, Action{Type: ActionJudgeWritten, Seat: 0, Correct: true})
 	g.ok(g.host, Action{Type: ActionJudgeWritten, Seat: 1, Correct: false})
 	g.wantScores(900, 0, 0)
-	g.wantPhase(PhaseAnswer)
+	g.wantPhase(entity.PhaseAnswer)
 	g.ok(g.host, Action{Type: ActionNext})
-	g.wantPhase(PhaseGameOver)
+	g.wantPhase(entity.PhaseGameOver)
 }
 
 func TestFinalSkippedWithoutPositiveScores(t *testing.T) {
@@ -612,7 +612,7 @@ func TestFinalSkippedWithoutPositiveScores(t *testing.T) {
 	g.setScores(0, -100)
 	g.ok(g.host, Action{Type: ActionNextRound})
 	g.ok(g.host, Action{Type: ActionNext})
-	g.wantPhase(PhaseGameOver)
+	g.wantPhase(entity.PhaseGameOver)
 }
 
 func TestFinalMissingStakesDefaultToOne(t *testing.T) {
@@ -621,10 +621,10 @@ func TestFinalMissingStakesDefaultToOne(t *testing.T) {
 	g.setScores(500, 300)
 	g.ok(g.host, Action{Type: ActionNextRound})
 	g.ok(g.host, Action{Type: ActionNext})
-	g.wantPhase(PhaseFinalStake) // a single theme: nothing to remove
+	g.wantPhase(entity.PhaseFinalStake) // a single theme: nothing to remove
 	g.ok(g.players[0], Action{Type: ActionStake, Amount: 200})
 	g.ok(g.host, Action{Type: ActionNext}) // showman stops waiting for stakes
-	g.wantPhase(PhaseWritten)
+	g.wantPhase(entity.PhaseWritten)
 	g.with(func(r *Room) {
 		if s := r.seats[1]; !s.stakeSet || s.stake != 1 {
 			t.Errorf("missing stake = %d (set %v), want 1", s.stake, s.stakeSet)
@@ -639,7 +639,7 @@ func TestViewEmptyRoom(t *testing.T) {
 	t.Parallel()
 	r := testRoom()
 	t.Cleanup(r.Close)
-	g := &game{t: t, r: r, host: join(t, r, "Ведущий", RoleShowman)}
+	g := &game{t: t, r: r, host: join(t, r, "Ведущий", entity.RoleShowman)}
 	g.checkViews()
 }
 

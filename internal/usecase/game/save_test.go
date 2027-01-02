@@ -120,11 +120,12 @@ func stages() map[string]func(t *testing.T) *game {
 func TestRestoreEveryStage(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
-	seen := map[Phase]bool{}
+	seen := map[entity.Phase]bool{}
 	t.Cleanup(func() { // after all the subtests
-		for _, p := range []Phase{
-			PhaseLobby, PhaseRoundIntro, PhaseChoose, PhaseSecretTransfer, PhaseSecretPrice, PhaseAuction, PhaseQuestion,
-			PhaseWritten, PhaseWrittenJudge, PhaseAnswer, PhaseFinalRemove, PhaseFinalStake, PhaseGameOver,
+		for _, p := range []entity.Phase{
+			entity.PhaseLobby, entity.PhaseRoundIntro, entity.PhaseChoose, entity.PhaseSecretTransfer,
+			entity.PhaseSecretPrice, entity.PhaseAuction, entity.PhaseQuestion, entity.PhaseWritten,
+			entity.PhaseWrittenJudge, entity.PhaseAnswer, entity.PhaseFinalRemove, entity.PhaseFinalStake, entity.PhaseGameOver,
 		} {
 			if !seen[p] {
 				t.Errorf("phase %q is not checked", p)
@@ -141,7 +142,7 @@ func TestRestoreEveryStage(t *testing.T) {
 				seen[phase] = true
 				mu.Unlock()
 				data := g.save()
-				if phase != PhaseLobby && phase != PhaseGameOver {
+				if phase != entity.PhaseLobby && phase != entity.PhaseGameOver {
 					g.pause() // the state to compare with
 				}
 				want := g.seen()
@@ -315,7 +316,7 @@ func TestShowmanDoesNotReturnAfterRestart(t *testing.T) {
 		g.restore(g.save())
 		_, leave := g.r.Subscribe(g.players[0])
 		defer leave()
-		sit := Action{Type: ActionSeat, Role: RoleShowman}
+		sit := Action{Type: ActionSeat, Role: entity.RoleShowman}
 		wait(awayTime - time.Second)
 		g.fails(g.players[0], sit, "Во время игры")
 		wait(2 * time.Second)
@@ -358,7 +359,7 @@ func TestRestoreFalseStart(t *testing.T) {
 		if a := g.answerer(); a != -1 {
 			t.Fatalf("answerer = %d: the button was not blocked", a)
 		}
-		time.Sleep(DefaultConfig().FalseStart)
+		time.Sleep(entity.DefaultConfig().FalseStart)
 		g.ok(g.players[0], Action{Type: ActionBuzz})
 		if a := g.answerer(); a != 0 {
 			t.Fatalf("answerer = %d, want 0", a)
@@ -370,7 +371,7 @@ func TestRestoredRoomKeepsPasswordAndFeed(t *testing.T) {
 	t.Parallel()
 	r := testRoom()
 	r.password = "тайна"
-	if _, err := r.Join("Ведущий", RoleShowman, r.password); err != nil {
+	if _, err := r.Join("Ведущий", entity.RoleShowman, r.password); err != nil {
 		t.Fatal(err)
 	}
 	s, _ := r.Save(-1)
@@ -379,7 +380,7 @@ func TestRestoredRoomKeepsPasswordAndFeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer again.Close()
-	if _, err := again.Join("Анна", RolePlayer, ""); !errors.Is(err, ErrPassword) {
+	if _, err := again.Join("Анна", entity.RolePlayer, ""); !errors.Is(err, ErrPassword) {
 		t.Errorf("join without the password: %v", err)
 	}
 	if len(again.feed) == 0 || again.feed[0] != r.feed[0] {
@@ -423,7 +424,7 @@ func TestSuspend(t *testing.T) {
 		rest := g.left()
 		time.Sleep(24 * time.Hour)
 		g.restore(g.save())
-		g.wantPhase(PhaseQuestion)
+		g.wantPhase(entity.PhaseQuestion)
 		g.wantLeft(rest)
 		g.wantScores(0, 0)
 	})
@@ -483,8 +484,8 @@ func TestRestoreRefusesDamage(t *testing.T) {
 		"no such round":        {choosing, func(s *Saved) { s.Round = 7 }},
 		"no such chooser":      {choosing, func(s *Saved) { s.Chooser = 7 }},
 		"board in the final":   {choosing, func(s *Saved) { s.Round = 1 }},
-		"phase of a question":  {choosing, func(s *Saved) { s.Phase = PhaseQuestion }},
-		"phase of the final":   {choosing, func(s *Saved) { s.Phase = PhaseFinalRemove }},
+		"phase of a question":  {choosing, func(s *Saved) { s.Phase = entity.PhaseQuestion }},
+		"phase of the final":   {choosing, func(s *Saved) { s.Phase = entity.PhaseFinalRemove }},
 		"intro without timer":  {"round intro", func(s *Saved) { s.Timer = nil }},
 		"reading, no timer":    {reading, func(s *Saved) { s.Timer = nil }},
 		"no such theme":        {reading, func(s *Saved) { s.Question.Theme = 7 }},
