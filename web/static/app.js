@@ -86,34 +86,83 @@ const formRole = (data) => /** @type {Role} */ (formText(data, 'role') || 'viewe
 
 const app = get('#app', HTMLElement);
 
+/**
+ * Хранилище браузера. Оно бывает запрещено или переполнено: тогда помним сами, пока открыта страница.
+ * @param {() => Storage} open обращение к запрещённому хранилищу — уже исключение
+ */
+function safeStorage(open) {
+  /** @type {Map<string, string>} */
+  const memory = new Map();
+  return {
+    /** @param {string} key */
+    get(key) {
+      try {
+        return memory.get(key) ?? open().getItem(key) ?? undefined;
+      } catch {
+        return;
+      }
+    },
+    /**
+     * @param {string} key
+     * @param {string} value
+     */
+    set(key, value) {
+      memory.delete(key);
+      try {
+        open().setItem(key, value);
+      } catch {
+        memory.set(key, value);
+      }
+    },
+    /** @param {string} key */
+    remove(key) {
+      memory.delete(key);
+      try {
+        open().removeItem(key);
+      } catch {
+        // Там ничего и не было.
+      }
+    },
+  };
+}
+const saved = safeStorage(() => localStorage);
+const savedInTab = safeStorage(() => sessionStorage);
+
 const store = {
   get name() {
-    return localStorage.getItem('svoyak:name') || '';
+    return saved.get('svoyak:name') || '';
   },
   set name(v) {
-    localStorage.setItem('svoyak:name', v);
+    saved.set('svoyak:name', v);
   },
   /** @param {string} id */
   token(id) {
-    return localStorage.getItem('svoyak:room:' + id);
+    return saved.get('svoyak:room:' + id);
   },
   /**
    * @param {string} id
    * @param {string} token
    */
   setToken(id, token) {
-    localStorage.setItem('svoyak:room:' + id, token);
+    saved.set('svoyak:room:' + id, token);
   },
   /** @param {string} id */
   clearToken(id) {
-    localStorage.removeItem('svoyak:room:' + id);
+    saved.remove('svoyak:room:' + id);
   },
   /** Ключ хозяина живёт, пока открыта вкладка: обычно он новый при каждом запуске сервера. */
   get hostKey() {
-    return sessionStorage.getItem('svoyak:hostKey') || '';
+    return savedInTab.get('svoyak:hostKey') || '';
   },
   set hostKey(v) {
-    sessionStorage.setItem('svoyak:hostKey', v);
+    savedInTab.set('svoyak:hostKey', v);
+  },
+  /** Звук включён, пока его не выключили. */
+  get isSoundWanted() {
+    return saved.get('svoyak:sound') !== 'off';
+  },
+  set isSoundWanted(v) {
+    saved.set('svoyak:sound', v ? 'on' : 'off');
   },
 };
 
@@ -149,8 +198,10 @@ const state = {
   answer: undefined,
   /** Номер ожидания, о готовности к которому сообщаем прямо сейчас. @type {number | undefined} */
   reporting: undefined,
-  /** Браузер уже разрешил звук: на странице был жест. */
-  isSoundOn: false,
+  /** Звук включён переключателем. */
+  isSoundWanted: store.isSoundWanted,
+  /** Браузер уже разрешил звук: на странице был жест или звук заиграл и без него. */
+  isSoundAllowed: false,
   /** Когда игру последний раз поставили на паузу или продолжили. */
   pauseChangedAt: 0,
   /** Меняется, когда уходят с экрана комнаты: ответ на прежний запрос уже не нужен. */
@@ -755,7 +806,7 @@ function retryLater(outage, id, token) {
 
 /**
  * @param {string} id
- * @param {string | null} [token] чьё место занять; по умолчанию — последнего вошедшего из этого браузера
+ * @param {string} [token] чьё место занять; по умолчанию — последнего вошедшего из этого браузера
  */
 async function openRoom(id, token = store.token(id)) {
   if (!token) {
@@ -821,7 +872,6 @@ function connect(id, token, clientId) {
         <div class="remote-line"><div id="r-me"></div><div class="remote-left" id="r-left"></div></div>
         <div class="timer"><div></div></div>
       </div>
-      <button class="btn sound" id="soundBtn" data-ui="sound" ${state.isSoundOn ? 'hidden' : ''}>Включить звук</button>
       <div class="host-controls" id="r-host"></div>
       <div class="vote" id="r-vote"></div>
       <div class="actions-body" id="r-actions"></div>
@@ -1184,6 +1234,12 @@ const mediaPlayers = {
  */
 const heldMedia = new Set();
 
+/**
+ * Медиа, которое браузер не дал запустить без жеста.
+ * @type {Set<HTMLMediaElement>}
+ */
+const blockedMedia = new Set();
+
 /** @param {HTMLMediaElement} element */
 function hold(element) {
   heldMedia.add(element);
@@ -1197,8 +1253,13 @@ async function play(element) {
     // Запуск нужен и на паузе: им жест разрешает звук этому элементу.
     if (state.view?.paused) hold(element);
     await started;
-  } catch {
-    // Жеста ещё не было: остаются «Включить звук» и кнопки проигрывателя.
+    // Видео без звука браузер играет и до жеста: это ещё не разрешение.
+    if (!element.muted) noteSound(true);
+  } catch (error) {
+    // Остальные ошибки — не запрет: запуск прервала пауза или файл не загрузился.
+    if (!(error instanceof DOMException) || error.name !== 'NotAllowedError') return;
+    blockedMedia.add(element);
+    noteSound(false);
   }
 }
 
@@ -1281,6 +1342,7 @@ function setFiles(wanted, key) {
     else file.element.removeAttribute('src'); // картинка прошлого вопроса не должна занимать канал
   }
   heldMedia.clear();
+  blockedMedia.clear();
   Object.assign(files, { key, isStarted: false, list: [] });
   for (const { kind, url = '' } of wanted) {
     files.list.push(openFile(/** @type {QuestionFile['kind']} */ (kind), url));
@@ -1325,6 +1387,11 @@ function preparePlayer(player) {
   player.className = player instanceof HTMLVideoElement ? 'q-media' : 'q-audio';
   player.controls = true;
   player.preload = 'auto';
+  player.muted = !state.isSoundWanted;
+  // Звук выключили или включили кнопкой самого проигрывателя: переключатель говорит то же.
+  player.addEventListener('volumechange', () => {
+    if (player.muted === state.isSoundWanted) setSound(!player.muted);
+  });
   if (player instanceof HTMLVideoElement) player.playsInline = true;
   for (const event of ['canplay', 'suspend']) {
     player.addEventListener(event, () => {
@@ -1481,19 +1548,67 @@ async function reportReady() {
   if (state.reporting === timer) state.reporting = undefined;
 }
 
-/** Разрешает звук на всю игру. Работает только внутри жеста пользователя. */
-function enableSound() {
-  if (state.isSoundOn) return;
-  state.isSoundOn = true;
-  for (const element of Object.values(mediaPlayers)) {
+/** Проигрыватели всей игры и этого вопроса. */
+const allPlayers = () =>
+  [...new Set([...Object.values(mediaPlayers), ...files.list.map(({ element }) => element)])].filter(
+    (element) => element instanceof HTMLMediaElement,
+  );
+
+/** Получает у браузера разрешение на звук для всей игры. Работает только внутри жеста пользователя. */
+function allowSound() {
+  if (state.isSoundAllowed) return;
+  noteSound(true);
+  for (const element of allPlayers()) {
     if (!element.hasAttribute('src')) element.load();
-    else if (element.paused && !element.ended) {
+    else if (!files.isStarted) {
       play(element);
-      if (!files.isStarted) element.pause(); // жест засчитан, а звук начнётся вместе с отсчётом
-    }
+      element.pause(); // жест засчитан, а звук начнётся вместе с отсчётом
+    } else if (blockedMedia.has(element)) play(element);
   }
+  blockedMedia.clear();
+}
+
+/** @param {boolean} isAllowed */
+function noteSound(isAllowed) {
+  state.isSoundAllowed = isAllowed;
+  renderSound();
+}
+
+/**
+ * Включает или выключает звук и запоминает выбор. Медиа не останавливается: игра и её таймеры идут как шли.
+ * @param {boolean} isWanted
+ */
+function setSound(isWanted) {
+  state.isSoundWanted = isWanted;
+  store.isSoundWanted = isWanted;
+  for (const element of allPlayers()) element.muted = !isWanted;
+  renderSound();
+}
+
+/** Переключатель. Если звук только ждал жеста, нажатие его запускает, а не выключает. */
+function toggleSound() {
+  const isPlaying = state.isSoundWanted && state.isSoundAllowed;
+  setSound(!isPlaying);
+  allowSound();
+}
+
+/** Что написано на переключателе (в узкой шапке — в две строки, поэтому один пробел неразрывный) и что сделает нажатие. */
+const SOUND = {
+  on: ['включён', 'Выключить звук'],
+  off: ['выключен', 'Включить звук'],
+  waiting: ['ждёт нажатия', 'Браузер включит звук, когда вы нажмёте в любом месте страницы'],
+};
+
+/** Показывает на переключателе, что со звуком на самом деле. */
+function renderSound() {
   const button = find('#soundBtn', HTMLElement);
-  if (button) button.hidden = true;
+  if (!button) return;
+  const allowed = state.isSoundAllowed ? 'on' : 'waiting';
+  const now = state.isSoundWanted ? allowed : 'off';
+  const [text = '', hint = ''] = SOUND[now];
+  button.dataset['sound'] = now;
+  button.title = hint;
+  patch(button, `Звук${now === 'waiting' ? '&nbsp;' : ' '}${text}`);
 }
 
 /**
@@ -1590,6 +1705,7 @@ function renderRoom(view) {
   document.title = `${view.room.name} — Свояк`;
   const stage = get('#r-stage', HTMLElement);
   patch(get('#r-top', HTMLElement), topHtml(view));
+  renderSound();
   const shown = rendered.get(stage);
   patch(get('#r-pause', HTMLElement), pauseHtml(view));
   syncFiles(view);
@@ -1681,6 +1797,7 @@ function topHtml(view) {
   return `
     <div class="brand" aria-hidden="true">СВОЯК</div>
     <div class="info"><strong>${esc(view.room.name)}</strong><span>${esc(parts.join(' · '))}</span></div>
+    <button class="btn small sound" id="soundBtn" data-ui="sound"></button>
     <button class="btn small ghost" data-ui="invite">Пригласить</button>
     <button class="btn small" data-ui="leave">Выйти</button>`;
 }
@@ -2721,13 +2838,13 @@ function isPressClick(event) {
 }
 
 document.addEventListener('click', (event) => {
-  enableSound();
+  const ui = closest(event, '[data-ui]');
+  if (ui?.dataset['ui'] !== 'sound') allowSound(); // переключатель разрешит звук сам
   // Кнопка под пальцем могла уже смениться формой ответа, поэтому гасим click, куда бы он ни пришёл.
   if (isPressClick(event)) {
     event.preventDefault();
     return;
   }
-  const ui = closest(event, '[data-ui]');
   if (ui) {
     event.preventDefault();
     UI_ACTIONS[ui.dataset['ui'] ?? '']?.(ui.dataset);
@@ -2854,7 +2971,7 @@ const UI_ACTIONS = {
   leave() {
     location.hash = '#/';
   },
-  sound: enableSound,
+  sound: toggleSound,
   editScore,
   freeSeat: releaseSeat,
   retryFiles,
