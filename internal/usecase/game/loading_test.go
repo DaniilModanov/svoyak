@@ -45,7 +45,7 @@ func (g *game) ready(who ...*Client) {
 	g.t.Helper()
 	id := g.waitID()
 	for _, c := range who {
-		g.ok(c, Action{Type: ActionReady, Timer: id})
+		g.ok(c, entity.Action{Type: entity.ActionReady, Timer: id})
 	}
 }
 
@@ -86,7 +86,7 @@ func TestClockWaitsForEverybody(t *testing.T) {
 
 		// The first to load it gains nothing: no answer, no text, and no penalty.
 		for _, c := range p {
-			g.ok(c, Action{Type: ActionBuzz})
+			g.ok(c, entity.Action{Type: entity.ActionBuzz})
 		}
 		view := g.r.View(p[0])
 		if view.Loading.Needed || view.Question.ButtonsOpen || view.Question.Answerer != -1 {
@@ -95,8 +95,8 @@ func TestClockWaitsForEverybody(t *testing.T) {
 		if c := view.Question.Content; len(c) != 1 || c[0].URL != pictureURL {
 			t.Errorf("sent during the wait: %+v, want only what has to be loaded", c)
 		}
-		g.fails(g.host, Action{Type: ActionOpenButtons}, "ещё загружается")
-		g.fails(g.host, Action{Type: ActionNext}, "ещё загружается")
+		g.fails(g.host, entity.Action{Type: entity.ActionOpenButtons}, "ещё загружается")
+		g.fails(g.host, entity.Action{Type: entity.ActionNext}, "ещё загружается")
 
 		wait(10 * time.Second)
 		g.ready(p[1], g.host)
@@ -106,10 +106,10 @@ func TestClockWaitsForEverybody(t *testing.T) {
 		if c := g.r.View(p[0]).Question.Content; len(c) != 2 {
 			t.Errorf("sent after the wait: %+v", c)
 		}
-		g.fails(p[0], Action{Type: ActionBuzz}, "Фальстарт")
+		g.fails(p[0], entity.Action{Type: entity.ActionBuzz}, "Фальстарт")
 		wait(pictureReading)
 		g.wantLeft(5 * time.Second)
-		g.ok(p[1], Action{Type: ActionBuzz})
+		g.ok(p[1], entity.Action{Type: entity.ActionBuzz})
 		if a := g.answerer(); a != 1 {
 			t.Errorf("answerer = %d", a)
 		}
@@ -123,7 +123,7 @@ func TestSlowPlayerCosts15Seconds(t *testing.T) {
 		g.pick(0)
 		late := g.waitID()
 		g.ready(g.host, g.players[0], g.players[2])
-		g.fails(g.host, Action{Type: ActionAddTime, Timer: late}, "Больше времени")
+		g.fails(g.host, entity.Action{Type: entity.ActionAddTime, Timer: late}, "Больше времени")
 		wait(maxLoading - time.Millisecond)
 		g.wantLoading("Игрок2")
 		wait(time.Millisecond)
@@ -132,7 +132,7 @@ func TestSlowPlayerCosts15Seconds(t *testing.T) {
 		if last := feed[len(feed)-1].Text; !strings.HasSuffix(last, "не у всех: Игрок2") {
 			t.Errorf("feed: %q", last)
 		}
-		g.fails(g.players[1], Action{Type: ActionReady, Timer: late}, "уже начался")
+		g.fails(g.players[1], entity.Action{Type: entity.ActionReady, Timer: late}, "уже начался")
 		wait(pictureReading)
 		g.wantLeft(5 * time.Second) // the whole time to answer is still there
 	})
@@ -147,16 +147,16 @@ func TestReadyIsNotTrusted(t *testing.T) {
 		p := g.players
 		viewer := join(t, g.r, "Зритель", entity.RoleViewer)
 		g.r.Subscribe(viewer)
-		g.fails(p[0], Action{Type: ActionReady, Timer: g.waitID()}, "уже начался") // nothing to load yet
+		g.fails(p[0], entity.Action{Type: entity.ActionReady, Timer: g.waitID()}, "уже начался") // nothing to load yet
 		g.pick(0)
 		first := g.waitID()
 		for _, timer := range []int{0, -1, first - 1, first + 1} {
-			g.fails(p[0], Action{Type: ActionReady, Timer: timer}, "уже начался")
+			g.fails(p[0], entity.Action{Type: entity.ActionReady, Timer: timer}, "уже начался")
 		}
 		g.ready(p[0])
 		for range 5 {
-			g.fails(p[0], Action{Type: ActionReady, Timer: first}, "уже начался")
-			g.fails(viewer, Action{Type: ActionReady, Timer: first}, "уже начался")
+			g.fails(p[0], entity.Action{Type: entity.ActionReady, Timer: first}, "уже начался")
+			g.fails(viewer, entity.Action{Type: entity.ActionReady, Timer: first}, "уже начался")
 		}
 		if g.r.View(viewer).Loading.Needed {
 			t.Error("a viewer is asked to report")
@@ -164,8 +164,8 @@ func TestReadyIsNotTrusted(t *testing.T) {
 		g.wantLoading("Ведущий", "Игрок2", "Игрок3")
 
 		// Those late for the question say nothing about its answer.
-		g.ok(g.host, Action{Type: ActionSkip})
-		g.fails(p[1], Action{Type: ActionReady, Timer: first}, "уже начался")
+		g.ok(g.host, entity.Action{Type: entity.ActionSkip})
+		g.fails(p[1], entity.Action{Type: entity.ActionReady, Timer: first}, "уже начался")
 		g.wantLoading("Ведущий", "Игрок1", "Игрок2", "Игрок3")
 	})
 }
@@ -186,7 +186,7 @@ func TestPeopleComeAndGoDuringWait(t *testing.T) {
 
 		// A refreshed page has to load the picture again, even if the old one had it.
 		g.r.Subscribe(g.host)
-		g.ok(g.host, Action{Type: ActionSkip})
+		g.ok(g.host, entity.Action{Type: entity.ActionSkip})
 		g.ready(g.host, p[1], p[2])
 		off[p[1]]()
 		wait(time.Second)
@@ -228,7 +228,7 @@ func TestShowmanBeginsWithoutWaiting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, _ := loadingGame(t, "")
 		g.pick(0)
-		begin := Action{Type: ActionBegin, Timer: g.waitID()}
+		begin := entity.Action{Type: entity.ActionBegin, Timer: g.waitID()}
 		g.fails(g.players[0], begin, "только ведущий")
 		g.ok(g.host, begin)
 		g.wantStarted(pictureReading)
@@ -270,13 +270,13 @@ func TestWrittenWaits(t *testing.T) {
 		g, off := loadingGame(t, entity.QForAll)
 		p := g.players
 		g.pick(0)
-		g.fails(p[0], Action{Type: ActionWriteAnswer, Text: rightAnswer}, "ещё загружается")
-		g.fails(g.host, Action{Type: ActionNext}, "ещё загружается")
+		g.fails(p[0], entity.Action{Type: entity.ActionWriteAnswer, Text: rightAnswer}, "ещё загружается")
+		g.fails(g.host, entity.Action{Type: entity.ActionNext}, "ещё загружается")
 		g.ready(g.host, p[0], p[1])
 		off[p[2]]()
 		wait(refreshGrace)
 		g.wantStarted(pictureReading + 30*time.Second)
-		g.ok(p[0], Action{Type: ActionWriteAnswer, Text: rightAnswer})
+		g.ok(p[0], entity.Action{Type: entity.ActionWriteAnswer, Text: rightAnswer})
 		wait(pictureReading + 30*time.Second)
 		g.wantPhase(entity.PhaseWrittenJudge)
 		if g.r.View(g.host).Loading != nil {
@@ -295,18 +295,18 @@ func TestFinalWaits(t *testing.T) {
 			*q = withMedia(*q)
 		})
 		g.setScores(500, 300)
-		g.ok(g.host, Action{Type: ActionNextRound})
-		g.ok(g.host, Action{Type: ActionNext})
+		g.ok(g.host, entity.Action{Type: entity.ActionNextRound})
+		g.ok(g.host, entity.Action{Type: entity.ActionNext})
 		if v := g.r.View(g.players[0]); v.Phase != entity.PhaseFinalStake || v.Question != nil || v.Loading != nil {
 			t.Errorf("before the stakes are made: %+v", v)
 		}
-		g.ok(g.host, Action{Type: ActionNext})
-		g.fails(g.host, Action{Type: ActionNext}, "ещё загружается") // the second press of the same button
+		g.ok(g.host, entity.Action{Type: entity.ActionNext})
+		g.fails(g.host, entity.Action{Type: entity.ActionNext}, "ещё загружается") // the second press of the same button
 		g.ready(g.host, g.players[0], g.players[1])
 		g.wantStarted(pictureReading + 45*time.Second)
-		g.ok(g.host, Action{Type: ActionNext})
+		g.ok(g.host, entity.Action{Type: entity.ActionNext})
 		for i := range g.players {
-			g.ok(g.host, Action{Type: ActionJudgeWritten, Seat: i, Correct: true})
+			g.ok(g.host, entity.Action{Type: entity.ActionJudgeWritten, Seat: i, Correct: true})
 		}
 		g.wantLoading("Ведущий", "Игрок1", "Игрок2")
 		g.ready(g.host, g.players[0], g.players[1])
@@ -323,7 +323,7 @@ func TestAnswerScreenWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, _ := loadingGame(t, "")
 		g.pick(0)
-		g.ok(g.host, Action{Type: ActionSkip})
+		g.ok(g.host, entity.Action{Type: entity.ActionSkip})
 		if v := g.r.View(g.players[0]); len(v.Question.Right) == 0 || len(v.Question.AnswerContent) != 2 {
 			t.Errorf("answer during the wait: %+v", v.Question)
 		}
@@ -334,8 +334,8 @@ func TestAnswerScreenWaits(t *testing.T) {
 		g.wantPhase(entity.PhaseChoose)
 
 		g.pick(secondPick)
-		g.ok(g.host, Action{Type: ActionSkip})
-		g.ok(g.host, Action{Type: ActionNext})
+		g.ok(g.host, entity.Action{Type: entity.ActionSkip})
+		g.ok(g.host, entity.Action{Type: entity.ActionNext})
 		if g.phase() == entity.PhaseAnswer {
 			t.Error("the showman has to wait for the picture of the answer")
 		}
@@ -361,7 +361,7 @@ func TestNothingToWaitFor(t *testing.T) {
 				g, _ := onlineGame(t, 2, []entity.Question{q}, 0)
 				g.pick(0)
 				g.wantStarted(readingTime(items))
-				g.ok(g.host, Action{Type: ActionSkip})
+				g.ok(g.host, entity.Action{Type: entity.ActionSkip})
 				g.wantStarted(time.Hour)
 			})
 		})
@@ -407,12 +407,12 @@ func TestRestoredWait(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		kind  string
-		moves []Action
+		moves []entity.Action
 		full  time.Duration
 	}{
 		"question": {"", nil, pictureReading},
 		"written":  {entity.QForAll, nil, pictureReading + 30*time.Second},
-		"answer":   {"", []Action{{Type: ActionSkip}}, 8 * time.Second},
+		"answer":   {"", []entity.Action{{Type: entity.ActionSkip}}, 8 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -457,7 +457,7 @@ func TestSaveWithoutWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, _ := loadingGame(t, "")
 		g.pick(0)
-		g.ok(g.host, Action{Type: ActionBegin, Timer: g.waitID()})
+		g.ok(g.host, entity.Action{Type: entity.ActionBegin, Timer: g.waitID()})
 		wait(time.Second)
 		data := g.save()
 		if bytes.Contains(data, []byte("loading")) {

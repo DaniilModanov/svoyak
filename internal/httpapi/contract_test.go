@@ -32,7 +32,7 @@ func contractTypes() []reflect.Type {
 		reflect.TypeFor[entity.TimerValues](),
 		reflect.TypeFor[entity.TimerOptions](),
 		reflect.TypeFor[entity.TimerPresetView](),
-		reflect.TypeFor[game.Action](),
+		reflect.TypeFor[entity.Action](),
 		reflect.TypeFor[game.View](),
 		reflect.TypeFor[game.RoomInfo](),
 		reflect.TypeFor[game.MeView](),
@@ -55,7 +55,7 @@ func contractTypes() []reflect.Type {
 		reflect.TypeFor[game.ResultView](),
 		reflect.TypeFor[game.BestRoundView](),
 		reflect.TypeFor[game.BestQuestionView](),
-		reflect.TypeFor[game.FeedEntry](),
+		reflect.TypeFor[entity.FeedEntry](),
 	}
 }
 
@@ -64,7 +64,7 @@ func enumFiles() []string {
 	return []string{
 		"../entity/role.go",
 		"../entity/phase.go",
-		"../usecase/game/types.go",
+		"../entity/action.go",
 		"../entity/timers.go",
 	}
 }

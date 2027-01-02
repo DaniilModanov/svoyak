@@ -68,15 +68,15 @@ func TestSecretInvertedNumberSet(t *testing.T) {
 	host := join(t, r, "Ведущий", entity.RoleShowman)
 	join(t, r, "Аня", entity.RolePlayer)
 	join(t, r, "Боря", entity.RolePlayer)
-	do := func(a Action) {
+	do := func(a entity.Action) {
 		t.Helper()
 		if err := r.Do(host, a); err != nil {
 			t.Fatalf("%s: %v", a.Type, err)
 		}
 	}
-	do(Action{Type: ActionStart})
-	do(Action{Type: ActionNext})
-	do(Action{Type: ActionPick, Theme: 0, Question: 0})
+	do(entity.Action{Type: entity.ActionStart})
+	do(entity.Action{Type: entity.ActionNext})
+	do(entity.Action{Type: entity.ActionPick, Theme: 0, Question: 0})
 
 	r.mu.Lock()
 	phase := r.phase
@@ -86,7 +86,7 @@ func TestSecretInvertedNumberSet(t *testing.T) {
 	}
 	r.mu.Unlock()
 	if phase == entity.PhaseSecretTransfer {
-		do(Action{Type: ActionTransfer, Seat: to})
+		do(entity.Action{Type: entity.ActionTransfer, Seat: to})
 	}
 
 	r.mu.Lock()
@@ -98,7 +98,7 @@ func TestSecretInvertedNumberSet(t *testing.T) {
 	if want := []int{100, 200, 300, 400, 500}; !slices.Equal(options, want) {
 		t.Fatalf("options = %v, want %v", options, want)
 	}
-	do(Action{Type: ActionSecretPrice, Amount: 300})
+	do(entity.Action{Type: entity.ActionSecretPrice, Amount: 300})
 
 	r.mu.Lock()
 	defer r.mu.Unlock()

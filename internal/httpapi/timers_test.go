@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"svoyak/internal/entity"
-	"svoyak/internal/usecase/game"
 )
 
 // TestCreateRoomWithTimers creates rooms as the form does, with what the
@@ -57,16 +56,16 @@ func answerTime(t *testing.T, base string, host joinResp) int64 {
 	anna := joinRoom(t, base, host.RoomID, annaName)
 	for _, step := range []struct {
 		token string
-		do    game.ActionType
+		do    entity.ActionType
 	}{
-		{host.Token, game.ActionStart},
-		{host.Token, game.ActionNext},
-		{host.Token, game.ActionPick},
-		{host.Token, game.ActionOpenButtons},
-		{anna.Token, game.ActionBuzz},
+		{host.Token, entity.ActionStart},
+		{host.Token, entity.ActionNext},
+		{host.Token, entity.ActionPick},
+		{host.Token, entity.ActionOpenButtons},
+		{anna.Token, entity.ActionBuzz},
 	} {
 		action := base + "/api/rooms/" + host.RoomID + "/action"
-		body := game.Action{Type: step.do}
+		body := entity.Action{Type: step.do}
 		if code := callAs(t, caller{token: step.token}, http.MethodPost, action, body, nil); code != http.StatusOK {
 			t.Fatalf("%s: %d", step.do, code)
 		}

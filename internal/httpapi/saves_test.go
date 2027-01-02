@@ -58,7 +58,7 @@ func saveFiles(t *testing.T, opt *Options) []string {
 	return files
 }
 
-func (sv *serving) act(t *testing.T, member joinResp, a game.Action) {
+func (sv *serving) act(t *testing.T, member joinResp, a entity.Action) {
 	t.Helper()
 	path := sv.url + "/api/rooms/" + member.RoomID + "/action"
 	if code := callAs(t, caller{token: member.Token}, http.MethodPost, path, a, nil); code != http.StatusOK {
@@ -88,10 +88,10 @@ func (sv *serving) uploadedGame(t *testing.T) (host, anna joinResp) {
 	if code := call(t, http.MethodPost, sv.url+"/api/rooms/"+host.RoomID+"/join", join, &anna); code != http.StatusOK {
 		t.Fatalf("join: %d", code)
 	}
-	sv.act(t, host, game.Action{Type: game.ActionStart})
-	sv.act(t, host, game.Action{Type: game.ActionNext})
-	sv.act(t, host, game.Action{Type: game.ActionPick})
-	sv.act(t, host, game.Action{Type: game.ActionSetScore, Amount: 700})
+	sv.act(t, host, entity.Action{Type: entity.ActionStart})
+	sv.act(t, host, entity.Action{Type: entity.ActionNext})
+	sv.act(t, host, entity.Action{Type: entity.ActionPick})
+	sv.act(t, host, entity.Action{Type: entity.ActionSetScore, Amount: 700})
 	return host, anna
 }
 
@@ -130,7 +130,7 @@ func TestPlannedRestart(t *testing.T) {
 	if code := call(t, http.MethodPost, join, joinReq{UserName: "x"}, nil); code != http.StatusForbidden {
 		t.Errorf("join without the password: %d", code)
 	}
-	second.act(t, host, game.Action{Type: game.ActionResume})
+	second.act(t, host, entity.Action{Type: entity.ActionResume})
 	if view := second.view(t, host); view.Paused || view.Phase != entity.PhaseQuestion {
 		t.Errorf("after resume: %+v", view)
 	}
@@ -440,7 +440,7 @@ func TestSlowDiskDoesNotHoldGame(t *testing.T) {
 	host := createRoom(t, sv.url)
 	<-stuck
 	joinRoom(t, sv.url, host.RoomID, annaName)
-	sv.act(t, host, game.Action{Type: game.ActionStart})
+	sv.act(t, host, entity.Action{Type: entity.ActionStart})
 	createRoom(t, sv.url)
 	if view := sv.view(t, host); view.Phase != entity.PhaseRoundIntro {
 		t.Errorf("phase %s", view.Phase)
@@ -578,7 +578,7 @@ func TestStuckDiskDoesNotHoldShutdown(t *testing.T) {
 		return errDisk
 	})
 	defer close(release)
-	sv.act(t, host, game.Action{Type: game.ActionPause})
+	sv.act(t, host, entity.Action{Type: entity.ActionPause})
 	<-stuck
 
 	start := time.Now()

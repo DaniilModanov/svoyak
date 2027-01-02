@@ -25,138 +25,18 @@ var (
 	errSavePhase   = fmt.Errorf("%w: фаза игры не сходится с остальным", errSaveBroken)
 )
 
-// Saved is a room as it is written to disk. It shares nothing that changes
-// with the room, so it may be encoded without holding the game.
-type Saved struct {
-	ID       string          `json:"id"`
-	Name     string          `json:"name"`
-	Password string          `json:"password,omitempty"`
-	MediaKey string          `json:"mediaKey"`
-	Config   entity.Config   `json:"config"`
-	Host     string          `json:"host"`
-	Showman  string          `json:"showman,omitempty"`
-	Former   string          `json:"former,omitempty"` // whose showman's place is free; saves of older versions lack it
-	Clients  []savedClient   `json:"clients"`
-	Seats    []savedSeat     `json:"seats"`
-	Phase    entity.Phase    `json:"phase"`
-	Round    int             `json:"round"`
-	Played   [][2]int        `json:"played,omitempty"`
-	Chooser  int             `json:"chooser"`
-	Question *savedQuestion  `json:"question,omitempty"`
-	Auction  *savedAuction   `json:"auction,omitempty"`
-	Secret   *savedSecret    `json:"secret,omitempty"`
-	Final    *savedFinal     `json:"final,omitempty"`
-	Written  *savedWritten   `json:"written,omitempty"`
-	Records  []savedRecord   `json:"records,omitempty"`
-	Feed     []FeedEntry     `json:"feed,omitempty"`
-	Timer    *savedCountdown `json:"timer,omitempty"`
-	TimerID  int             `json:"timerId"`
-}
-
-type savedClient struct {
-	ID    string     `json:"id"`
-	Token string     `json:"token"`
-	Name  string     `json:"name"`
-	Left  *savedLeft `json:"left,omitempty"`
-}
-
-type savedLeft struct {
-	Role      entity.Role `json:"role"`
-	ByShowman bool        `json:"byShowman,omitempty"`
-	Score     int         `json:"score"`
-	Host      bool        `json:"host,omitempty"`  // the creator's rights went with the place
-	Tried     bool        `json:"tried,omitempty"` // has already answered the current question
-}
-
-type savedSeat struct {
-	Client    string        `json:"client,omitempty"` // empty — a free seat
-	Score     int           `json:"score,omitempty"`
-	Tried     bool          `json:"tried,omitempty"`
-	Blocked   time.Duration `json:"blocked,omitempty"` // left of the false start penalty
-	Stake     int           `json:"stake,omitempty"`
-	StakeSet  bool          `json:"stakeSet,omitempty"`
-	Answer    string        `json:"answer,omitempty"`
-	AnswerSet bool          `json:"answerSet,omitempty"`
-	Verdict   int           `json:"verdict,omitempty"`
-}
-
-type savedQuestion struct {
-	Theme       int    `json:"theme"`
-	Index       int    `json:"index"`
-	Price       int    `json:"price"`
-	Answerer    int    `json:"answerer"`
-	Fixed       int    `json:"fixed"`
-	NoRisk      bool   `json:"noRisk,omitempty"`
-	Reading     bool   `json:"reading,omitempty"`
-	ButtonsOpen bool   `json:"buttonsOpen,omitempty"`
-	Spoken      string `json:"spoken,omitempty"`
-	Shown       bool   `json:"shown,omitempty"` // the question itself was shown, not only its price
-}
-
-type savedAuction struct {
-	Bids   map[int]int `json:"bids"`
-	Order  []int       `json:"order,omitempty"`
-	Leader int         `json:"leader"`
-	Amount int         `json:"amount"`
-	Turn   int         `json:"turn"`
-	AllIn  bool        `json:"allIn,omitempty"`
-}
-
-type savedSecret struct {
-	Candidates []int `json:"candidates"`
-	Options    []int `json:"options,omitempty"`
-	Recipient  int   `json:"recipient"`
-}
-
-type savedFinal struct {
-	Participants []int `json:"participants"`
-	Removed      []int `json:"removed,omitempty"`
-	Turn         int   `json:"turn"`
-	Theme        int   `json:"theme"`
-}
-
-type savedWritten struct {
-	Participants []int `json:"participants"`
-	Final        bool  `json:"final,omitempty"`
-}
-
-type savedRecord struct {
-	Client string      `json:"client"`
-	Score  int         `json:"score"`
-	Rounds map[int]int `json:"rounds,omitempty"`
-	Edits  int         `json:"edits,omitempty"`
-	Right  int         `json:"right,omitempty"`
-	Wrong  int         `json:"wrong,omitempty"`
-	Best   *savedTaken `json:"best,omitempty"`
-	Gone   bool        `json:"gone,omitempty"`
-}
-
-type savedTaken struct {
-	Theme string `json:"theme"`
-	Price int    `json:"price"`
-}
-
-type savedCountdown struct {
-	Full  time.Duration `json:"full"`
-	Added time.Duration `json:"added,omitempty"`
-	Rest  time.Duration `json:"rest"`
-	// Loading: it was the wait for media. Saves of versions without it do not
-	// have the field, and their timers go on as what they are.
-	Loading bool `json:"loading,omitempty"`
-}
-
 // ---- saving ----
 
 // Save returns the state of the room and its revision, or nil if the revision
 // is still the given one. It only copies; encoding and writing are up to the
 // caller, who does not hold up the game with them.
-func (r *Room) Save(since int) (s *Saved, revision int) {
+func (r *Room) Save(since int) (s *entity.SavedRoom, revision int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.revision == since {
 		return nil, since
 	}
-	s = &Saved{
+	s = &entity.SavedRoom{
 		ID: r.ID, Name: r.Name, Password: r.password, MediaKey: r.mediaKey, Config: r.cfg,
 		Host: r.hostID, Showman: r.showmanID, Former: r.formerID, Clients: r.saveClients(), Seats: r.saveSeats(),
 		Phase: r.phase, Round: r.roundIdx, Chooser: r.chooser,
@@ -181,13 +61,13 @@ func (r *Room) Suspend() {
 	r.revision++
 }
 
-func (r *Room) saveClients() []savedClient {
-	out := make([]savedClient, 0, len(r.clients))
+func (r *Room) saveClients() []entity.SavedClient {
+	out := make([]entity.SavedClient, 0, len(r.clients))
 	for _, id := range slices.Sorted(maps.Keys(r.clients)) {
 		c := r.clients[id]
-		sc := savedClient{ID: c.ID, Token: c.Token, Name: c.Name}
+		sc := entity.SavedClient{ID: c.ID, Token: c.Token, Name: c.Name}
 		if l := c.left; l != nil {
-			sc.Left = &savedLeft{
+			sc.Left = &entity.SavedLeft{
 				Role: l.role, ByShowman: l.byShowman, Host: l.host, Score: l.score, Tried: l.tried != nil && l.tried == r.cur,
 			}
 		}
@@ -196,15 +76,15 @@ func (r *Room) saveClients() []savedClient {
 	return out
 }
 
-func (r *Room) saveSeats() []savedSeat {
+func (r *Room) saveSeats() []entity.SavedSeat {
 	now := time.Now()
 	if r.paused {
 		now = r.pausedAt
 	}
-	out := make([]savedSeat, 0, len(r.seats))
+	out := make([]entity.SavedSeat, 0, len(r.seats))
 	for i := range r.seats {
 		s := &r.seats[i]
-		ss := savedSeat{
+		ss := entity.SavedSeat{
 			Client: s.clientID, Score: s.score, Tried: s.tried, Stake: s.stake, StakeSet: s.stakeSet,
 			Answer: s.answer, AnswerSet: s.answerSet, Verdict: s.verdict,
 		}
@@ -216,72 +96,72 @@ func (r *Room) saveSeats() []savedSeat {
 	return out
 }
 
-func (r *Room) saveRecords() []savedRecord {
-	out := make([]savedRecord, 0, len(r.records))
+func (r *Room) saveRecords() []entity.SavedRecord {
+	out := make([]entity.SavedRecord, 0, len(r.records))
 	for _, rec := range r.records {
-		sr := savedRecord{
+		sr := entity.SavedRecord{
 			Client: rec.client.ID, Score: rec.score, Rounds: maps.Clone(rec.rounds), Edits: rec.edits,
 			Right: rec.right, Wrong: rec.wrong, Gone: rec.gone,
 		}
 		if rec.best != nil {
-			sr.Best = &savedTaken{Theme: rec.best.theme, Price: rec.best.price}
+			sr.Best = &entity.SavedTaken{Theme: rec.best.theme, Price: rec.best.price}
 		}
 		out = append(out, sr)
 	}
 	return out
 }
 
-func (c *current) save() *savedQuestion {
+func (c *current) save() *entity.SavedQuestion {
 	if c == nil {
 		return nil
 	}
-	return &savedQuestion{
+	return &entity.SavedQuestion{
 		Theme: c.theme, Index: c.q, Price: c.price, Answerer: c.answerer, Fixed: c.fixed, NoRisk: c.noRisk,
 		Reading: c.reading, ButtonsOpen: c.buttonsOpen, Spoken: c.spoken, Shown: c.content != nil,
 	}
 }
 
-func (a *auction) save() *savedAuction {
+func (a *auction) save() *entity.SavedAuction {
 	if a == nil {
 		return nil
 	}
-	return &savedAuction{
+	return &entity.SavedAuction{
 		Bids: maps.Clone(a.bids), Order: slices.Clone(a.order),
 		Leader: a.leader, Amount: a.amount, Turn: a.turn, AllIn: a.allIn,
 	}
 }
 
-func (s *secret) save() *savedSecret {
+func (s *secret) save() *entity.SavedSecret {
 	if s == nil {
 		return nil
 	}
-	return &savedSecret{
+	return &entity.SavedSecret{
 		Candidates: slices.Clone(s.candidates), Options: slices.Clone(s.options), Recipient: s.recipient,
 	}
 }
 
-func (f *final) save() *savedFinal {
+func (f *final) save() *entity.SavedFinal {
 	if f == nil {
 		return nil
 	}
-	return &savedFinal{
+	return &entity.SavedFinal{
 		Participants: slices.Clone(f.participants), Removed: slices.Sorted(maps.Keys(f.removed)),
 		Turn: f.turn, Theme: f.theme,
 	}
 }
 
-func (w *written) save() *savedWritten {
+func (w *written) save() *entity.SavedWritten {
 	if w == nil {
 		return nil
 	}
-	return &savedWritten{Participants: slices.Clone(w.participants), Final: w.final}
+	return &entity.SavedWritten{Participants: slices.Clone(w.participants), Final: w.final}
 }
 
-func (t *countdown) save() *savedCountdown {
+func (t *countdown) save() *entity.SavedCountdown {
 	if t == nil {
 		return nil
 	}
-	return &savedCountdown{Full: t.full, Added: t.added, Rest: t.left(), Loading: t.load != nil}
+	return &entity.SavedCountdown{Full: t.full, Added: t.added, Rest: t.left(), Loading: t.load != nil}
 }
 
 // ---- restoring ----
@@ -293,7 +173,7 @@ func (t *countdown) save() *savedCountdown {
 //   - everybody has the whole OfflineTimeout anew to come back.
 //
 // The data may be damaged. Whatever is wrong with it is an error, not a panic.
-func Restore(s *Saved, pack *Pack, offlineTimeout time.Duration) (room *Room, err error) {
+func Restore(s *entity.SavedRoom, pack *Pack, offlineTimeout time.Duration) (room *Room, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			room, err = nil, fmt.Errorf("%w: %v", errSaveBroken, v)
@@ -348,7 +228,7 @@ func (r *Room) reopen() {
 	r.watchShowman()
 }
 
-func (r *Room) restoreClients(s *Saved) error {
+func (r *Room) restoreClients(s *entity.SavedRoom) error {
 	for _, sc := range s.Clients {
 		c := &Client{ID: sc.ID, Token: sc.Token, Name: sc.Name, subs: map[chan struct{}]struct{}{}}
 		// An empty token would let in everybody who has none.
@@ -373,7 +253,7 @@ func (r *Room) restoreClients(s *Saved) error {
 	return nil
 }
 
-func (r *Room) restoreSeats(seats []savedSeat) error {
+func (r *Room) restoreSeats(seats []entity.SavedSeat) error {
 	if len(seats) != len(r.seats) {
 		return errSaveSeats
 	}
@@ -398,7 +278,7 @@ func (r *Room) restoreSeats(seats []savedSeat) error {
 	return nil
 }
 
-func (r *Room) restoreRecords(records []savedRecord) error {
+func (r *Room) restoreRecords(records []entity.SavedRecord) error {
 	for _, sr := range records {
 		rec := &record{
 			client: r.clients[sr.Client], score: sr.Score, rounds: sr.Rounds, edits: sr.Edits,
@@ -420,7 +300,7 @@ func (r *Room) restoreRecords(records []savedRecord) error {
 
 // restoreQuestion restores the question on the table and what is going on
 // around it: bids, the secret, written answers, the final.
-func (r *Room) restoreQuestion(s *Saved) error {
+func (r *Room) restoreQuestion(s *entity.SavedRoom) error {
 	if a := s.Auction; a != nil {
 		r.auc = &auction{bids: a.Bids, order: a.Order, leader: a.Leader, amount: a.Amount, turn: a.Turn, allIn: a.AllIn}
 		if r.auc.bids == nil {
@@ -472,7 +352,7 @@ func (r *Room) cell(ti, qi int) (q *entity.Question, theme string) {
 
 // restoreTimer: earlier versions let the timer go on after the answer had been
 // sent. In their saves it is there, but must not go off.
-func (r *Room) restoreTimer(t *savedCountdown) {
+func (r *Room) restoreTimer(t *entity.SavedCountdown) {
 	if t == nil || r.answerWaits() {
 		return
 	}

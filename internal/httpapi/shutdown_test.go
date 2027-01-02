@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"svoyak/internal/entity"
-	"svoyak/internal/usecase/game"
 )
 
 // serving is a server under Serve, as in production.
@@ -180,7 +179,7 @@ func TestShutdownStopsRooms(t *testing.T) {
 	if files := uploadFiles(t, sv.Server); len(files) != 0 {
 		t.Errorf("uploads left: %v", files)
 	}
-	if err := room.Do(room.ClientByToken(host.Token), game.Action{Type: game.ActionStart}); err != nil {
+	if err := room.Do(room.ClientByToken(host.Token), entity.Action{Type: entity.ActionStart}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(4 * cfg.IntroTime)

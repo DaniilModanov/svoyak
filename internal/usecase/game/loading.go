@@ -132,7 +132,7 @@ func (r *Room) lost(c *Client) {
 
 // onReady takes the word of a client that it has loaded the media of the wait
 // it names. Only those at the table are waited for, so only they have a say.
-func (r *Room) onReady(by actor, a Action) error {
+func (r *Room) onReady(by actor, a entity.Action) error {
 	l := r.loading()
 	if l == nil || r.timer.id != a.Timer || l.ready[by.client.ID] || (by.seat < 0 && !by.showman) {
 		return errLoaded
@@ -143,7 +143,7 @@ func (r *Room) onReady(by actor, a Action) error {
 
 // onBegin: the showman does not want to wait any longer. The button names the
 // wait it was shown for: a late press must not hurry the question itself.
-func (r *Room) onBegin(a Action) error {
+func (r *Room) onBegin(a entity.Action) error {
 	if r.loading() == nil || r.timer.id != a.Timer {
 		return errLoaded
 	}

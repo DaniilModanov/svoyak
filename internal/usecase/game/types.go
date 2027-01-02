@@ -3,7 +3,7 @@
 // (кот в мешке, аукцион, без риска, для всех, для себя) и финальный раунд.
 //
 // Вся логика выполняется на сервере. Клиент получает персональное
-// представление состояния (View) и отправляет действия (Action).
+// представление состояния (View) и отправляет действия (entity.Action).
 package game
 
 import (
@@ -19,73 +19,6 @@ type Pack struct {
 
 // Name — название пакета.
 func (p *Pack) Name() string { return p.Archive.Package.Name }
-
-// ActionType — вид действия клиента.
-type ActionType string
-
-// Действия клиента.
-const (
-	ActionChat         ActionType = "chat"
-	ActionSeat         ActionType = "seat"
-	ActionStart        ActionType = "start"
-	ActionRestart      ActionType = "restart"
-	ActionPick         ActionType = "pick"
-	ActionTransfer     ActionType = "transfer"
-	ActionSecretPrice  ActionType = "secretPrice"
-	ActionBid          ActionType = "bid"
-	ActionOpenButtons  ActionType = "openButtons"
-	ActionBuzz         ActionType = "buzz"
-	ActionSay          ActionType = "say"
-	ActionJudge        ActionType = "judge"
-	ActionSkip         ActionType = "skip"
-	ActionNext         ActionType = "next"
-	ActionNextRound    ActionType = "nextRound"
-	ActionWriteAnswer  ActionType = "writeAnswer"
-	ActionJudgeWritten ActionType = "judgeWritten"
-	ActionRemoveTheme  ActionType = "removeTheme"
-	ActionStake        ActionType = "stake"
-	ActionSetScore     ActionType = "setScore"
-	ActionFreeSeat     ActionType = "freeSeat"
-	ActionPause        ActionType = "pause"
-	ActionResume       ActionType = "resume"
-	ActionAddTime      ActionType = "addTime"
-	ActionReady        ActionType = "ready"       // картинки, звук и видео загрузились
-	ActionBegin        ActionType = "begin"       // начать, не дожидаясь загрузки у всех
-	ActionVoteShowman  ActionType = "voteShowman" // сменить ведущего, которого нет в сети
-)
-
-// BidKind — вид ставки в аукционе.
-type BidKind string
-
-// Ставки в аукционе.
-const (
-	BidPass  BidKind = "pass"
-	BidAllIn BidKind = "allin"
-	BidRaise BidKind = "raise"
-)
-
-// Action — команда клиента. Набор полей зависит от Type.
-type Action struct {
-	Type     ActionType  `json:"type"`
-	Role     entity.Role `json:"role,omitempty"`
-	Seat     int         `json:"seat,omitempty"`
-	Theme    int         `json:"theme,omitempty"`
-	Question int         `json:"question,omitempty"`
-	Amount   int         `json:"amount,omitempty"`
-	Kind     BidKind     `json:"kind,omitempty"`
-	Text     string      `json:"text,omitempty"`
-	Correct  bool        `json:"correct,omitempty"`
-	// Name and Online are what the showman saw when freeing a seat. By the time
-	// the action arrives, the player may be back or the seat may be someone else's.
-	Name   string `json:"name,omitempty"`
-	Online bool   `json:"online,omitempty"`
-	// Timer is the timerId the showman saw when adding time, or the player when
-	// sending an answer: one that was held up on the way is not for a later question.
-	// The same goes for ready and begin, where it names the wait for media.
-	Timer int `json:"timer,omitempty"`
-	// Vote is the id of the vote the player saw: a late press is not for the next one.
-	Vote string `json:"vote,omitempty"`
-}
 
 // ---- Представление для клиента ----
 
@@ -109,16 +42,16 @@ type View struct {
 	Final     *FinalView    `json:"final,omitempty"`
 	Loading   *LoadingView  `json:"loading,omitempty"` // отсчёт ждёт, пока загрузятся медиа
 	// ShowmanVote есть, пока ведущего нет в сети и его можно сменить голосованием.
-	ShowmanVote *ShowmanVoteView `json:"showmanVote,omitempty"`
-	Results     []ResultView     `json:"results,omitempty"` // только после конца игры
-	Paused      bool             `json:"paused"`
-	Deadline    int64            `json:"deadline"`    // unix ms, 0 — таймера нет или он стоит
-	DeadlineDur int64            `json:"deadlineDur"` // полная длительность, ms
-	TimeLeft    int64            `json:"timeLeft"`    // сколько осталось, ms, пока таймер стоит на паузе
-	TimerID     int              `json:"timerId"`     // какой это таймер, для addTime
-	TimerManual bool             `json:"timerManual"` // время показывается, но решает ведущий
-	CanAddTime  bool             `json:"canAddTime"`
-	Feed        []FeedEntry      `json:"feed"`
+	ShowmanVote *ShowmanVoteView   `json:"showmanVote,omitempty"`
+	Results     []ResultView       `json:"results,omitempty"` // только после конца игры
+	Paused      bool               `json:"paused"`
+	Deadline    int64              `json:"deadline"`    // unix ms, 0 — таймера нет или он стоит
+	DeadlineDur int64              `json:"deadlineDur"` // полная длительность, ms
+	TimeLeft    int64              `json:"timeLeft"`    // сколько осталось, ms, пока таймер стоит на паузе
+	TimerID     int                `json:"timerId"`     // какой это таймер, для addTime
+	TimerManual bool               `json:"timerManual"` // время показывается, но решает ведущий
+	CanAddTime  bool               `json:"canAddTime"`
+	Feed        []entity.FeedEntry `json:"feed"`
 }
 
 // RoomInfo — сведения о комнате для списка на главной.
@@ -309,12 +242,4 @@ type BestRoundView struct {
 type BestQuestionView struct {
 	Theme string `json:"theme"`
 	Price int    `json:"price"` // сколько стоял ответ: цена, ставка в аукционе или в финале
-}
-
-// FeedEntry — запись в ленте комнаты.
-type FeedEntry struct {
-	Kind   string `json:"kind"` // system | chat
-	Author string `json:"author,omitempty"`
-	Text   string `json:"text"`
-	Time   int64  `json:"time"`
 }

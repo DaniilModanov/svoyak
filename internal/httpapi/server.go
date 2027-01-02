@@ -577,7 +577,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "Вы не участник этой комнаты")
 		return
 	}
-	var a game.Action
+	var a entity.Action
 	if !readJSON(w, r, &a) {
 		return
 	}

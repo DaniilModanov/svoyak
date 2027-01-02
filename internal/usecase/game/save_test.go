@@ -35,7 +35,7 @@ func (g *game) save() []byte {
 // server: the clients find themselves by their tokens.
 func (g *game) restore(data []byte) {
 	g.t.Helper()
-	var s Saved
+	var s entity.SavedRoom
 	if err := json.Unmarshal(data, &s); err != nil {
 		g.t.Fatal(err)
 	}
@@ -90,28 +90,34 @@ func stages() map[string]func(t *testing.T) *game {
 			return g
 		}
 	}
-	host := func(a Action) func(g *game) { return func(g *game) { g.ok(g.host, a) } }
-	player := func(i int, a Action) func(g *game) { return func(g *game) { g.ok(g.players[i], a) } }
-	pick, skip := host(Action{Type: ActionPick}), host(Action{Type: ActionNextRound})
-	next := host(Action{Type: ActionNext})
+	host := func(a entity.Action) func(g *game) { return func(g *game) { g.ok(g.host, a) } }
+	player := func(i int, a entity.Action) func(g *game) { return func(g *game) { g.ok(g.players[i], a) } }
+	pick, skip := host(entity.Action{Type: entity.ActionPick}), host(entity.Action{Type: entity.ActionNextRound})
+	next := host(entity.Action{Type: entity.ActionNext})
 	out[choosing] = then("")
 	out["secret transfer"] = then(entity.QSecret, pick)
-	out["secret price"] = then(entity.QSecret, pick, host(Action{Type: ActionTransfer, Seat: 1}))
+	out["secret price"] = then(entity.QSecret, pick, host(entity.Action{Type: entity.ActionTransfer, Seat: 1}))
 	out["secret without question"] = then(entity.QSecretNoQuestion, pick,
-		host(Action{Type: ActionTransfer, Seat: 1}), host(Action{Type: ActionSecretPrice, Amount: 200}))
+		host(entity.Action{Type: entity.ActionTransfer, Seat: 1}),
+		host(entity.Action{Type: entity.ActionSecretPrice, Amount: 200}))
 	out[auctionStage] = then(entity.QStake, pick,
-		player(0, Action{Type: ActionBid, Kind: BidRaise, Amount: 300}), player(1, Action{Type: ActionBid, Kind: BidPass}))
-	out["second answer"] = then("", pick, host(Action{Type: ActionOpenButtons}), player(1, Action{Type: ActionBuzz}),
-		host(Action{Type: ActionJudge}), player(2, Action{Type: ActionBuzz}), player(2, Action{Type: ActionSay, Text: "Кот"}))
-	out["written, one answered"] = then(entity.QForAll, pick, player(2, Action{Type: ActionWriteAnswer, Text: "Пёс"}))
-	out["written, one judged"] = then(entity.QForAll, pick, player(2, Action{Type: ActionWriteAnswer, Text: "Пёс"}),
-		next, host(Action{Type: ActionJudgeWritten, Seat: 2, Correct: true}))
-	out["final themes"] = then("", skip, next, host(Action{Type: ActionRemoveTheme, Theme: 1}))
-	out["final, one stake"] = then("", skip, next, host(Action{Type: ActionRemoveTheme, Theme: 1}),
-		host(Action{Type: ActionRemoveTheme}), player(0, Action{Type: ActionStake, Amount: 900}))
-	out["results"] = then("", pick, host(Action{Type: ActionOpenButtons}), player(1, Action{Type: ActionBuzz}),
-		host(Action{Type: ActionJudge, Correct: true}), func(g *game) { g.free(2) }, (*game).end)
-	out["lobby again"] = then("", (*game).end, host(Action{Type: ActionRestart}))
+		player(0, entity.Action{Type: entity.ActionBid, Kind: entity.BidRaise, Amount: 300}),
+		player(1, entity.Action{Type: entity.ActionBid, Kind: entity.BidPass}))
+	out["second answer"] = then("", pick, host(entity.Action{Type: entity.ActionOpenButtons}),
+		player(1, entity.Action{Type: entity.ActionBuzz}), host(entity.Action{Type: entity.ActionJudge}),
+		player(2, entity.Action{Type: entity.ActionBuzz}), player(2, entity.Action{Type: entity.ActionSay, Text: "Кот"}))
+	out["written, one answered"] = then(entity.QForAll, pick,
+		player(2, entity.Action{Type: entity.ActionWriteAnswer, Text: "Пёс"}))
+	out["written, one judged"] = then(entity.QForAll, pick,
+		player(2, entity.Action{Type: entity.ActionWriteAnswer, Text: "Пёс"}),
+		next, host(entity.Action{Type: entity.ActionJudgeWritten, Seat: 2, Correct: true}))
+	out["final themes"] = then("", skip, next, host(entity.Action{Type: entity.ActionRemoveTheme, Theme: 1}))
+	out["final, one stake"] = then("", skip, next, host(entity.Action{Type: entity.ActionRemoveTheme, Theme: 1}),
+		host(entity.Action{Type: entity.ActionRemoveTheme}), player(0, entity.Action{Type: entity.ActionStake, Amount: 900}))
+	out["results"] = then("", pick, host(entity.Action{Type: entity.ActionOpenButtons}),
+		player(1, entity.Action{Type: entity.ActionBuzz}),
+		host(entity.Action{Type: entity.ActionJudge, Correct: true}), func(g *game) { g.free(2) }, (*game).end)
+	out["lobby again"] = then("", (*game).end, host(entity.Action{Type: entity.ActionRestart}))
 	return out
 }
 
@@ -257,8 +263,8 @@ func (g *game) restartAfterMove(rng *rand.Rand, step int) {
 	g.t.Helper()
 	a := randomAction(rng, g)
 	who := g.host
-	if a.Type == ActionSeat || a.Type == ActionStake || a.Type == ActionWriteAnswer || a.Type == ActionBuzz ||
-		a.Type == ActionSay {
+	if a.Type == entity.ActionSeat || a.Type == entity.ActionStake || a.Type == entity.ActionWriteAnswer ||
+		a.Type == entity.ActionBuzz || a.Type == entity.ActionSay {
 		who = g.players[rng.IntN(3)]
 	}
 	g.try(who, a)
@@ -273,7 +279,7 @@ func (g *game) restartAfterMove(rng *rand.Rand, step int) {
 	g.with(checkNotStuck(g.t, when))
 	g.with(checkClock(g.t, when))
 	g.with(checkRecords(g.t, when))
-	g.try(g.host, Action{Type: ActionResume})
+	g.try(g.host, entity.Action{Type: entity.ActionResume})
 }
 
 // ---- people ----
@@ -316,12 +322,12 @@ func TestShowmanDoesNotReturnAfterRestart(t *testing.T) {
 		g.restore(g.save())
 		_, leave := g.r.Subscribe(g.players[0])
 		defer leave()
-		sit := Action{Type: ActionSeat, Role: entity.RoleShowman}
+		sit := entity.Action{Type: entity.ActionSeat, Role: entity.RoleShowman}
 		wait(awayTime - time.Second)
 		g.fails(g.players[0], sit, "Во время игры")
 		wait(2 * time.Second)
 		g.ok(g.players[0], sit)
-		g.ok(g.players[0], Action{Type: ActionResume})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionResume})
 	})
 }
 
@@ -331,7 +337,7 @@ func TestRestoreLostSeat(t *testing.T) {
 	t.Parallel()
 	g := newGame(t, 2, plain(2), 0)
 	g.pick(0)
-	g.ok(g.host, Action{Type: ActionOpenButtons})
+	g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
 	g.judgeOral(0, false)
 	g.free(0)
 	g.restore(g.save())
@@ -341,7 +347,7 @@ func TestRestoreLostSeat(t *testing.T) {
 	g.sit(g.players[0], 0)
 	g.resume()
 	g.wantScores(-100, 0)
-	g.fails(g.players[0], Action{Type: ActionBuzz}, "уже отвечали")
+	g.fails(g.players[0], entity.Action{Type: entity.ActionBuzz}, "уже отвечали")
 }
 
 // TestRestoreFalseStart: the button stays blocked for what was left of it.
@@ -350,17 +356,17 @@ func TestRestoreFalseStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGame(t, 2, plain(2), 0)
 		g.pick(0)
-		g.fails(g.players[0], Action{Type: ActionBuzz}, "Фальстарт")
+		g.fails(g.players[0], entity.Action{Type: entity.ActionBuzz}, "Фальстарт")
 		g.restore(g.save())
 		time.Sleep(time.Minute)
 		g.resume()
-		g.ok(g.host, Action{Type: ActionOpenButtons})
-		g.ok(g.players[0], Action{Type: ActionBuzz})
+		g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 		if a := g.answerer(); a != -1 {
 			t.Fatalf("answerer = %d: the button was not blocked", a)
 		}
 		time.Sleep(entity.DefaultConfig().FalseStart)
-		g.ok(g.players[0], Action{Type: ActionBuzz})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 		if a := g.answerer(); a != 0 {
 			t.Fatalf("answerer = %d, want 0", a)
 		}
@@ -400,7 +406,7 @@ func TestSaveOnlyChanges(t *testing.T) {
 	if s, same := g.r.Save(revision); s != nil || same != revision {
 		t.Fatal("saved again with no changes")
 	}
-	g.ok(g.host, Action{Type: ActionChat, Text: "привет"})
+	g.ok(g.host, entity.Action{Type: entity.ActionChat, Text: "привет"})
 	s, _ := g.r.Save(revision)
 	if s == nil || s.Feed[len(s.Feed)-1].Text != "привет" {
 		t.Fatal("a chat message is not a change")
@@ -414,8 +420,8 @@ func TestSuspend(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, _ := onlineGame(t, 2, plain(2), 0)
 		g.pick(0)
-		g.ok(g.host, Action{Type: ActionOpenButtons})
-		g.ok(g.players[0], Action{Type: ActionBuzz})
+		g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 		_, revision := g.r.Save(-1)
 		g.r.Suspend()
 		if s, _ := g.r.Save(revision); s == nil {
@@ -437,22 +443,22 @@ func TestSuspendIsFinal(t *testing.T) {
 	g := newGame(t, 2, plain(2), 0)
 	g.pause()
 	g.r.Suspend()
-	g.fails(g.host, Action{Type: ActionResume}, "Сервер останавливается")
-	g.fails(g.host, Action{Type: ActionNextRound}, "Сервер останавливается")
-	g.ok(g.host, Action{Type: ActionChat, Text: "пока"})
+	g.fails(g.host, entity.Action{Type: entity.ActionResume}, "Сервер останавливается")
+	g.fails(g.host, entity.Action{Type: entity.ActionNextRound}, "Сервер останавливается")
+	g.ok(g.host, entity.Action{Type: entity.ActionChat, Text: "пока"})
 	g.restore(g.save())
 	g.resume()
 
 	lobby := newGame(t, 2, plain(2), 0)
 	lobby.end()
-	lobby.ok(lobby.host, Action{Type: ActionRestart})
+	lobby.ok(lobby.host, entity.Action{Type: entity.ActionRestart})
 	lobby.r.Suspend()
 	lobby.with(func(r *Room) {
 		if r.paused {
 			t.Error("there is no game to pause in the lobby")
 		}
 	})
-	lobby.fails(lobby.host, Action{Type: ActionStart}, "Сервер останавливается")
+	lobby.fails(lobby.host, entity.Action{Type: entity.ActionStart}, "Сервер останавливается")
 }
 
 // ---- damaged data ----
@@ -463,45 +469,45 @@ func TestRestoreRefusesDamage(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		stage string
-		spoil func(s *Saved)
+		spoil func(s *entity.SavedRoom)
 	}{
-		"no room ID":           {choosing, func(s *Saved) { s.ID = "" }},
-		"no media key":         {choosing, func(s *Saved) { s.MediaKey = "" }},
-		"empty token":          {choosing, func(s *Saved) { s.Clients[0].Token = "" }},
-		"same token twice":     {choosing, func(s *Saved) { s.Clients[0].Token = s.Clients[1].Token }},
-		"unknown host":         {choosing, func(s *Saved) { s.Host = "x" }},
-		"unknown showman":      {choosing, func(s *Saved) { s.Showman = "x" }},
-		"unknown former":       {choosing, func(s *Saved) { s.Showman, s.Former = "", "x" }},
-		"former and showman":   {choosing, func(s *Saved) { s.Former = s.Showman }},
-		"former in a seat":     {choosing, func(s *Saved) { s.Showman, s.Former = "", s.Seats[0].Client }},
-		"no seats":             {choosing, func(s *Saved) { s.Seats = nil }},
-		"too many seats":       {choosing, func(s *Saved) { s.Seats = make([]savedSeat, 1000) }},
-		"unknown player":       {choosing, func(s *Saved) { s.Seats[0].Client = "x" }},
-		"player in two seats":  {choosing, func(s *Saved) { s.Seats[0].Client = s.Seats[1].Client }},
-		"record of nobody":     {choosing, func(s *Saved) { s.Records[0].Client = "x" }},
-		"two records":          {choosing, func(s *Saved) { s.Records[0].Client = s.Records[1].Client }},
-		"unknown phase":        {choosing, func(s *Saved) { s.Phase = "x" }},
-		"no such round":        {choosing, func(s *Saved) { s.Round = 7 }},
-		"no such chooser":      {choosing, func(s *Saved) { s.Chooser = 7 }},
-		"board in the final":   {choosing, func(s *Saved) { s.Round = 1 }},
-		"phase of a question":  {choosing, func(s *Saved) { s.Phase = entity.PhaseQuestion }},
-		"phase of the final":   {choosing, func(s *Saved) { s.Phase = entity.PhaseFinalRemove }},
-		"intro without timer":  {"round intro", func(s *Saved) { s.Timer = nil }},
-		"reading, no timer":    {reading, func(s *Saved) { s.Timer = nil }},
-		"no such theme":        {reading, func(s *Saved) { s.Question.Theme = 7 }},
-		"no such question":     {reading, func(s *Saved) { s.Question.Index = -1 }},
-		"no such answerer":     {answering, func(s *Saved) { s.Question.Answerer = 7 }},
-		"silence, no timer":    {answering, func(s *Saved) { s.Timer = nil }},
-		"answer without timer": {"right answer", func(s *Saved) { s.Timer = nil }},
-		"nobody to give to":    {"secret transfer", func(s *Saved) { s.Secret.Candidates = nil }},
-		"secret to nobody":     {"secret price", func(s *Saved) { s.Secret.Recipient = -1 }},
-		"no secret":            {"secret price", func(s *Saved) { s.Secret = nil }},
-		"no auction":           {auctionStage, func(s *Saved) { s.Auction = nil }},
-		"nobody's bid":         {auctionStage, func(s *Saved) { s.Auction.Turn = 9 }},
-		"nobody writes":        {"question for all", func(s *Saved) { s.Written.Participants = nil }},
-		"nobody to judge":      {"written, one judged", func(s *Saved) { s.Written.Participants = []int{-5} }},
-		"final without turn":   {"final themes", func(s *Saved) { s.Final.Turn = 9 }},
-		"final without theme":  {"final stakes", func(s *Saved) { s.Final.Theme = 9 }},
+		"no room ID":           {choosing, func(s *entity.SavedRoom) { s.ID = "" }},
+		"no media key":         {choosing, func(s *entity.SavedRoom) { s.MediaKey = "" }},
+		"empty token":          {choosing, func(s *entity.SavedRoom) { s.Clients[0].Token = "" }},
+		"same token twice":     {choosing, func(s *entity.SavedRoom) { s.Clients[0].Token = s.Clients[1].Token }},
+		"unknown host":         {choosing, func(s *entity.SavedRoom) { s.Host = "x" }},
+		"unknown showman":      {choosing, func(s *entity.SavedRoom) { s.Showman = "x" }},
+		"unknown former":       {choosing, func(s *entity.SavedRoom) { s.Showman, s.Former = "", "x" }},
+		"former and showman":   {choosing, func(s *entity.SavedRoom) { s.Former = s.Showman }},
+		"former in a seat":     {choosing, func(s *entity.SavedRoom) { s.Showman, s.Former = "", s.Seats[0].Client }},
+		"no seats":             {choosing, func(s *entity.SavedRoom) { s.Seats = nil }},
+		"too many seats":       {choosing, func(s *entity.SavedRoom) { s.Seats = make([]entity.SavedSeat, 1000) }},
+		"unknown player":       {choosing, func(s *entity.SavedRoom) { s.Seats[0].Client = "x" }},
+		"player in two seats":  {choosing, func(s *entity.SavedRoom) { s.Seats[0].Client = s.Seats[1].Client }},
+		"record of nobody":     {choosing, func(s *entity.SavedRoom) { s.Records[0].Client = "x" }},
+		"two records":          {choosing, func(s *entity.SavedRoom) { s.Records[0].Client = s.Records[1].Client }},
+		"unknown phase":        {choosing, func(s *entity.SavedRoom) { s.Phase = "x" }},
+		"no such round":        {choosing, func(s *entity.SavedRoom) { s.Round = 7 }},
+		"no such chooser":      {choosing, func(s *entity.SavedRoom) { s.Chooser = 7 }},
+		"board in the final":   {choosing, func(s *entity.SavedRoom) { s.Round = 1 }},
+		"phase of a question":  {choosing, func(s *entity.SavedRoom) { s.Phase = entity.PhaseQuestion }},
+		"phase of the final":   {choosing, func(s *entity.SavedRoom) { s.Phase = entity.PhaseFinalRemove }},
+		"intro without timer":  {"round intro", func(s *entity.SavedRoom) { s.Timer = nil }},
+		"reading, no timer":    {reading, func(s *entity.SavedRoom) { s.Timer = nil }},
+		"no such theme":        {reading, func(s *entity.SavedRoom) { s.Question.Theme = 7 }},
+		"no such question":     {reading, func(s *entity.SavedRoom) { s.Question.Index = -1 }},
+		"no such answerer":     {answering, func(s *entity.SavedRoom) { s.Question.Answerer = 7 }},
+		"silence, no timer":    {answering, func(s *entity.SavedRoom) { s.Timer = nil }},
+		"answer without timer": {"right answer", func(s *entity.SavedRoom) { s.Timer = nil }},
+		"nobody to give to":    {"secret transfer", func(s *entity.SavedRoom) { s.Secret.Candidates = nil }},
+		"secret to nobody":     {"secret price", func(s *entity.SavedRoom) { s.Secret.Recipient = -1 }},
+		"no secret":            {"secret price", func(s *entity.SavedRoom) { s.Secret = nil }},
+		"no auction":           {auctionStage, func(s *entity.SavedRoom) { s.Auction = nil }},
+		"nobody's bid":         {auctionStage, func(s *entity.SavedRoom) { s.Auction.Turn = 9 }},
+		"nobody writes":        {"question for all", func(s *entity.SavedRoom) { s.Written.Participants = nil }},
+		"nobody to judge":      {"written, one judged", func(s *entity.SavedRoom) { s.Written.Participants = []int{-5} }},
+		"final without turn":   {"final themes", func(s *entity.SavedRoom) { s.Final.Turn = 9 }},
+		"final without theme":  {"final stakes", func(s *entity.SavedRoom) { s.Final.Theme = 9 }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -512,7 +518,7 @@ func TestRestoreRefusesDamage(t *testing.T) {
 			if !errors.Is(err, errSaveBroken) || r != nil {
 				t.Fatalf("restored: %v", err)
 			}
-			if slices.ContainsFunc(s.Clients, func(sc savedClient) bool {
+			if slices.ContainsFunc(s.Clients, func(sc entity.SavedClient) bool {
 				return sc.Token != "" && strings.Contains(err.Error(), sc.Token)
 			}) {
 				t.Errorf("the error quotes a token: %v", err)

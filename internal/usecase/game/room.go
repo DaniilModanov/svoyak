@@ -148,7 +148,7 @@ type Room struct {
 	fin       *final
 	wr        *written
 	records   []*record // итоги последней начатой игры, по одному на игрока
-	feed      []FeedEntry
+	feed      []entity.FeedEntry
 	timer     *countdown // nil — игру двигают только действия
 	timerID   int
 	gen       int // меняется, когда таймер останавливают: сработавший раньше не считается
@@ -399,10 +399,10 @@ func (r *Room) notify() {
 }
 
 func (r *Room) systemf(format string, args ...any) {
-	r.pushFeed(FeedEntry{Kind: "system", Text: fmt.Sprintf(format, args...)})
+	r.pushFeed(entity.FeedEntry{Kind: "system", Text: fmt.Sprintf(format, args...)})
 }
 
-func (r *Room) pushFeed(e FeedEntry) {
+func (r *Room) pushFeed(e entity.FeedEntry) {
 	e.Time = time.Now().UnixMilli()
 	r.feed = append(r.feed, e)
 	if len(r.feed) > maxFeedLen {

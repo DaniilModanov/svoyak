@@ -74,7 +74,7 @@ func FuzzRoom(f *testing.F) {
 
 		g := &fuzzGame{t: t, r: r, host: join(t, r, "Ведущий", entity.RoleShowman)}
 		g.clients = []*Client{g.host, join(t, r, "Аня", entity.RolePlayer), join(t, r, "Боря", entity.RolePlayer)}
-		if err := r.Do(g.host, Action{Type: ActionStart}); err != nil {
+		if err := r.Do(g.host, entity.Action{Type: entity.ActionStart}); err != nil {
 			t.Fatalf("start: %v", err)
 		}
 		for range len(pkg.Rounds) + 1 {
@@ -101,7 +101,7 @@ func (g *fuzzGame) views() {
 }
 
 // try performs an action the rules may refuse and reports whether they did not.
-func (g *fuzzGame) try(a Action) bool {
+func (g *fuzzGame) try(a entity.Action) bool {
 	g.t.Helper()
 	if err := g.r.Do(g.host, a); err != nil {
 		g.t.Logf("%s refused: %v", a.Type, err)
@@ -114,7 +114,7 @@ func (g *fuzzGame) try(a Action) bool {
 // It reports false when the game is over.
 func (g *fuzzGame) playRound() bool {
 	g.views()
-	g.try(Action{Type: ActionNext}) // round intro → choose (or final)
+	g.try(entity.Action{Type: entity.ActionNext}) // round intro → choose (or final)
 	g.views()
 	g.r.mu.Lock()
 	phase, rd := g.r.phase, g.r.round()
@@ -126,7 +126,7 @@ func (g *fuzzGame) playRound() bool {
 		// Pick a question still on the board, secret ones first so
 		// that transfer and numberOptions get exercised.
 		for _, k := range pickOrder(rd) {
-			if g.try(Action{Type: ActionPick, Theme: k[0], Question: k[1]}) {
+			if g.try(entity.Action{Type: entity.ActionPick, Theme: k[0], Question: k[1]}) {
 				break
 			}
 		}
@@ -134,7 +134,7 @@ func (g *fuzzGame) playRound() bool {
 		g.playSecret()
 		g.views()
 	}
-	return g.try(Action{Type: ActionNextRound})
+	return g.try(entity.Action{Type: entity.ActionNextRound})
 }
 
 // playSecret, if a secret question is on, transfers it to the first candidate
@@ -149,7 +149,7 @@ func (g *fuzzGame) playSecret() {
 	}
 	r.mu.Unlock()
 	if phase == entity.PhaseSecretTransfer && to >= 0 {
-		g.try(Action{Type: ActionTransfer, Seat: to})
+		g.try(entity.Action{Type: entity.ActionTransfer, Seat: to})
 	}
 
 	r.mu.Lock()
@@ -160,7 +160,7 @@ func (g *fuzzGame) playSecret() {
 	}
 	r.mu.Unlock()
 	if phase == entity.PhaseSecretPrice && ok {
-		g.try(Action{Type: ActionSecretPrice, Amount: price})
+		g.try(entity.Action{Type: entity.ActionSecretPrice, Amount: price})
 	}
 }
 

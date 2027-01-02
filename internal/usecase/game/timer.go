@@ -97,17 +97,17 @@ func (t *countdown) left() time.Duration {
 
 // worksOnPause: everything else moves the game on, whoever does it, and waits
 // until the showman resumes it.
-func worksOnPause(t ActionType) bool {
+func worksOnPause(t entity.ActionType) bool {
 	switch t { //nolint:exhaustive // остальные действия двигают игру и ждут конца паузы
-	case ActionChat, ActionSeat, ActionSetScore, ActionFreeSeat, ActionPause, ActionResume, ActionAddTime, ActionReady,
-		ActionVoteShowman:
+	case entity.ActionChat, entity.ActionSeat, entity.ActionSetScore, entity.ActionFreeSeat,
+		entity.ActionPause, entity.ActionResume, entity.ActionAddTime, entity.ActionReady, entity.ActionVoteShowman:
 		return true
 	default:
 		return false
 	}
 }
 
-func (r *Room) onPause(Action) error {
+func (r *Room) onPause(entity.Action) error {
 	if r.inPhase(entity.PhaseLobby, entity.PhaseGameOver) {
 		return errWrongPhase
 	}
@@ -129,7 +129,7 @@ func (r *Room) hold() {
 	r.pausedAt = time.Now()
 }
 
-func (r *Room) onResume(Action) error {
+func (r *Room) onResume(entity.Action) error {
 	if !r.paused {
 		return nil
 	}
@@ -146,7 +146,7 @@ func (r *Room) onResume(Action) error {
 
 // onAddTime extends the timer the showman saw. If it has ended by now, the
 // next one is not the one they meant.
-func (r *Room) onAddTime(a Action) error {
+func (r *Room) onAddTime(a entity.Action) error {
 	t := r.timer
 	switch {
 	case t == nil || t.id != a.Timer:

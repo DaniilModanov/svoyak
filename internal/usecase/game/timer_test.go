@@ -24,13 +24,13 @@ func checkClock(t *testing.T, when string) func(r *Room) {
 	}
 }
 
-func (g *game) pause()  { g.t.Helper(); g.ok(g.host, Action{Type: ActionPause}) }
-func (g *game) resume() { g.t.Helper(); g.ok(g.host, Action{Type: ActionResume}) }
+func (g *game) pause()  { g.t.Helper(); g.ok(g.host, entity.Action{Type: entity.ActionPause}) }
+func (g *game) resume() { g.t.Helper(); g.ok(g.host, entity.Action{Type: entity.ActionResume}) }
 
 // addTime extends the timer the showman sees now.
 func (g *game) addTime() {
 	g.t.Helper()
-	g.ok(g.host, Action{Type: ActionAddTime, Timer: g.r.View(g.host).TimerID})
+	g.ok(g.host, entity.Action{Type: entity.ActionAddTime, Timer: g.r.View(g.host).TimerID})
 }
 
 // left is how much time the clients show.
@@ -58,17 +58,17 @@ func timedPhases() map[string]func(t *testing.T) *game {
 		t.Helper()
 		g, _ := onlineGame(t, 2, plain(1), 1)
 		g.setScores(500, 300)
-		g.ok(g.host, Action{Type: ActionNextRound})
+		g.ok(g.host, entity.Action{Type: entity.ActionNextRound})
 		return g
 	}
-	ask := func(kind string, then ...Action) func(t *testing.T) *game {
+	ask := func(kind string, then ...entity.Action) func(t *testing.T) *game {
 		return func(t *testing.T) *game {
 			t.Helper()
 			g, _ := onlineGame(t, 2, []entity.Question{question(100, kind), question(200, "")}, 0)
 			g.pick(0)
 			for _, a := range then {
 				who := g.host
-				if a.Type == ActionBuzz {
+				if a.Type == entity.ActionBuzz {
 					who = g.players[0]
 				}
 				g.ok(who, a)
@@ -76,29 +76,29 @@ func timedPhases() map[string]func(t *testing.T) *game {
 			return g
 		}
 	}
-	open := Action{Type: ActionOpenButtons}
+	open := entity.Action{Type: entity.ActionOpenButtons}
 	return map[string]func(t *testing.T) *game{
 		"round intro": final,
 		"final stakes": func(t *testing.T) *game {
 			t.Helper()
 			g := final(t)
-			g.ok(g.host, Action{Type: ActionNext})
+			g.ok(g.host, entity.Action{Type: entity.ActionNext})
 			g.wantPhase(entity.PhaseFinalStake)
 			return g
 		},
 		"final question": func(t *testing.T) *game {
 			t.Helper()
 			g := final(t)
-			g.ok(g.host, Action{Type: ActionNext})
-			g.ok(g.host, Action{Type: ActionNext})
+			g.ok(g.host, entity.Action{Type: entity.ActionNext})
+			g.ok(g.host, entity.Action{Type: entity.ActionNext})
 			g.wantPhase(entity.PhaseWritten)
 			return g
 		},
 		reading:            ask(""),
 		"buttons":          ask("", open),
-		answering:          ask("", open, Action{Type: ActionBuzz}),
+		answering:          ask("", open, entity.Action{Type: entity.ActionBuzz}),
 		"own question":     ask(entity.QForYourself, open),
-		"right answer":     ask("", Action{Type: ActionSkip}),
+		"right answer":     ask("", entity.Action{Type: entity.ActionSkip}),
 		"question for all": ask(entity.QForAll),
 	}
 }
@@ -148,22 +148,22 @@ func TestPauseStopsMoves(t *testing.T) {
 	g := newGame(t, 2, plain(2), 0)
 	p := g.players
 	g.pause()
-	g.fails(p[0], Action{Type: ActionPick}, "на паузе")
-	g.fails(g.host, Action{Type: ActionPick}, "на паузе")
-	g.fails(g.host, Action{Type: ActionNextRound}, "на паузе")
+	g.fails(p[0], entity.Action{Type: entity.ActionPick}, "на паузе")
+	g.fails(g.host, entity.Action{Type: entity.ActionPick}, "на паузе")
+	g.fails(g.host, entity.Action{Type: entity.ActionNextRound}, "на паузе")
 	g.resume()
 	g.pick(0)
-	g.ok(g.host, Action{Type: ActionOpenButtons})
+	g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
 	g.pause()
-	g.fails(p[0], Action{Type: ActionBuzz}, "на паузе")
+	g.fails(p[0], entity.Action{Type: entity.ActionBuzz}, "на паузе")
 	g.resume()
-	g.ok(p[0], Action{Type: ActionBuzz})
+	g.ok(p[0], entity.Action{Type: entity.ActionBuzz})
 	g.pause()
-	g.fails(p[0], Action{Type: ActionSay, Text: rightAnswer}, "на паузе")
-	g.fails(g.host, Action{Type: ActionJudge, Correct: true}, "на паузе")
-	g.fails(g.host, Action{Type: ActionSkip}, "на паузе")
-	g.ok(p[1], Action{Type: ActionChat, Text: "спорно"})
-	g.ok(g.host, Action{Type: ActionSetScore, Seat: 1, Amount: 50})
+	g.fails(p[0], entity.Action{Type: entity.ActionSay, Text: rightAnswer}, "на паузе")
+	g.fails(g.host, entity.Action{Type: entity.ActionJudge, Correct: true}, "на паузе")
+	g.fails(g.host, entity.Action{Type: entity.ActionSkip}, "на паузе")
+	g.ok(p[1], entity.Action{Type: entity.ActionChat, Text: "спорно"})
+	g.ok(g.host, entity.Action{Type: entity.ActionSetScore, Seat: 1, Amount: 50})
 
 	// Freeing the seat of the one who answers opens the buttons, but the time
 	// to press them starts with the game.
@@ -171,9 +171,9 @@ func TestPauseStopsMoves(t *testing.T) {
 	g.wantPhase(entity.PhaseQuestion)
 	g.with(checkClock(t, "after freeing a seat"))
 	g.wantLeft(time.Hour)
-	g.fails(p[1], Action{Type: ActionBuzz}, "на паузе")
+	g.fails(p[1], entity.Action{Type: entity.ActionBuzz}, "на паузе")
 	g.resume()
-	g.ok(p[1], Action{Type: ActionBuzz})
+	g.ok(p[1], entity.Action{Type: entity.ActionBuzz})
 	g.wantScores(0, 50)
 }
 
@@ -181,15 +181,15 @@ func TestPauseOnlyDuringGame(t *testing.T) {
 	t.Parallel()
 	g := newGame(t, 1, plain(1), 1)
 	g.setScores(100)
-	g.ok(g.host, Action{Type: ActionNextRound})
-	g.ok(g.host, Action{Type: ActionNext})
+	g.ok(g.host, entity.Action{Type: entity.ActionNextRound})
+	g.ok(g.host, entity.Action{Type: entity.ActionNext})
 	g.pause()
 	g.free(0) // the last finalist: the game ends, and the pause with it
 	g.wantPhase(entity.PhaseGameOver)
 	g.with(checkClock(t, "after the game"))
-	g.fails(g.host, Action{Type: ActionPause}, "недоступно")
-	g.ok(g.host, Action{Type: ActionRestart})
-	g.fails(g.host, Action{Type: ActionPause}, "недоступно")
+	g.fails(g.host, entity.Action{Type: entity.ActionPause}, "недоступно")
+	g.ok(g.host, entity.Action{Type: entity.ActionRestart})
+	g.fails(g.host, entity.Action{Type: entity.ActionPause}, "недоступно")
 	g.resume() // nothing to resume, and nothing breaks
 }
 
@@ -198,17 +198,17 @@ func TestFalseStartWaitsOutPause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, _ := onlineGame(t, 1, plain(1), 0)
 		g.pick(0)
-		g.fails(g.players[0], Action{Type: ActionBuzz}, "Фальстарт")
+		g.fails(g.players[0], entity.Action{Type: entity.ActionBuzz}, "Фальстарт")
 		g.pause()
 		wait(time.Minute)
 		g.resume()
-		g.ok(g.host, Action{Type: ActionOpenButtons})
-		g.ok(g.players[0], Action{Type: ActionBuzz})
+		g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 		if a := g.answerer(); a != -1 {
 			t.Fatal("the pause cancelled the penalty for a false start")
 		}
 		wait(time.Second)
-		g.ok(g.players[0], Action{Type: ActionBuzz})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 		if a := g.answerer(); a != 0 {
 			t.Fatalf("answerer = %d, want 0", a)
 		}
@@ -255,18 +255,18 @@ func TestNewShowmanResumes(t *testing.T) {
 		g, off := onlineGame(t, 2, plain(1), 0)
 		p := g.players
 		g.pick(0)
-		g.ok(g.host, Action{Type: ActionOpenButtons})
-		g.ok(p[0], Action{Type: ActionBuzz})
+		g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
+		g.ok(p[0], entity.Action{Type: entity.ActionBuzz})
 		g.pause()
 		off[g.host]()
 		wait(awayTime)
 		if v := g.r.View(p[1]); v.Showman != nil || !v.Paused {
 			t.Fatalf("showman = %+v, paused = %v", v.Showman, v.Paused)
 		}
-		g.fails(p[1], Action{Type: ActionResume}, "только ведущий")
-		g.ok(p[1], Action{Type: ActionSeat, Role: entity.RoleShowman})
-		g.ok(p[1], Action{Type: ActionResume})
-		g.ok(p[1], Action{Type: ActionJudge, Correct: true})
+		g.fails(p[1], entity.Action{Type: entity.ActionResume}, "только ведущий")
+		g.ok(p[1], entity.Action{Type: entity.ActionSeat, Role: entity.RoleShowman})
+		g.ok(p[1], entity.Action{Type: entity.ActionResume})
+		g.ok(p[1], entity.Action{Type: entity.ActionJudge, Correct: true})
 		g.wantScores(100)
 	})
 }
@@ -278,9 +278,9 @@ func TestAddTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, _ := onlineGame(t, 1, plain(2), 0)
 		g.with(func(r *Room) { r.cfg.ButtonTime = 5 * time.Second })
-		g.fails(g.host, Action{Type: ActionAddTime}, "уже закончился") // choosing has no timer
+		g.fails(g.host, entity.Action{Type: entity.ActionAddTime}, "уже закончился") // choosing has no timer
 		g.pick(0)
-		g.ok(g.host, Action{Type: ActionOpenButtons})
+		g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
 		wait(2 * time.Second)
 		g.addTime()
 		g.wantLeft(13 * time.Second)
@@ -299,7 +299,7 @@ func TestAddTime(t *testing.T) {
 		g.wantPhase(entity.PhaseAnswer)
 
 		// Pressed a moment too late: the next timer is not the one that was meant.
-		g.fails(g.host, Action{Type: ActionAddTime, Timer: stale}, "уже закончился")
+		g.fails(g.host, entity.Action{Type: entity.ActionAddTime, Timer: stale}, "уже закончился")
 		g.wantLeft(time.Hour)
 	})
 }
@@ -309,7 +309,7 @@ func TestAddTimeCap(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g, _ := onlineGame(t, 1, plain(1), 0)
 		g.pick(0)
-		g.ok(g.host, Action{Type: ActionOpenButtons})
+		g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
 		for range maxAddTime / addTimeStep {
 			g.addTime()
 		}
@@ -317,12 +317,12 @@ func TestAddTimeCap(t *testing.T) {
 		if v.CanAddTime {
 			t.Fatal("the client offers to add even more")
 		}
-		g.fails(g.host, Action{Type: ActionAddTime, Timer: v.TimerID}, "не добавить")
+		g.fails(g.host, entity.Action{Type: entity.ActionAddTime, Timer: v.TimerID}, "не добавить")
 		g.pause() // a pause does not lift the cap
 		g.resume()
-		g.fails(g.host, Action{Type: ActionAddTime, Timer: v.TimerID}, "не добавить")
+		g.fails(g.host, entity.Action{Type: entity.ActionAddTime, Timer: v.TimerID}, "не добавить")
 		g.wantLeft(time.Hour + maxAddTime)
-		g.ok(g.players[0], Action{Type: ActionBuzz})
+		g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 		g.addTime() // the next timer may be extended again
 	})
 }
@@ -336,8 +336,8 @@ func TestOnlyShowmanControlsTime(t *testing.T) {
 	timer := g.r.View(g.host).TimerID
 	for _, paused := range []bool{false, true} {
 		for _, c := range []*Client{g.players[0], viewer} {
-			for _, a := range []ActionType{ActionPause, ActionResume, ActionAddTime} {
-				g.fails(c, Action{Type: a, Timer: timer}, "только ведущий")
+			for _, a := range []entity.ActionType{entity.ActionPause, entity.ActionResume, entity.ActionAddTime} {
+				g.fails(c, entity.Action{Type: a, Timer: timer}, "только ведущий")
 			}
 		}
 		if v := g.r.View(g.host); v.Paused != paused {
@@ -358,8 +358,8 @@ func manualGame(t *testing.T) (g *game, off map[*Client]func()) {
 		r.cfg.AnswerTime = 20 * time.Second
 	})
 	g.pick(0)
-	g.ok(g.host, Action{Type: ActionOpenButtons})
-	g.ok(g.players[0], Action{Type: ActionBuzz})
+	g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
+	g.ok(g.players[0], entity.Action{Type: entity.ActionBuzz})
 	if v := g.r.View(g.host); !v.TimerManual || v.Deadline == 0 || v.DeadlineDur != 20_000 {
 		t.Fatalf("the timer is not shown: %+v", v)
 	}
@@ -376,19 +376,19 @@ func manualGame(t *testing.T) (g *game, off map[*Client]func()) {
 func manualEndings() map[string]func(g *game, off map[*Client]func()) {
 	return map[string]func(g *game, off map[*Client]func()){
 		"judged right": func(g *game, _ map[*Client]func()) {
-			g.ok(g.host, Action{Type: ActionJudge, Correct: true})
+			g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: true})
 			g.wantScores(100, 0)
 			g.wantPhase(entity.PhaseAnswer)
 		},
 		"judged wrong, the rest is timed": func(g *game, _ map[*Client]func()) {
-			g.ok(g.host, Action{Type: ActionJudge})
+			g.ok(g.host, entity.Action{Type: entity.ActionJudge})
 			g.wantScores(-100, 0)
 			g.wantPhase(entity.PhaseQuestion)
 			wait(time.Hour)
 			g.wantPhase(entity.PhaseAnswer)
 		},
 		"skipped": func(g *game, _ map[*Client]func()) {
-			g.ok(g.host, Action{Type: ActionSkip})
+			g.ok(g.host, entity.Action{Type: entity.ActionSkip})
 			g.wantPhase(entity.PhaseAnswer)
 			g.wantScores(0, 0)
 		},
@@ -404,28 +404,28 @@ func manualEndings() map[string]func(g *game, off map[*Client]func()) {
 		"judged after the player has gone": func(g *game, off map[*Client]func()) {
 			off[g.players[0]]()
 			wait(time.Minute)
-			g.ok(g.host, Action{Type: ActionJudge, Correct: true})
+			g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: true})
 			g.wantScores(100, 0)
 		},
 		"the player's seat times out": func(g *game, off map[*Client]func()) {
 			off[g.players[0]]()
 			wait(awayTime)
 			g.wantPhase(entity.PhaseQuestion)
-			g.ok(g.players[1], Action{Type: ActionBuzz})
-			g.ok(g.host, Action{Type: ActionJudge, Correct: true})
+			g.ok(g.players[1], entity.Action{Type: entity.ActionBuzz})
+			g.ok(g.host, entity.Action{Type: entity.ActionJudge, Correct: true})
 			g.wantPhase(entity.PhaseAnswer)
 		},
 		"the player's seat is freed": func(g *game, _ map[*Client]func()) {
 			g.free(0)
-			g.ok(g.host, Action{Type: ActionSkip})
+			g.ok(g.host, entity.Action{Type: entity.ActionSkip})
 			g.wantPhase(entity.PhaseAnswer)
 		},
 		"the showman is replaced": func(g *game, off map[*Client]func()) {
 			off[g.host]()
 			wait(awayTime)
 			g.wantPhase(entity.PhaseQuestion)
-			g.ok(g.players[1], Action{Type: ActionSeat, Role: entity.RoleShowman})
-			g.ok(g.players[1], Action{Type: ActionJudge, Correct: true})
+			g.ok(g.players[1], entity.Action{Type: entity.ActionSeat, Role: entity.RoleShowman})
+			g.ok(g.players[1], entity.Action{Type: entity.ActionJudge, Correct: true})
 			g.wantScores(100)
 		},
 	}
@@ -451,11 +451,13 @@ func TestManualAnswer(t *testing.T) {
 func TestHeldTimerDoesNothing(t *testing.T) {
 	t.Parallel()
 	for name, act := range map[string]func(r *Room) error{
-		"pause": func(r *Room) error { return r.onPause(Action{}) },
+		"pause": func(r *Room) error { return r.onPause(entity.Action{}) },
 		"pause and resume": func(r *Room) error {
-			return errors.Join(r.onPause(Action{}), r.onAddTime(Action{Timer: r.timer.id}), r.onResume(Action{}))
+			return errors.Join(
+				r.onPause(entity.Action{}), r.onAddTime(entity.Action{Timer: r.timer.id}), r.onResume(entity.Action{}),
+			)
 		},
-		"+10": func(r *Room) error { return r.onAddTime(Action{Timer: r.timer.id}) },
+		"+10": func(r *Room) error { return r.onAddTime(entity.Action{Timer: r.timer.id}) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -494,7 +496,7 @@ func TestConcurrentPause(t *testing.T) {
 	_, off := g.r.Subscribe(g.host)
 	defer off()
 	var wg sync.WaitGroup
-	spam := func(c *Client, next func(i int) Action) {
+	spam := func(c *Client, next func(i int) entity.Action) {
 		wg.Go(func() {
 			for i := range 300 {
 				g.try(c, next(i))
@@ -503,16 +505,18 @@ func TestConcurrentPause(t *testing.T) {
 		})
 	}
 	for range 2 { // two tabs of the showman
-		spam(g.host, func(int) Action { return Action{Type: ActionPause} })
-		spam(g.host, func(int) Action { return Action{Type: ActionResume} })
-		spam(g.host, func(int) Action { return Action{Type: ActionAddTime, Timer: g.r.View(g.host).TimerID} })
+		spam(g.host, func(int) entity.Action { return entity.Action{Type: entity.ActionPause} })
+		spam(g.host, func(int) entity.Action { return entity.Action{Type: entity.ActionResume} })
+		spam(g.host, func(int) entity.Action {
+			return entity.Action{Type: entity.ActionAddTime, Timer: g.r.View(g.host).TimerID}
+		})
 	}
-	spam(g.host, func(i int) Action { return Action{Type: ActionPick, Question: i % 40} })
-	spam(g.host, func(int) Action { return Action{Type: ActionOpenButtons} })
-	spam(g.host, func(i int) Action { return Action{Type: ActionJudge, Correct: i%2 == 0} })
+	spam(g.host, func(i int) entity.Action { return entity.Action{Type: entity.ActionPick, Question: i % 40} })
+	spam(g.host, func(int) entity.Action { return entity.Action{Type: entity.ActionOpenButtons} })
+	spam(g.host, func(i int) entity.Action { return entity.Action{Type: entity.ActionJudge, Correct: i%2 == 0} })
 	for i, c := range g.players {
-		spam(c, func(int) Action { return Action{Type: ActionBuzz} })
-		spam(c, func(int) Action { return Action{Type: ActionSay, Text: rightAnswer} })
+		spam(c, func(int) entity.Action { return entity.Action{Type: entity.ActionBuzz} })
+		spam(c, func(int) entity.Action { return entity.Action{Type: entity.ActionSay, Text: rightAnswer} })
 		wg.Go(func() { g.comeAndGo(c, i) })
 	}
 	wg.Wait()
@@ -532,7 +536,7 @@ func TestClosedRoomStartsNoTimers(t *testing.T) {
 		g.pick(0)
 		g.r.Close()
 		off[g.players[0]]()
-		g.ok(g.host, Action{Type: ActionOpenButtons})
+		g.ok(g.host, entity.Action{Type: entity.ActionOpenButtons})
 		wait(24 * time.Hour)
 		g.wantPhase(entity.PhaseQuestion)
 		g.wantSeat(g.players[0], 0)

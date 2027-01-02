@@ -161,7 +161,7 @@ func TestActionsLimitedPerAddress(t *testing.T) {
 	room := createRoom(t, ts.URL)
 	act := func(ip string) (int, http.Header) {
 		return request(t, caller{token: room.Token, ip: ip}, http.MethodPost,
-			ts.URL+"/api/rooms/"+room.RoomID+"/action", game.Action{Type: game.ActionChat, Text: "!"}, nil)
+			ts.URL+"/api/rooms/"+room.RoomID+"/action", entity.Action{Type: entity.ActionChat, Text: "!"}, nil)
 	}
 	for range 3 {
 		if code, _ := act(homeA); code != http.StatusOK {
