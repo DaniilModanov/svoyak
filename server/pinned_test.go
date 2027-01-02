@@ -459,3 +459,26 @@ func flat(h http.Header) map[string]string {
 	maps.DeleteFunc(out, func(name, _ string) bool { return name == "Date" || name == "Content-Length" })
 	return out
 }
+
+// TestStreamHeaders: Cache-Control and X-Accel-Buffering keep proxies between
+// the server and the page from holding events back.
+func TestStreamHeaders(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, &server.Options{})
+		b.open()
+		b.meet(host)
+		p := b.people[host]
+		resp, err := b.client.Do(b.request(http.MethodGet, b.room+"/events?client="+p.id, "", "Cookie", p.cookie))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.close(resp)
+		// The rest of the headers are on every answer, a refusal or not.
+		want := refuse(http.StatusOK, "",
+			contentType, "text/event-stream", "Cache-Control", "no-cache", "X-Accel-Buffering", "no").header
+		if got := flat(resp.Header); resp.StatusCode != http.StatusOK || !maps.Equal(got, want) {
+			t.Errorf("status %d, headers\n%v, want 200 and\n%v", resp.StatusCode, got, want)
+		}
+	})
+}

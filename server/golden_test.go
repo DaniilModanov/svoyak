@@ -259,6 +259,31 @@ func TestPinnedSavesAreKept(t *testing.T) {
 	})
 }
 
+// TestSaveWithoutShowmanFields: a version that did not save whose place of the
+// showman is free ("former") wrote before-former.txt, in a game whose showman
+// had left, so "showman" is not there either. Such a game goes on, but the
+// showman has to take the place again.
+func TestSaveWithoutShowmanFields(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		saved, want := pinnedLines(t, filepath.Join(savesFolder, "before-former.txt"))
+		if strings.Contains(saved, `"former"`) || strings.Contains(saved, `"showman":`) {
+			t.Fatal("the save has the fields it is here to lack")
+		}
+		b := restore(t, saved)
+		if got := b.lookAround(); !slices.Equal(got, want) {
+			t.Errorf("members see\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		for _, name := range everybody() {
+			b.enter(name)
+		}
+		b.play(move{host, `{"type":"seat","role":"showman"}`}, move{host, `{"type":"resume"}`}, move{host, pickPicture})
+		if got := b.view(host).Phase; got != inQuestion {
+			t.Errorf("the game went on to %s, want %s", got, inQuestion)
+		}
+	})
+}
+
 // savedGame returns the only save there is.
 func (b *bench) savedGame() string {
 	b.t.Helper()
