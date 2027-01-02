@@ -725,7 +725,7 @@ h3 {
   /* По ширине клетки и числу знаков в цене; по высоте окна, потому что от неё зависит высота строки. */
   font-size: clamp(
     14px,
-    min(3.4vh, (min(100cqi / (var(--cols) + 2), (100cqi - 150px) / var(--cols)) - var(--gap)) / (var(--chars) * 0.62)),
+    min(3.4vh, (min(100cqi / (var(--cols) + 2), (100cqi - 150px) / var(--cols)) - var(--gap)) / (var(--chars) * 0.67)),
     34px
   );
   color: var(--gold);
@@ -1690,6 +1690,11 @@ button.final-theme:hover {
 
   .stage-wrap:has(.board, .final-themes) ~ .players .offline-mark {
     line-height: 1.2;
+  }
+
+  /* Шире карточка — меньше строк в «не в сети, место освободится в …». */
+  .stage-wrap:has(.board, .final-themes) ~ .players .player.offline {
+    min-width: 240px;
   }
 
   .stage-wrap:has(.board) ~ .actions .row {

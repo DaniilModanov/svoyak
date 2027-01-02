@@ -629,13 +629,26 @@ const startClock = () =>
     delete globalThis.stoppedAt;
   });
 
-/** Действия, которые страница отправила за время task. */
+/** Действия, которые страница отправила за время task. Запрос записан уже к концу щелчка, ждать сеть не нужно. */
 async function actionsOf(task) {
-  const sent = open.site.actions.length;
-  await task();
-  // Запрос уходит сразу по щелчку; следующий за ним ответ значит, что и он уже дошёл.
-  await open.page.run(() => fetch('/api/rooms/r1'));
-  return open.site.actions.slice(sent);
+  await open.page.run(() => {
+    const sent = [];
+    const { fetch } = globalThis;
+    globalThis.fetch = async (url, { body }) => {
+      sent.push(JSON.parse(body));
+      return Response.json({});
+    };
+    globalThis.stopRecording = () => {
+      globalThis.fetch = fetch;
+      return sent;
+    };
+  });
+  try {
+    await task();
+  } finally {
+    open.sent = await open.page.run(() => globalThis.stopRecording());
+  }
+  return open.sent;
 }
 
 test('сыгранные темы сворачиваются в строку под табло, остальные поднимаются', options, async () => {
