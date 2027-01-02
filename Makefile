@@ -19,7 +19,7 @@ COVERAGE_MIN := total=89.50 svoyak/game=94.40 svoyak/siq=90.00
 # Системы, под которые проект обязан собираться.
 BUILD_OS := linux darwin windows
 
-.PHONY: check lint go-lint build test fmt fmt-check tidy-check vet golangci-lint web-lint web-test contract vuln fuzz hooks funnel-server
+.PHONY: check lint go-lint build test fmt fmt-check tidy-check vet golangci-lint web-lint web-test contract vuln fuzz hooks funnel-server pr-size
 
 ## funnel-server: сервер для игры через Tailscale Funnel; доступ из интернета не открывает (PORT=9000 — другой порт, KEY_FILE=файл — свой ключ хозяина)
 PORT ?= 8080
@@ -92,6 +92,11 @@ fuzz:
 	$(GO) test ./siq  -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./siq  -run '^$$' -fuzz '^FuzzRead$$'  -fuzztime $(FUZZTIME)
 	$(GO) test ./game -run '^$$' -fuzz '^FuzzRoom$$'  -fuzztime $(FUZZTIME)
+
+## pr-size: не слишком ли большой PR: коммиты ветки против origin/main (сначала git fetch origin); предел в scripts/pr-size.sh
+# В check не входит: нужен свежий origin/main, а его без сети не получить.
+pr-size:
+	@./scripts/pr-size.sh
 
 ## hooks: включить pre-commit hook из .githooks (один раз после clone)
 hooks:
