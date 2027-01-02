@@ -1119,6 +1119,10 @@ const complain = (messages) =>
       }
     }
     globalThis.fetch = fetch;
+    // Новое сообщение всплывает снизу и на занятой машине не встаёт на место даже через два кадра.
+    for (const toast of document.querySelectorAll('.toast')) {
+      for (const animation of toast.getAnimations()) animation.finish();
+    }
   }, messages);
 
 /** Что сообщения закрывают и видно ли последнее целиком. Выполняется на странице. */
