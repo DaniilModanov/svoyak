@@ -154,3 +154,45 @@ export function finalJudge(role, verdicts = []) {
   }
   return shown;
 }
+
+/** Названия тем: от самых коротких до таких, что в колонку не помещаются. */
+const THEMES = [
+  'Кино',
+  'Нейросетевой обзор игр',
+  'Достопримечательности Санкт-Петербурга и Ленинградской области',
+  'Превысокомногорассмотрительствующий',
+  'Наука',
+  'Музыка восьмидесятых',
+  'Что? Где? Когда?',
+];
+
+/**
+ * Темы раунда. questions — сколько в каждой вопросов, finished — какие темы сыграны до конца.
+ * Цены — до пяти цифр.
+ */
+export const themesOf = (count, { questions = [8], finished = [], price = 12_400 } = {}) =>
+  Array.from({ length: count }, (_, theme) => ({
+    name: THEMES[theme % THEMES.length],
+    questions: Array.from({ length: questions[theme % questions.length] }, (__, index) => ({
+      price: price * (index + 1),
+      played: finished.includes(theme),
+    })),
+  }));
+
+/** Табло раунда: по умолчанию выбирает Аня, то есть игрок из ME. */
+export const board = (role, themes, changes = {}) => ({
+  ...view(role, 'choose', {}, changes),
+  question: undefined,
+  round: { index: 0, name: 'Раунд 1', final: false, themes },
+});
+
+/** Финал: игроки по очереди убирают темы. */
+export const finalThemes = (role, count, changes = {}) => ({
+  ...board(
+    role,
+    themesOf(count, { questions: [1] }).map((theme, index) => ({ ...theme, removed: index === 1 })),
+    changes,
+  ),
+  phase: 'finalRemove',
+  final: { turn: 0, theme: -1 },
+});
