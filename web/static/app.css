@@ -19,6 +19,7 @@
   --font-display:
     'Avenir Next Condensed', 'Roboto Condensed', 'Arial Narrow', 'Helvetica Neue', sans-serif-condensed, sans-serif;
   --font-body: system-ui, -apple-system, 'Segoe UI', 'Helvetica Neue', sans-serif;
+  --side: clamp(260px, 25vw, 320px); /* боковая панель с чатом */
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
@@ -243,16 +244,32 @@ h3 {
 /* ---------- тосты ---------- */
 .toasts {
   position: fixed;
-  right: var(--s4);
-  bottom: var(--s4);
+  right: 0;
+
+  /* Свободное место находит placeToasts в app.js; последнее сообщение — внизу. */
+  top: var(--toasts-top, 0);
+  height: var(--toasts-height, 100%);
   display: flex;
   flex-direction: column;
+  justify-content: flex-end;
   gap: var(--s2);
+  padding: var(--s2) var(--s4);
   z-index: 50;
-  max-width: min(420px, calc(100vw - 32px));
+  max-width: min(452px, 100vw);
+  overflow: hidden;
+  pointer-events: none;
+  transition: none; /* иначе при prefers-reduced-motion место меняется на кадр позже */
+}
+
+/* В комнате — поверх ленты чата: над ней нечего нажимать. */
+body:has(.game) .toasts {
+  width: var(--side);
+  padding-inline: var(--s3);
 }
 
 .toast {
+  flex: none;
+  overflow-wrap: anywhere;
   padding: var(--s3) var(--s4);
   border-radius: var(--r-md);
   background: var(--surface-2);
@@ -481,7 +498,7 @@ h3 {
     'stage side' minmax(var(--stage-min), 1fr)
     'more side' auto
     'players side' auto
-    'actions side' auto / minmax(0, 1fr) clamp(260px, 25vw, 320px);
+    'actions side' auto / minmax(0, 1fr) var(--side);
 
   /* Меньше окно вопроса не сжимается: сначала листаются заметки ведущего в панели, потом страница. */
   --stage-min: 265px;
@@ -1892,6 +1909,16 @@ button.final-theme:hover {
     --gap: var(--s1);
   }
 
+  /* Чат внизу страницы, поэтому сообщения сверху, под шапкой; последнее — первое. */
+  .toasts,
+  body:has(.game) .toasts {
+    left: 0;
+    width: auto;
+    max-width: none;
+    flex-direction: column-reverse;
+    padding-inline: var(--s2);
+  }
+
   /* Здесь листается страница: полоса прилипает к верху панели и, как она, закрывает страницу во всю ширину. */
   .more {
     position: sticky;
@@ -1959,13 +1986,6 @@ button.final-theme:hover {
 
   a.hint {
     padding: var(--s3) 0;
-  }
-
-  /* Внизу сообщение закрыло бы кнопку «Ответить». */
-  .toasts {
-    inset: var(--s2) var(--s2) auto;
-    max-width: none;
-    pointer-events: none;
   }
 
   .game {
@@ -2227,6 +2247,10 @@ button.final-theme:hover {
 
   .stage-wrap:has(.q-body) {
     min-height: var(--room);
+  }
+
+  body:has(.game) .toasts {
+    right: 320px;
   }
 
   .actions {

@@ -707,6 +707,7 @@ test('щелчок сразу после того, как табло сдвин�
     await open.page.resize(BOARD_SIZES['1020×650']);
     await setClock(-5000);
     try {
+      await show(SCREENS.answer('player', [])); // прежний выбор закончился: его вопрос открылся
       await move();
       const target = await buttonAt(label);
       assert.deepEqual(await actionsOf(() => clickAt(target)), [], name);
@@ -723,6 +724,7 @@ test('обновление, от которого табло не сдвинул
   const themes = themesOf(7);
   await setClock(0);
   try {
+    await show(SCREENS.answer('player', [])); // прежний выбор закончился: его вопрос открылся
     await show(board('player', themes));
     await setClock(1000);
     await show(board('player', themes, { feed: TALK }));
@@ -1081,3 +1083,145 @@ for (const [size, metrics] of Object.entries(SOUND_SIZES)) {
     assert.deepEqual(failed, []);
   });
 }
+
+/* ---------- сообщения ---------- */
+
+const PHONE = { width: 360, height: 740, isPhone: true };
+const TOAST_SIZES = {
+  ...SOUND_SIZES,
+  'телефон 360×740, клавиатура': { ...PHONE, height: 440 },
+  'телефон набок 740×360, клавиатура': { width: 740, height: 200, isPhone: true },
+};
+
+const FREE_SEAT = { ...crowd(1)[0], index: 2, name: '', empty: true };
+
+/** Ошибки разной длины: так выглядят несколько сообщений сразу. */
+const MESSAGES = [
+  'Сейчас это действие недоступно',
+  'Кнопки ещё не открыты',
+  'Слишком много запросов. Попробуйте чуть позже',
+];
+
+/** Показывает настоящие сообщения: сервер отказывает на сообщение в чат. */
+const complain = (messages) =>
+  open.page.run(async (errors) => {
+    for (const toast of document.querySelectorAll('.toast')) toast.remove();
+    const { fetch } = globalThis;
+    const form = document.querySelector('.chat-form');
+    for (const error of errors) {
+      globalThis.fetch = async () => Response.json({ error }, { status: 409 });
+      form.querySelector('input').value = 'привет';
+      form.requestSubmit();
+      for (let wait = 0; wait < 100 && !document.querySelector('#toasts').textContent.includes(error); wait += 1) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 5);
+        });
+      }
+    }
+    globalThis.fetch = fetch;
+  }, messages);
+
+/** Что сообщения закрывают и видно ли последнее целиком. Выполняется на странице. */
+function findToastProblems(isCrowded, isWide) {
+  const problems = [];
+  const list = document.querySelector('#toasts').getBoundingClientRect();
+  const toasts = [...document.querySelectorAll('.toast')];
+  const shown = toasts.map((toast) => {
+    const { left, right, top, bottom } = toast.getBoundingClientRect();
+    return { left, right, top: Math.max(top, list.top), bottom: Math.min(bottom, list.bottom) };
+  });
+  const text = document.createRange();
+  text.selectNodeContents(toasts.at(-1));
+  const last = text.getBoundingClientRect();
+  if (last.top < Math.max(0, list.top) || last.bottom > Math.min(innerHeight, list.bottom) || last.right > innerWidth) {
+    problems.push('последнее сообщение видно не целиком');
+  }
+  if (!isCrowded && toasts.some((toast, index) => shown[index].bottom - shown[index].top < toast.offsetHeight - 1)) {
+    problems.push('видны не все сообщения');
+  }
+  const needed = '#chatInput, .chat-form button, #r-panel :is(button, input), #r-top button, #r-more';
+  const elements = document.querySelectorAll(isWide ? `${needed}, .side-head button` : needed);
+  for (const element of elements) {
+    const box = element.getBoundingClientRect();
+    const isCovered = shown.some(
+      (toast) =>
+        box.height > 0 &&
+        toast.bottom > toast.top &&
+        toast.left < box.right &&
+        toast.right > box.left &&
+        toast.top < box.bottom &&
+        toast.bottom > box.top,
+    );
+    if (isCovered) problems.push(`закрыто «${element.textContent.trim() || element.id}»`);
+  }
+  return problems;
+}
+
+for (const [size, metrics] of Object.entries(TOAST_SIZES)) {
+  test(`сообщения ничего нужного не закрывают и читаются: ${size}`, options, async () => {
+    await open.page.resize(metrics);
+    const isKeyboard = size.includes('клавиатура');
+    const failed = [];
+    const views = {
+      табло: (role) => board(role, themesOf(7), { feed: TALK }),
+      вопрос: (role) => SCREENS.question(role, CONTENT['text+picture']),
+      судейство: (role) => SCREENS.judging(role, CONTENT['text+picture']),
+      голосование: (role) => (role === 'host' ? finalJudge(role) : voting(SCREENS.question(role, CONTENT.small))),
+      'у зрителя кнопки над чатом': () => ({
+        ...board('viewer', themesOf(7)),
+        showman: undefined,
+        seats: [...crowd(2), FREE_SEAT],
+      }),
+      пауза: (role) => ({ ...SCREENS.question(role, CONTENT.small), paused: true }),
+    };
+    for (const [name, view] of Object.entries(views)) {
+      for (const role of ['host', 'player']) {
+        await show(view(role));
+        for (const messages of [MESSAGES.slice(0, 1), MESSAGES]) {
+          await complain(messages);
+          for (const place of ['начало', 'чат']) {
+            await open.page.run((isChat) => {
+              document.activeElement?.blur();
+              scrollTo({ top: 0 });
+              if (!isChat) return;
+              const input = document.querySelector('#chatInput');
+              input.focus();
+              input.scrollIntoView({ block: 'nearest' });
+            }, place === 'чат');
+            await twoFrames();
+            const problems = await open.page.run(findToastProblems, isKeyboard, metrics.width > 960);
+            if (problems.length > 0)
+              failed.push(`${name}, ${role}, ${messages.length}, ${place}: ${problems.join('; ')}`);
+          }
+        }
+      }
+    }
+    await open.page.run(() => scrollTo({ top: 0 }));
+    assert.deepEqual(failed, []);
+  });
+}
+
+test('одинаковые сообщения не копятся, а новое объявляется снова', options, async () => {
+  await open.page.resize(SIZES['окно 1020×650']);
+  await show(SCREENS.question('player', []));
+  await complain(MESSAGES.slice(0, 1));
+  const added = await open.page.run(async () => {
+    const list = document.querySelector('#toasts');
+    const first = list.firstElementChild;
+    const { fetch } = globalThis;
+    globalThis.fetch = async () => Response.json({ error: first.textContent }, { status: 409 });
+    document.querySelector('#chatInput').value = 'ещё';
+    document.querySelector('.chat-form').requestSubmit();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    globalThis.fetch = fetch;
+    return {
+      count: list.children.length,
+      isNew: list.firstElementChild !== first,
+      live: list.ariaLive,
+      role: list.role,
+    };
+  });
+  assert.deepEqual(added, { count: 1, isNew: true, live: 'assertive', role: 'status' });
+});
