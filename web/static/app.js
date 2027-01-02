@@ -1671,7 +1671,9 @@ function renderSound() {
   const now = state.isSoundWanted ? allowed : 'off';
   const [text = '', hint = ''] = SOUND[now];
   button.dataset['sound'] = now;
-  button.title = hint;
+  // Состояние и что сделает нажатие: подсказку под мышью программа чтения с экрана может и не прочесть.
+  button.ariaLabel = `Звук ${text}. ${hint}`;
+  button.title = button.ariaLabel;
   patch(button, `Звук${now === 'waiting' ? '&nbsp;' : ' '}${text}`);
 }
 

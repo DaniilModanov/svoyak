@@ -2021,6 +2021,19 @@ async function reload(name) {
 
 const AUDIO = questionView({ content: [{ kind: 'audio', url: '/song.mp3' }] });
 
+test('программа чтения с экрана узнаёт, что со звуком и что сделает нажатие', async (t) => {
+  fakeSlot(t);
+  await reload('label');
+  await show(AUDIO);
+  await settle();
+  const button = elements['#soundBtn'];
+  assert.match(button.ariaLabel, /^Звук ждёт нажатия\. Браузер включит звук/);
+  await clickSound();
+  assert.equal(button.ariaLabel, 'Звук включён. Выключить звук');
+  await clickSound();
+  assert.equal(button.ariaLabel, 'Звук выключен. Включить звук');
+});
+
 test('звук выключают и включают, медиа и игра при этом не останавливаются', async (t) => {
   fakeSlot(t);
   await reload('toggle');
