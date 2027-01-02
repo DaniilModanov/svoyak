@@ -1553,7 +1553,12 @@ function renderRoom(view) {
   patch(get('#r-pause', HTMLElement), pauseHtml(view));
   syncFiles(view);
   patch(stage, frozen(view, STAGE[view.phase]?.(view) ?? ''));
-  if (rendered.get(stage) !== shown) placeFiles(stage);
+  if (rendered.get(stage) !== shown) {
+    placeFiles(stage);
+    // Сразу после смены ширины окна размер табло бывает ещё не окончательным: верный сообщит наблюдатель.
+    const themes = find('.board, .final-themes', HTMLElement);
+    if (themes) frameSize.observe(themes);
+  }
   if (!view.loading) startFiles();
   syncMedia(stage, view.paused);
   renderFiles(view);

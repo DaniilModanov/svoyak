@@ -1671,68 +1671,6 @@ button.final-theme:hover {
     margin-top: var(--s1);
   }
 
-  /* Пока на экране темы, высота нужна им: остальное — в одну строку. */
-  .stage:has(.board, .final-themes) {
-    padding-block: var(--s2);
-  }
-
-  .stage-wrap:has(.board, .final-themes) .pause-sign {
-    padding-block: var(--s1);
-  }
-
-  .stage-wrap:has(.board, .final-themes) .pause-sign b {
-    font-size: 20px;
-  }
-
-  .stage-wrap:has(.board, .final-themes) ~ .players .status:empty {
-    display: none;
-  }
-
-  .stage-wrap:has(.board, .final-themes) ~ .players .offline-mark {
-    line-height: 1.2;
-  }
-
-  /* Шире карточка — меньше строк в «не в сети, место освободится в …». */
-  .stage-wrap:has(.board, .final-themes) ~ .players .player.offline {
-    min-width: 240px;
-  }
-
-  .stage-wrap:has(.board) ~ .actions .row {
-    flex-wrap: nowrap;
-  }
-
-  .stage-wrap:has(.board) ~ .actions .hint {
-    display: none;
-  }
-
-  .stage-wrap:has(.board) ~ .actions .btn {
-    flex: none;
-  }
-
-  .center:has(.final-themes) {
-    gap: var(--s1);
-  }
-
-  .center:has(.final-themes) > .stage-title {
-    font-size: 28px;
-    line-height: 1.2;
-  }
-
-  .center:has(.final-themes) > .stage-sub {
-    margin: 0;
-    font-size: 16px;
-  }
-
-  .final-themes {
-    gap: 6px;
-  }
-
-  .final-theme {
-    min-height: 36px;
-    font-size: 14px;
-    line-height: 1.2;
-  }
-
   .q-head {
     margin-bottom: var(--s1);
   }
@@ -1768,6 +1706,78 @@ button.final-theme:hover {
   /* Кто ждёт решения, уже сказано в самом ответе. */
   .actions-body:has(.to-judge) .status-line {
     display: none;
+  }
+
+  /* Пока на экране темы, высота нужна им: остальное — в одну строку. */
+  .stage:has(.board, .final-themes) {
+    padding-block: var(--s2);
+  }
+
+  .stage-wrap:has(.board, .final-themes) .pause-sign {
+    padding-block: var(--s1);
+  }
+
+  .stage-wrap:has(.board, .final-themes) .pause-sign b {
+    font-size: 20px;
+  }
+
+  .stage-wrap:has(.board, .final-themes) ~ .players .status:empty {
+    display: none;
+  }
+
+  .stage-wrap:has(.board, .final-themes) ~ .players .offline-mark {
+    line-height: 1.2;
+  }
+
+  /* Шире карточка — меньше строк в «не в сети, место освободится в …». */
+  .stage-wrap:has(.board, .final-themes) ~ .players .player.offline {
+    min-width: 240px;
+  }
+
+  .stage-wrap:has(.board) ~ .actions .row {
+    flex-wrap: nowrap;
+  }
+
+  .stage-wrap:has(.board) ~ .actions .status-line {
+    font-size: 15px;
+    line-height: 1.2;
+  }
+
+  /* Обычная полоса прокрутки отняла бы у табло 15 px. */
+  .stage-wrap:has(.board, .final-themes) ~ .players {
+    scrollbar-width: thin;
+  }
+
+  .stage-wrap:has(.board) ~ .actions .hint {
+    display: none;
+  }
+
+  .stage-wrap:has(.board) ~ .actions .btn {
+    flex: none;
+  }
+
+  .center:has(.final-themes) {
+    gap: var(--s1);
+  }
+
+  .center:has(.final-themes) > .stage-title {
+    font-size: 28px;
+    line-height: 1.2;
+  }
+
+  .center:has(.final-themes) > .stage-sub {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .final-themes {
+    gap: 6px;
+  }
+
+  .final-theme {
+    min-height: 36px;
+    font-size: 14px;
+    line-height: 1.2;
   }
 }
 
