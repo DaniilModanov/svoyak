@@ -605,11 +605,16 @@ async function clickAt({ x, y }) {
   }
 }
 
-/** Середина кнопки с такой подписью; undefined — её нет. */
+/** Середина кнопки с такой подписью (или одной из подписей через |); undefined — её нет. */
+/** Подсказка, что дальше есть ещё: с конца она зовёт уже назад. */
+const FORWARD = 'Ниже ещё|Правее ещё';
+const twoFrames = () =>
+  open.page.run(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const buttonAt = (label) =>
   open.page.run((text) => {
     const button = [...document.querySelectorAll('button')].find(
-      (item) => item.offsetHeight > 0 && (item.ariaLabel ?? item.textContent).includes(text),
+      (item) =>
+        item.offsetHeight > 0 && text.split('|').some((part) => (item.ariaLabel ?? item.textContent).includes(part)),
     );
     if (!button) return;
     const { left, top, width, height } = button.getBoundingClientRect();
@@ -765,22 +770,21 @@ test('табло, которое не помещается, зовёт лист�
     await open.page.run(() => scrollTo(0, 0));
     await show(board('viewer', themes));
     let presses = 0;
-    for (let more = await buttonAt('ещё'); more; more = await buttonAt('ещё')) {
+    for (let more = await buttonAt(FORWARD); more; more = await buttonAt(FORWARD)) {
       presses += 1;
-      assert.ok(presses < 12, `${name}: до конца не долистать`);
+      assert.ok(presses < 20, `${name}: до конца не долистать`);
       await clickAt(more);
-      await open.page.run(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await twoFrames();
     }
     assert.ok(presses > 0, `${name}: не сказано, что табло листается`);
     const isEndVisible = await open.page.run(() => {
       const cells = [...document.querySelectorAll('.cell')].filter((cell) => cell.textContent);
       const ends = cells.map((cell) => cell.getBoundingClientRect());
       const stage = document.querySelector('#r-stage').getBoundingClientRect();
-      const panel = document.querySelector('#r-panel').getBoundingClientRect();
-      const edge = panel.left < stage.right ? panel.top : innerHeight;
+      const edge = document.querySelector('#r-more').getBoundingClientRect().top;
       return (
         Math.max(...ends.map(({ right }) => right)) <= stage.right &&
-        Math.max(...ends.map(({ bottom }) => bottom)) <= Math.min(stage.bottom, edge)
+        Math.max(...ends.map(({ bottom }) => bottom)) <= Math.min(stage.bottom, edge) + 1
       );
     });
     assert.ok(isEndVisible, `${name}: последней цены не видно`);
@@ -809,4 +813,176 @@ test('темы финала видны все: и когда убирают, и 
     }
   }
   assert.deepEqual(failed, []);
+});
+
+/**
+ * Попадает ли нажатие туда, куда целятся: в каждой видимой клетке и кнопке темы пробует середину и точки у краёв.
+ * Край видимого — то, что закрывает табло во всю ширину (панель, полоса-подсказка) или высоту (названия тем);
+ * всё, что лежит поверх только части, — помеха. Выполняется на странице.
+ */
+function findCovered() {
+  const stage = document.querySelector('#r-stage');
+  const findEdge = () => {
+    const panel = document.querySelector('#r-panel').getBoundingClientRect();
+    const frame = stage.getBoundingClientRect();
+    // У края, вдоль которого листают, лежит полоса прокрутки самого браузера.
+    const right = frame.right - (stage.scrollHeight > stage.clientHeight ? 18 : 1);
+    const end = frame.bottom - (stage.scrollWidth > stage.clientWidth ? 18 : 1);
+    const ends = [end, innerHeight, panel.left < frame.right ? panel.top : innerHeight];
+    for (const button of document.querySelectorAll('button')) {
+      const { left, right: to, top } = button.getBoundingClientRect();
+      const isAcross = left <= frame.left + 1 && to >= frame.right - 1;
+      if (isAcross && /ещё/u.test(button.textContent)) ends.push(top);
+    }
+    const name = stage.scrollLeft > 0 && stage.querySelector('.theme');
+    const left = name ? name.getBoundingClientRect().right : frame.left;
+    return { left, right, top: Math.max(frame.top, 0) + 1, bottom: Math.min(...ends) };
+  };
+  const edge = findEdge();
+  const problems = [];
+  let tried = 0;
+  for (const button of stage.querySelectorAll('button')) {
+    const { left, right, top, bottom } = button.getBoundingClientRect();
+    const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+    const points = [
+      [x, y],
+      [left + 4, y],
+      [right - 4, y],
+      [x, top + 4],
+      [x, (y + bottom) / 2],
+      [x, bottom - 4],
+    ];
+    for (const [atX, atY] of points) {
+      if (atX <= edge.left || atX >= edge.right || atY <= edge.top || atY >= edge.bottom) continue;
+      tried += 1;
+      const hit = document.elementFromPoint(atX, atY);
+      if (hit !== button)
+        problems.push(`${button.ariaLabel}: в точке ${atX},${atY} лежит «${hit?.textContent.slice(0, 30)}»`);
+    }
+  }
+  return tried > 0 ? problems : ['нажимать нечего'];
+}
+
+/** Листает табло и страницу: 0 — начало, 1 — конец табло. */
+const scrollBoard = (part) =>
+  open.page.run((share) => {
+    const stage = document.querySelector('#r-stage');
+    stage.scrollTo((stage.scrollWidth - stage.clientWidth) * share, (stage.scrollHeight - stage.clientHeight) * share);
+    const end = stage.getBoundingClientRect().bottom + scrollY - innerHeight + 200;
+    scrollTo(0, Math.max(0, end) * share);
+  }, part);
+
+test('подсказка о прокрутке не закрывает ни одной клетки и темы', options, async () => {
+  const low = BOARD_SIZES['1020×650'];
+  const phone = SIZES['телефон 375×667'];
+  const side = SIZES['телефон набок 844×390'];
+  const boards = {
+    '20 тем': [low, board('player', themesOf(20))],
+    '12 тем при 125 %': [BOARD_SIZES['1280×720 при 125 %'], board('host', themesOf(12), { seats: crowd(6) })],
+    '14 вопросов': [low, board('player', themesOf(5, { questions: [14, 6] }))],
+    '20 тем и 14 вопросов': [low, board('player', themesOf(20, { questions: [14] }))],
+    'узкое окно': [{ width: 816, height: 520 }, board('player', themesOf(12))],
+    телефон: [phone, board('player', themesOf(7))],
+    'телефон набок': [side, board('player', themesOf(7))],
+    'финал на телефоне': [phone, finalThemes('player', 7)],
+    'финал на телефоне набок': [side, finalThemes('player', 7)],
+    'финал в низком окне': [low, finalThemes('player', 20)],
+  };
+  const failed = [];
+  for (const [name, [metrics, view]] of Object.entries(boards)) {
+    await open.page.resize(metrics);
+    await scrollBoard(0);
+    await show(view);
+    if (!(await open.page.run(isHintShown))) failed.push(`${name}: подсказки нет`);
+    for (const part of [0, 0.5, 1]) {
+      await scrollBoard(part);
+      await twoFrames();
+      const problems = await open.page.run(findCovered);
+      if (problems.length > 0) failed.push(`${name}, прокрутка ${part}: ${problems.join('; ')}`);
+    }
+    await scrollBoard(0);
+  }
+  assert.deepEqual(failed, []);
+});
+
+test('подсказка не мигает и не заставляет листать табло, которое помещается', options, async () => {
+  const heights = new Set();
+  for (let height = 560; height <= 700; height += 4) {
+    await open.page.resize({ width: 1020, height });
+    await show(board('player', themesOf(12)));
+    const states = [];
+    for (let frame = 0; frame < 4; frame += 1) {
+      states.push(await open.page.run(isHintShown));
+      await twoFrames();
+    }
+    assert.equal(new Set(states).size, 1, `${height}: подсказка мигает`);
+    const { over, strip } = await open.page.run(() => {
+      const stage = document.querySelector('#r-stage');
+      const { bottom } = stage.lastElementChild.getBoundingClientRect();
+      return {
+        over: bottom + stage.scrollTop - stage.getBoundingClientRect().bottom,
+        strip: document.querySelector('#r-more').offsetHeight,
+      };
+    });
+    // Без полосы табло было бы выше на неё: звать листать можно, только если темы не поместились бы и тогда.
+    assert.equal(over > strip + 1, states[0], `${height}: не помещается ${over}, полоса ${strip}`);
+    heights.add(states[0]);
+  }
+  assert.equal(heights.size, 2, 'проверены оба случая');
+});
+
+test('предупреждения о месте видны рядом с табло, и оно помещается', options, async () => {
+  const themes = themesOf(7);
+  const noHost = board('player', themes, { showman: undefined });
+  const noSeat = board('viewer', themes);
+  noSeat.me = { ...noSeat.me, left: { role: 'player', reason: 'away', score: 99_900 } };
+  const warnings = { 'Место игрока и счёт вы потеряете': noHost, 'Свободных мест сейчас нет': noSeat };
+  const failed = [];
+  for (const [size, metrics] of Object.entries(BOARD_SIZES)) {
+    await open.page.resize(metrics);
+    for (const [warning, view] of Object.entries(warnings)) {
+      await show(view);
+      const problems = await checkBoard(themes);
+      const isShown = await open.page.run((text) => {
+        const hint = [...document.querySelectorAll('#r-panel .hint')].find((item) => item.textContent === text);
+        const { bottom = 0, height = 0 } = hint?.getBoundingClientRect() ?? {};
+        return height > 0 && bottom <= innerHeight;
+      }, warning);
+      if (!isShown) problems.push('предупреждения не видно');
+      if (problems.length > 0) failed.push(`${size}, ${warning}: ${problems.join('; ')}`);
+    }
+  }
+  assert.deepEqual(failed, []);
+});
+
+test('пока щелчки не считаются, клетки тусклые, а потом яркие, и стоят на месте', options, async () => {
+  await open.page.resize(BOARD_SIZES['1020×650']);
+  const look = () =>
+    open.page.run(() => {
+      const cells = [...document.querySelectorAll('button')].filter((button) => button.ariaLabel?.includes(' за '));
+      for (const cell of cells) for (const animation of cell.getAnimations()) animation.finish();
+      return {
+        opacity: [...new Set(cells.map((cell) => Number(getComputedStyle(cell).opacity)))],
+        places: cells.map((cell) => Object.values(cell.getBoundingClientRect().toJSON()).join(' ')),
+      };
+    });
+  await show(SCREENS.answer('player', []));
+  // Придерживаем таймеры страницы: проверка не должна зависеть от скорости машины.
+  await open.page.run(() => {
+    const { setTimeout } = globalThis;
+    const held = [];
+    globalThis.setTimeout = (task) => {
+      held.push(task);
+    };
+    globalThis.releaseTimers = () => {
+      globalThis.setTimeout = setTimeout;
+      for (const task of held) task();
+    };
+  });
+  await show(board('player', themesOf(7)));
+  const early = await look();
+  await open.page.run(() => globalThis.releaseTimers());
+  const ready = await look();
+  assert.deepEqual([early.opacity, ready.opacity], [[0.6], [1]]);
+  assert.deepEqual(ready.places, early.places);
 });

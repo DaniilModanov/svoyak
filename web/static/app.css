@@ -479,6 +479,7 @@ h3 {
   grid-template:
     'top top' auto
     'stage side' minmax(var(--stage-min), 1fr)
+    'more side' auto
     'players side' auto
     'actions side' auto / minmax(0, 1fr) clamp(260px, 25vw, 320px);
 
@@ -733,11 +734,20 @@ h3 {
   white-space: nowrap;
   transition:
     background var(--t-fast) var(--ease-out),
+    opacity var(--t-mid) var(--ease-out),
     transform var(--t-fast) var(--ease-out);
 }
 
 .board button.cell {
   cursor: pointer;
+}
+
+/* Темы только что появились или сдвинулись: нажатие ещё не считается (AIM_TIME в app.js). Тускнеют сразу,
+   а проясняются плавно; на месте при этом стоит всё. */
+.stage.unready :is(button.cell, button.final-theme) {
+  opacity: 0.6;
+  cursor: progress;
+  transition: none;
 }
 
 .board button.cell:hover {
@@ -768,24 +778,20 @@ h3 {
   margin-right: var(--s2);
 }
 
-/* Табло не поместилось: плашка лежит поверх его нижнего края и места в сетке не занимает,
-   поэтому, появляясь и исчезая, ничего не сдвигает. */
+/* Табло не поместилось: полоса под ним говорит, куда листать. Место у неё своё, поэтому клеток она не
+   закрывает, и стоит она, пока табло листается, — иначе, исчезая, сдвигала бы его. */
 .more {
-  position: sticky;
-  bottom: 0;
-  z-index: 3;
-  align-self: center;
-  flex: none;
-  height: 36px;
-  margin: -44px 0 var(--s2);
+  grid-area: more;
+  height: 32px;
+  margin: 0 var(--s4);
   padding: 0 var(--s4);
-  border: 2px solid var(--board);
-  border-radius: 999px;
-  background: var(--gold);
-  color: var(--gold-ink);
+  border: 1px solid var(--gold);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--gold);
   font-weight: 700;
-  box-shadow: 0 0 16px 8px var(--board);
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .more[hidden] {
@@ -795,7 +801,6 @@ h3 {
 @media (pointer: coarse) {
   .more {
     height: 44px;
-    margin-top: -52px;
   }
 }
 
@@ -1093,7 +1098,9 @@ h3 {
 
 button.final-theme {
   cursor: pointer;
-  transition: background var(--t-fast) var(--ease-out);
+  transition:
+    background var(--t-fast) var(--ease-out),
+    opacity var(--t-mid) var(--ease-out);
 }
 
 button.final-theme:hover {
@@ -1748,8 +1755,12 @@ button.final-theme:hover {
     scrollbar-width: thin;
   }
 
-  .stage-wrap:has(.board) ~ .actions .hint {
+  .stage-wrap:has(.board) ~ .actions .host-pick {
     display: none;
+  }
+
+  .stage-wrap:has(.board) ~ .actions .notice {
+    padding: var(--s1) var(--s3);
   }
 
   .stage-wrap:has(.board) ~ .actions .btn {
@@ -1794,6 +1805,7 @@ button.final-theme:hover {
       'top' auto
       'stage' auto
       'players' auto
+      'more' auto
       'actions' auto
       'side' auto / 1fr;
 
@@ -1855,9 +1867,15 @@ button.final-theme:hover {
     --gap: var(--s1);
   }
 
-  /* Здесь листается страница, и снизу её закрывает прилипшая панель. */
+  /* Здесь листается страница: полоса прилипает к верху панели и, как она, закрывает страницу во всю ширину. */
   .more {
-    bottom: calc(var(--panel, 200px) + var(--s2));
+    position: sticky;
+    bottom: calc(var(--panel, 200px) + var(--keyboard, 0px) - 1px);
+    z-index: 4;
+    width: 100%;
+    margin: 0;
+    border-width: 1px 0;
+    border-radius: 0;
   }
 
   .stage {
@@ -1932,6 +1950,7 @@ button.final-theme:hover {
       'stage' auto
       'players' auto
       'side' auto
+      'more' auto
       'actions' auto / minmax(0, 1fr);
     align-content: start;
   }
@@ -2165,7 +2184,8 @@ button.final-theme:hover {
       'top top' auto
       'stage actions' auto
       'players actions' auto
-      'side actions' auto / minmax(0, 1fr) 320px;
+      'side actions' auto
+      'more actions' auto / minmax(0, 1fr) 320px;
 
     --room: max(var(--stage-min), calc(100svh - var(--top, 56px)));
   }
@@ -2186,7 +2206,7 @@ button.final-theme:hover {
   }
 
   .more {
-    bottom: var(--s2);
+    bottom: 0;
   }
 
   .notes {

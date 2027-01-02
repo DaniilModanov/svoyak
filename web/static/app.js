@@ -813,8 +813,8 @@ function connect(id, token, clientId) {
       <div id="r-link" role="status"></div>
       <div id="r-pause" role="status"></div>
       <div class="stage" id="r-stage"><div class="center"><p class="stage-sub">Подключение…</p></div></div>
-      <button class="more" id="r-more" data-ui="more" hidden></button>
     </main>
+    <button class="more" id="r-more" data-ui="more" hidden></button>
     <section class="players" id="r-players" aria-label="Игроки"></section>
     <section class="actions" id="r-panel" aria-label="Ваши действия">
       <div class="remote" aria-hidden="true">
@@ -1040,6 +1040,8 @@ const themesShown = {
   place: '',
   /** Когда они последний раз появились или сдвинулись под указателем. */
   movedAt: 0,
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  readyTimer: undefined,
 };
 
 /** Сколько после сдвига не принимать щелчок по теме или цене: целились ещё в прежнее место, мс. */
@@ -1052,42 +1054,81 @@ const AIM_TIME = 400;
 function noticeThemes() {
   const themes = find('.board, .final-themes', HTMLElement);
   const stage = find('#r-stage', HTMLElement);
-  const { offsetTop = 0, offsetWidth = 0, offsetHeight = 0 } = themes ?? {};
-  const place = themes ? [offsetTop, offsetWidth, offsetHeight, stage?.clientHeight].join(' ') : '';
-  if (place !== themesShown.place) Object.assign(themesShown, { place, movedAt: Date.now() });
   const more = find('#r-more', HTMLElement);
   if (!stage || !more) return;
-  const text = themes ? hiddenThemes(stage) : '';
-  if (!text && !more.hidden) themesShown.movedAt = Date.now(); // под исчезнувшей плашкой оказалась клетка
-  more.hidden = !text;
+  const { offsetTop = 0, offsetWidth = 0, offsetHeight = 0 } = themes ?? {};
+  const place = themes ? [offsetTop, offsetWidth, offsetHeight, stage.clientHeight].join(' ') : '';
+  if (place !== themesShown.place) {
+    Object.assign(themesShown, { place, movedAt: Date.now() });
+    // Пока щелчки не считаются, темы выглядят не готовыми.
+    stage.classList.toggle('unready', !!themes);
+    clearTimeout(themesShown.readyTimer);
+    themesShown.readyTimer = setTimeout(() => stage.classList.toggle('unready', false), AIM_TIME);
+  }
+  more.hidden = !themes || !isThemesCut(stage, more);
+  const text = more.hidden ? '' : WAYS[hiddenWay(stage, more)];
   if (more.textContent !== text) more.textContent = text;
 }
 
+/** На узком экране листается вся страница, и полоса-подсказка к ней прилипает. @param {HTMLElement} more */
+const isPageScrolled = (more) => getComputedStyle(more).position === 'sticky';
+
 /**
- * Что осталось за краем окна табло; пустая строка — видно всё.
+ * Не помещаются ли темы на экран. Ответ не зависит ни от прокрутки, ни от того, стоит ли уже полоса-подсказка:
+ * место, которое она заняла, считается свободным. Иначе она мигала бы или заставляла листать то, что помещалось.
  * @param {HTMLElement} stage
+ * @param {HTMLElement} more
  */
-function hiddenThemes(stage) {
+function isThemesCut(stage, more) {
+  const { clientLeft, offsetWidth, scrollWidth, scrollTop } = stage;
+  if (scrollWidth > offsetWidth - clientLeft * 2 + 1) return true;
   const frame = stage.getBoundingClientRect();
+  if (!isPageScrolled(more)) return themesEnd(stage) + scrollTop > frame.bottom + more.offsetHeight + 1;
   const panel = get('#r-panel', HTMLElement).getBoundingClientRect();
   // Панель под табло или, на телефоне набок, сбоку от него.
-  const edge = Math.min(frame.bottom, panel.left < frame.right ? panel.top : innerHeight);
-  const end = stage.lastElementChild?.getBoundingClientRect().bottom ?? 0;
-  if (end > edge + 2) return 'Ниже ещё темы ↓';
-  return stage.scrollWidth - stage.scrollLeft - stage.clientWidth > 2 ? 'Правее ещё цены →' : '';
+  const edge = innerHeight - (panel.left < frame.right ? panel.height : 0);
+  return themesEnd(stage) + scrollY > edge + 1;
+}
+
+/** @param {HTMLElement} stage */
+const themesEnd = (stage) => stage.lastElementChild?.getBoundingClientRect().bottom ?? 0;
+
+/** Что написано на полосе-подсказке. */
+const WAYS = {
+  down: 'Ниже ещё темы ↓',
+  right: 'Правее ещё цены →',
+  up: 'Выше ещё темы ↑',
+  left: 'Левее ещё цены ←',
+};
+
+/**
+ * Куда листать, чтобы увидеть остальное: сначала вперёд, а с конца — назад.
+ * @param {HTMLElement} stage
+ * @param {HTMLElement} more
+ * @returns {keyof typeof WAYS}
+ */
+function hiddenWay(stage, more) {
+  const isPage = isPageScrolled(more);
+  const isBelow = isPage
+    ? themesEnd(stage) > more.getBoundingClientRect().top + 2
+    : stage.scrollHeight - stage.scrollTop - stage.clientHeight > 2;
+  if (isBelow) return 'down';
+  if (stage.scrollWidth - stage.scrollLeft - stage.clientWidth > 2) return 'right';
+  return (isPage ? scrollY : stage.scrollTop) > 2 ? 'up' : 'left';
 }
 // Листается либо само табло, либо вся страница.
 // eslint-disable-next-line unicorn/prefer-observer-apis -- край задаёт панель, её высота меняется, и IntersectionObserver пришлось бы каждый раз создавать заново
 document.addEventListener('scroll', noticeThemes, { capture: true, passive: true });
 
-/** Листает на экран вперёд то, что листается: табло или страницу. */
+/** Листает туда, куда зовёт полоса-подсказка: вперёд на часть экрана, назад — сразу в начало. */
 function showMoreThemes() {
   const stage = get('#r-stage', HTMLElement);
-  const isBelow = stage.scrollHeight - stage.scrollTop - stage.clientHeight > 2;
-  const isRight = stage.scrollWidth - stage.scrollLeft - stage.clientWidth > 2;
-  if (isBelow) stage.scrollBy({ top: stage.clientHeight * 0.7 });
-  else if (isRight && stage.getBoundingClientRect().bottom <= innerHeight) stage.scrollBy({ left: stage.clientWidth });
-  else scrollBy({ top: innerHeight * 0.5 });
+  const more = get('#r-more', HTMLElement);
+  const way = hiddenWay(stage, more);
+  const pane = isPageScrolled(more) ? document.documentElement : stage;
+  if (way === 'down') pane.scrollBy({ top: pane.clientHeight * (pane === stage ? 0.7 : 0.5) });
+  else if (way === 'up') pane.scrollTo({ top: 0 });
+  else stage.scrollTo({ left: way === 'right' ? stage.scrollLeft + stage.clientWidth * 0.7 : 0 });
 }
 
 /**
@@ -2273,7 +2314,7 @@ const ACTIONS = {
   choose(view) {
     return `<div class="row">
         ${status(isChooser(view) ? 'Ваш ход — выберите вопрос на табло' : `Вопрос выбирает ${esc(nameOf(view, view.chooser))}`)}
-        ${isShowman(view) ? `<span class="hint">Ведущий может выбрать вопрос за игрока</span><button class="btn small ghost" ${act({ type: 'nextRound' })}>Завершить раунд</button>` : ''}
+        ${isShowman(view) ? `<span class="hint host-pick">Ведущий может выбрать вопрос за игрока</span><button class="btn small ghost" ${act({ type: 'nextRound' })}>Завершить раунд</button>` : ''}
       </div>`;
   },
   secretTransfer(view) {
