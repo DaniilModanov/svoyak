@@ -259,10 +259,10 @@ func TestPinnedSavesAreKept(t *testing.T) {
 	})
 }
 
-// TestSaveWithoutShowmanFields: a version that did not save whose place of the
-// showman is free ("former") wrote before-former.txt, in a game whose showman
-// had left, so "showman" is not there either. Such a game goes on, but the
-// showman has to take the place again.
+// TestSaveWithoutShowmanFields: saves written before SAN-60 have no "former"
+// (who the free showman's place belongs to). before-former.txt is such a save.
+// The showman had left that game, so it has no "showman" either. The game still
+// goes on after a restore, once the showman takes the place again.
 func TestSaveWithoutShowmanFields(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
